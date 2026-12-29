@@ -2,7 +2,7 @@
 //! Ejecutar: cargo run --release --example bench_baseline
 
 use std::time::Instant;
-use clippy::config::{Config, fit_short};
+use blippy::config::{Config, fit_short};
 
 fn main() {
     // Warmup
@@ -49,8 +49,8 @@ fn main() {
     let n4 = 100_000;
     let t3 = Instant::now();
     for _ in 0..n4 {
-        std::hint::black_box(clippy::record::highlights::audio_rms(&samples));
-        std::hint::black_box(clippy::record::highlights::audio_peak(&samples));
+        std::hint::black_box(blippy::record::highlights::audio_rms(&samples));
+        std::hint::black_box(blippy::record::highlights::audio_peak(&samples));
     }
     let dt4 = t3.elapsed();
     println!("audio_rms+peak: {} iters in {:.3} ms => {:.1} ns/op", n4, dt4.as_secs_f64()*1000.0, dt4.as_nanos() as f64 / n4 as f64);
@@ -61,7 +61,7 @@ fn main() {
     let n5 = 100_000;
     let t4 = Instant::now();
     for _ in 0..n5 {
-        std::hint::black_box(clippy::record::highlights::scene_diff(&frame_a, &frame_b, 10));
+        std::hint::black_box(blippy::record::highlights::scene_diff(&frame_a, &frame_b, 10));
     }
     let dt5 = t4.elapsed();
     println!("scene_diff: {} iters in {:.3} ms => {:.1} ns/op", n5, dt5.as_secs_f64()*1000.0, dt5.as_nanos() as f64 / n5 as f64);
@@ -70,7 +70,7 @@ fn main() {
     let n6 = 100_000;
     let t5 = Instant::now();
     for _ in 0..n6 {
-        std::hint::black_box(clippy::record::highlights::highlight_score(0.5, 0.9, 0.4, true));
+        std::hint::black_box(blippy::record::highlights::highlight_score(0.5, 0.9, 0.4, true));
     }
     let dt6 = t5.elapsed();
     println!("highlight_score: {} iters in {:.3} ms => {:.1} ns/op", n6, dt6.as_secs_f64()*1000.0, dt6.as_nanos() as f64 / n6 as f64);

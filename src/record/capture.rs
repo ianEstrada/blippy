@@ -232,7 +232,7 @@ impl Capture {
     fn removed(&self) -> Option<String> {
         let code = unsafe { self.device.GetDeviceRemovedReason() }.err()?.code();
         let why = match code {
-            DXGI_ERROR_DEVICE_HUNG => "se colgó con comandos de Clippy",
+            DXGI_ERROR_DEVICE_HUNG => "se colgó con comandos de Blippy",
             DXGI_ERROR_DEVICE_REMOVED => "se desconectó la placa o se actualizó el driver",
             // Lo que reciben las apps que no la colgaron cuando Windows reinicia la placa (TDR).
             DXGI_ERROR_DEVICE_RESET => "se reinició la placa por un cuelgue o un reinicio del driver",

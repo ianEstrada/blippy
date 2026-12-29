@@ -43,7 +43,7 @@ impl SettingsApp {
     fn nav_top(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             app_mark(ui, 28.0);
-            ui.label(RichText::new("Clippy").family(bold()).size(20.0).color(TEXT));
+            ui.label(RichText::new("Blippy").family(bold()).size(20.0).color(TEXT));
         });
         ui.add_space(16.0);
 
@@ -68,7 +68,7 @@ impl SettingsApp {
                     });
                 });
                 let sub = if let Some(e) = error {
-                    trf!("{e} Clippy vuelve a intentar solo.", "{e} Clippy keeps trying by itself.", "{e} O Clippy tenta de novo sozinho.")
+                    trf!("{e} Blippy vuelve a intentar solo.", "{e} Blippy keeps trying by itself.", "{e} O Blippy tenta de novo sozinho.")
                 } else if self.cfg.enabled {
                     let (key, secs) = (hotkey_name(self.cfg.hotkey_vk, self.cfg.hotkey_mods), fmt_secs(self.cfg.seconds));
                     trf!("{key} guarda los últimos {secs}", "{key} saves the last {secs}", "{key} salva os últimos {secs}")
@@ -117,7 +117,7 @@ impl SettingsApp {
         ui.add_space(14.0);
         divider(ui);
         ui.add_space(14.0);
-        if wide_button(ui, tr!("Salir de Clippy", "Quit Clippy", "Sair do Clippy"), Kind::Danger, 36.0)
+        if wide_button(ui, tr!("Salir de Blippy", "Quit Blippy", "Sair do Blippy"), Kind::Danger, 36.0)
             .on_hover_text(tr!("Deja de grabar y cierra todo", "Stops recording and closes everything", "Para de gravar e fecha tudo"))
             .clicked()
         {
@@ -266,7 +266,7 @@ impl SettingsApp {
                     }
                     // La versión, en lo que deja el botón.
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(format!("Clippy {}", env!("CARGO_PKG_VERSION"))).color(TEXT)).truncate());
+                        ui.add(egui::Label::new(RichText::new(format!("Blippy {}", env!("CARGO_PKG_VERSION"))).color(TEXT)).truncate());
                     });
                 });
             });
@@ -305,9 +305,9 @@ impl SettingsApp {
                 ui,
                 LABEL_W + 8.0,
                 trf!(
-                    "Tu placa de video no tiene codificador de video o no se pudo usar, así que Clippy usa el procesador y graba hasta {p}p a {fps} cuadros por segundo para no frenar el juego.",
-                    "Your graphics card has no video encoder or it couldn't be used, so Clippy uses the processor and records up to {p}p at {fps} frames per second so it doesn't slow down your game.",
-                    "Sua placa de vídeo não tem codificador de vídeo ou ele não pôde ser usado, então o Clippy usa o processador e grava até {p}p a {fps} quadros por segundo para não deixar o jogo lento."
+                    "Tu placa de video no tiene codificador de video o no se pudo usar, así que Blippy usa el procesador y graba hasta {p}p a {fps} cuadros por segundo para no frenar el juego.",
+                    "Your graphics card has no video encoder or it couldn't be used, so Blippy uses the processor and records up to {p}p at {fps} frames per second so it doesn't slow down your game.",
+                    "Sua placa de vídeo não tem codificador de vídeo ou ele não pôde ser usado, então o Blippy usa o processador e grava até {p}p a {fps} quadros por segundo para não deixar o jogo lento."
                 ),
             );
         }

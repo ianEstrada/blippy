@@ -45,7 +45,7 @@ pub fn test_hotkeys(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == GAME) {
         return fake_game();
     }
-    let hwnd = window(w!("ClippyPruebaAtajos"), listener, false);
+    let hwnd = window(w!("BlippyPruebaAtajos"), listener, false);
     HOTKEYS.with(|h| *h.borrow_mut() = Some(Hotkeys::new(hwnd)));
     let failed = with_hotkeys(|h| h.register(KEYS));
     if !failed.is_empty() {
@@ -121,7 +121,7 @@ fn fake_game() -> i32 {
     extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         unsafe { DefWindowProcW(h, m, wp, lp) }
     }
-    let hwnd = window(w!("ClippyPruebaJuego"), proc, true);
+    let hwnd = window(w!("BlippyPruebaJuego"), proc, true);
     listen_keyboard(hwnd, RIDEV_NOLEGACY | RIDEV_NOHOTKEYS).unwrap();
     unsafe {
         // Windows no deja robar el foco: se toma prestada la cola de entrada de la ventana de adelante.

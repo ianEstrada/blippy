@@ -116,6 +116,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "blippy"
+version = "0.5.1"
+dependencies = [
+ "anyhow",
+ "eframe",
+ "embed-resource",
+ "png 0.17.16",
+ "rfd",
+ "serde",
+ "serde_json",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "block2"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -261,21 +276,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "052af7878466feccda12ba7a6a67d019d712f296809559b47c12c8cc196d3a9a"
 dependencies = [
  "error-code",
-]
-
-[[package]]
-name = "clippy"
-version = "0.5.1"
-dependencies = [
- "anyhow",
- "eframe",
- "embed-resource",
- "png 0.17.16",
- "rfd",
- "serde",
- "serde_json",
- "windows",
- "windows-core",
 ]
 
 [[package]]

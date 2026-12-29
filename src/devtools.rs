@@ -198,7 +198,7 @@ fn test_fullscreen(args: &[String]) -> i32 {
     let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10);
     unsafe {
         let inst = GetModuleHandleW(None).unwrap();
-        let class = w!("ClippyPruebaPantallaCompleta");
+        let class = w!("BlippyPruebaPantallaCompleta");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: class, ..Default::default() });
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, class, WS_POPUP | WS_VISIBLE, 0, 0, w as i32, h as i32, None, None, inst, None).unwrap();
         let _ = SetForegroundWindow(hwnd);

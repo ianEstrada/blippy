@@ -1,4 +1,4 @@
-//! Carpeta de datos de la app (%APPDATA%\Clippy), registro (clippy.log), por qué se cerró el proceso (pánicos y
+//! Carpeta de datos de la app (%APPDATA%\Blippy), registro (blippy.log), por qué se cerró el proceso (pánicos y
 //! falta de memoria) y marcas de tiempo.
 
 use std::fs::File;
@@ -11,7 +11,7 @@ pub fn app_dir() -> PathBuf {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("Clippy")
+        .join("Blippy")
 }
 
 /// Escribe `name` en la carpeta de la app sin dejarlo nunca a medias: primero `name.tmp`, que se manda al disco,
@@ -43,12 +43,12 @@ pub fn file_stamp() -> String {
     )
 }
 
-/// clippy.log, para escribir al final. Pasado el tope se vacía: no se borra, porque el stderr de cada proceso
+/// blippy.log, para escribir al final. Pasado el tope se vacía: no se borra, porque el stderr de cada proceso
 /// abierto (`keep_crashes`) sigue apuntando a este mismo archivo.
 fn open() -> Option<File> {
     let dir = app_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let p = dir.join("clippy.log");
+    let p = dir.join("blippy.log");
     if std::fs::metadata(&p).is_ok_and(|m| m.len() > 512 * 1024) {
         let _ = File::options().write(true).open(&p).and_then(|f| f.set_len(0));
     }
@@ -63,7 +63,7 @@ pub fn log(msg: &str) {
     eprintln!("{msg}");
 }
 
-/// Deja escrito en clippy.log por qué se cierra el proceso (`process`: grabadora, ajustes, editor...) si es por un
+/// Deja escrito en blippy.log por qué se cierra el proceso (`process`: grabadora, ajustes, editor...) si es por un
 /// error: cada pánico, con su hilo, archivo y línea, y lo que Rust escribe en stderr antes de cortar, como "memory
 /// allocation of N bytes failed" (eso no pasa por ningún hook). En un exe de ventana stderr no va a ningún lado; con
 /// consola (debug) se queda en la consola.

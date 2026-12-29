@@ -44,7 +44,7 @@ impl Stretch {
         Stretch { start, input: Vec::new(), from: start, ended: false, pos: start as f64, cont: None, tail: vec![[0.0; 2]; HOP], ready: VecDeque::new(), rise }
     }
 
-    /// Suma sonido del archivo (PCM de Clippy) que empieza en su cuadro `at`. Lo de antes de `start` se descarta y
+    /// Suma sonido del archivo (PCM de Blippy) que empieza en su cuadro `at`. Lo de antes de `start` se descarta y
     /// un hueco (el audio empieza más tarde o se cortó) queda en silencio.
     pub fn push(&mut self, at: i64, pcm: &[u8]) {
         let end = self.from + self.input.len() as i64;

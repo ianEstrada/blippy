@@ -1,9 +1,9 @@
 [lib]
-name = "clippy"
+name = "blippy"
 path = "src/lib.rs"
 
 [package]
-name = "clippy"
+name = "blippy"
 version = "0.5.1"
 edition = "2021"
 license = "GPL-3.0-or-later"

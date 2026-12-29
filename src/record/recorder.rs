@@ -142,7 +142,7 @@ fn thread_main(mut cfg: Config, rx: Receiver<Cmd>, notify: Notify) {
                 match rx.recv_timeout(RETRY) {
                     Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     Ok(Cmd::Update(c)) => cfg = c,
-                    Ok(Cmd::Save) => notify(Event::SaveFailed(tr!("Clippy no está grabando en este momento", "Clippy isn't recording right now", "O Clippy não está gravando agora").into())),
+                    Ok(Cmd::Save) => notify(Event::SaveFailed(tr!("Blippy no está grabando en este momento", "Blippy isn't recording right now", "O Blippy não está gravando agora").into())),
                     Err(RecvTimeoutError::Timeout) => {}
                 }
             }
@@ -576,10 +576,10 @@ fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &Audio
         _ => cfg.output_dir.clone(),
     };
     let stamp = file_stamp();
-    let mut path = dir.join(format!("Clippy_{stamp}.mp4"));
+    let mut path = dir.join(format!("Blippy_{stamp}.mp4"));
     let mut i = 2;
     while path.exists() {
-        path = dir.join(format!("Clippy_{stamp}_{i}.mp4"));
+        path = dir.join(format!("Blippy_{stamp}_{i}.mp4"));
         i += 1;
     }
     let job = mux::Job { path, video_type, packets: pk, base, frame_dur, audio };

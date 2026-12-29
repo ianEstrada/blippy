@@ -86,7 +86,7 @@ impl Mode {
     }
 }
 
-/// Ventanas de Clippy que corren en su propio proceso.
+/// Ventanas de Blippy que corren en su propio proceso.
 #[derive(Clone, Copy)]
 pub enum Window {
     Settings,
@@ -101,10 +101,10 @@ impl Window {
 
     fn title_in(self, lang: Lang) -> &'static str {
         match (self, lang) {
-            (Window::Settings, _) => "Clippy",
-            (Window::Editor, Lang::Es) => "Editor de Clippy",
-            (Window::Editor, Lang::En) => "Clippy Editor",
-            (Window::Editor, Lang::Pt) => "Editor do Clippy",
+            (Window::Settings, _) => "Blippy",
+            (Window::Editor, Lang::Es) => "Editor de Blippy",
+            (Window::Editor, Lang::En) => "Blippy Editor",
+            (Window::Editor, Lang::Pt) => "Editor do Blippy",
         }
     }
 
@@ -116,8 +116,8 @@ impl Window {
     /// Candado de instancia única.
     pub fn mutex(self) -> HSTRING {
         let name = match self {
-            Window::Settings => "Local\\Clippy.Settings",
-            Window::Editor => "Local\\Clippy.Editor",
+            Window::Settings => "Local\\Blippy.Settings",
+            Window::Editor => "Local\\Blippy.Editor",
         };
         tagged(name, ".").into()
     }
@@ -147,14 +147,14 @@ fn tagged(base: &str, sep: &str) -> String {
     }
 }
 
-/// Prueba (CLIPPY_INSTANCE=<nombre>): los candados, la clase de la bandeja y los títulos de ventana llevan ese
-/// sufijo, así los `--editor` y `--settings` de cada worktree no chocan entre sí ni con el Clippy del usuario.
+/// Prueba (BLIPPY_INSTANCE=<nombre>): los candados, la clase de la bandeja y los títulos de ventana llevan ese
+/// sufijo, así los `--editor` y `--settings` de cada worktree no chocan entre sí ni con el Blippy del usuario.
 /// Los procesos que abre (`Mode::launch`) heredan la variable y se encuentran entre ellos.
 #[cfg(feature = "devtools")]
 fn instance() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| {
-        let name = std::env::var("CLIPPY_INSTANCE").unwrap_or_default();
+        let name = std::env::var("BLIPPY_INSTANCE").unwrap_or_default();
         name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect()
     })
 }
@@ -168,12 +168,12 @@ fn instance() -> &'static str {
 
 /// Candado de instancia única de la grabadora.
 pub fn tray_mutex() -> HSTRING {
-    tagged("Local\\Clippy.Main", ".").into()
+    tagged("Local\\Blippy.Main", ".").into()
 }
 
 /// Clase de la ventana oculta de la grabadora (recibe los mensajes de los otros procesos).
 pub fn tray_class() -> HSTRING {
-    tagged("ClippyHostWindow", ".").into()
+    tagged("BlippyHostWindow", ".").into()
 }
 
 // Mensajes que recibe la ventana de la bandeja (todos acá para que no se pisen los números).

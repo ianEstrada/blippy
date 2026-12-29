@@ -140,7 +140,7 @@ pub fn setup_style(ctx: &egui::Context) {
     let rest = ["seguisym.ttf", "msyh.ttc", "malgun.ttf", "LeelawUI.ttf", "Nirmala.ttc"].map(|f| add(f, egui::FontTweak::default()));
     let regular: Vec<String> = main.into_iter().chain(rest.into_iter().flatten()).collect();
     fonts.families.insert(FontFamily::Proportional, regular.clone());
-    // egui pide la monoespaciada aunque Clippy no la use.
+    // egui pide la monoespaciada aunque Blippy no la use.
     fonts.families.insert(FontFamily::Monospace, regular.clone());
     fonts.families.insert(self::bold(), bold.into_iter().chain(regular).collect());
     ctx.set_fonts(fonts);
@@ -187,7 +187,7 @@ pub fn setup_style(ctx: &egui::Context) {
 
 /// Segoe UI dibuja las letras un poco bajas dentro de su línea: subirlas un poco para que el texto
 /// quede centrado en botones, selectores y campos.
-/// Una fuente de `%WINDIR%\Fonts` mapeada en memoria mientras corre Clippy: Windows lee solo lo que se usa y lo
+/// Una fuente de `%WINDIR%\Fonts` mapeada en memoria mientras corre Blippy: Windows lee solo lo que se usa y lo
 /// comparte con los demás programas, así que los respaldos grandes (chino y coreano pesan 20 MB) casi no gastan RAM.
 fn windows_font(file: &str) -> Option<&'static [u8]> {
     use windows::core::{HSTRING, PCWSTR};
@@ -1066,9 +1066,32 @@ pub fn keycap(ui: &mut egui::Ui, text: &str, waiting: bool) -> egui::Response {
 pub fn app_mark(ui: &mut egui::Ui, size: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(r, size * 0.22, Color32::from_rgb(28, 28, 28));
-    p.circle_stroke(r.center(), size * 0.28, Stroke::new(size * 0.07, WHITE));
-    p.circle_filled(r.center(), size * 0.13, WHITE);
+    let c = r.center();
+    let s = size;
+    // Gota de sangre (crimson) — silueta simplificada.
+    let drop_color = BRAND_CRIMSON;
+    // Cuerpo de la gota: círculo inferior + pico superior.
+    p.circle_filled(c + egui::vec2(0.0, s * 0.12), s * 0.32, drop_color);
+    // Pico (triángulo hacia arriba).
+    let peak = vec![
+        c + egui::vec2(0.0, -s * 0.42),
+        c + egui::vec2(-s * 0.18, -s * 0.05),
+        c + egui::vec2(s * 0.18, -s * 0.05),
+    ];
+    p.add(Shape::convex_polygon(peak, drop_color, Stroke::NONE));
+    // Dos triángulos << (rewind) en blanco dentro de la gota.
+    let tri_color = WHITE;
+    let k = s * 0.09;
+    let left = c + egui::vec2(-k * 0.6, s * 0.12);
+    let right = c + egui::vec2(k * 0.6, s * 0.12);
+    for center in [left, right] {
+        let pts = vec![
+            center + egui::vec2(k * 0.5, -k * 0.7),
+            center + egui::vec2(-k * 0.5, 0.0),
+            center + egui::vec2(k * 0.5, k * 0.7),
+        ];
+        p.add(Shape::convex_polygon(pts, tri_color, Stroke::NONE));
+    }
 }
 
 /// Una línea de texto (toma el color al dibujarla), cortada con "…" si pasa de `max_w`.

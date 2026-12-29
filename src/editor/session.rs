@@ -1,4 +1,4 @@
-//! La edición en curso (%APPDATA%\Clippy\session.json): se guarda sola mientras se edita y al cerrar el editor,
+//! La edición en curso (%APPDATA%\Blippy\session.json): se guarda sola mientras se edita y al cerrar el editor,
 //! y al abrirlo vuelve tal cual. Guarda solo las referencias a los archivos y los números de la edición (ni el
 //! deshacer ni los videos).
 

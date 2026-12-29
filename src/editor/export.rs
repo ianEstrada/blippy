@@ -92,7 +92,7 @@ impl EditorApp {
         }
         self.pause();
         self.export_dlg = Some(ExportDialog {
-            name: format!("Clippy_edit_{}", file_stamp()),
+            name: format!("Blippy_edit_{}", file_stamp()),
             dir: self.export_dir(),
             height: self.prefs.export_height,
             fps: self.prefs.export_fps,

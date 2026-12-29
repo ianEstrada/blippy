@@ -81,7 +81,7 @@ pub fn run(background: bool) {
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             &class,
-            w!("ClippyHost"),
+            w!("BlippyHost"),
             WS_OVERLAPPED,
             0,
             0,
@@ -112,17 +112,17 @@ pub fn run(background: bool) {
         status::save(&app.status);
         APP.with(|a| *a.borrow_mut() = Some(app));
         with_app(|a| a.apply(cfg.clone(), true));
-        log("Clippy iniciado");
+        log("Blippy iniciado");
         if first_run {
             let key = hotkey_name(cfg.hotkey_vk, cfg.hotkey_mods);
             with_app(|a| {
                 let secs = fmt_secs(cfg.seconds);
                 a.balloon(
-                    tr!("Clippy está grabando", "Clippy is recording", "O Clippy está gravando"),
+                    tr!("Blippy está grabando", "Blippy is recording", "O Blippy está gravando"),
                     &trf!(
-                        "Apretá {key} para guardar los últimos {secs}. Clippy queda acá, en la bandeja.",
-                        "Press {key} to save the last {secs}. Clippy stays here, in the tray.",
-                        "Aperte {key} para salvar os últimos {secs}. O Clippy fica aqui, na bandeja."
+                        "Apretá {key} para guardar los últimos {secs}. Blippy queda acá, en la bandeja.",
+                        "Press {key} to save the last {secs}. Blippy stays here, in the tray.",
+                        "Aperte {key} para salvar os últimos {secs}. O Blippy fica aqui, na bandeja."
                     ),
                     false,
                 )
@@ -215,17 +215,17 @@ impl App {
 
     fn tip(&self) -> String {
         if let Some(e) = &self.status.error {
-            return trf!("Clippy · error: {e}", "Clippy · error: {e}", "Clippy · erro: {e}");
+            return trf!("Blippy · error: {e}", "Blippy · error: {e}", "Blippy · erro: {e}");
         }
         if self.cfg.enabled {
             let (key, secs) = (hotkey_name(self.cfg.hotkey_vk, self.cfg.hotkey_mods), fmt_secs(self.cfg.seconds));
-            let mut t = trf!("Clippy · grabando · {key} guarda {secs}", "Clippy · recording · {key} saves {secs}", "Clippy · gravando · {key} salva {secs}");
+            let mut t = trf!("Blippy · grabando · {key} guarda {secs}", "Blippy · recording · {key} saves {secs}", "Blippy · gravando · {key} salva {secs}");
             if let Some(g) = &self.game {
                 t.push_str(&trf!(" · juego: {g}", " · game: {g}", " · jogo: {g}"));
             }
             t
         } else {
-            tr!("Clippy · pausado", "Clippy · paused", "Clippy · pausado").into()
+            tr!("Blippy · pausado", "Blippy · paused", "Blippy · pausado").into()
         }
     }
 
@@ -300,7 +300,7 @@ impl App {
                 self.tray(NIM_MODIFY);
                 if new {
                     self.balloon(
-                        tr!("Clippy no puede grabar", "Clippy can't record", "O Clippy não consegue gravar"),
+                        tr!("Blippy no puede grabar", "Blippy can't record", "O Blippy não consegue gravar"),
                         &trf!("{e}\nSe reintenta solo.", "{e}\nIt retries by itself.", "{e}\nEle tenta de novo sozinho."),
                         true,
                     );
@@ -355,7 +355,7 @@ fn show_menu(hwnd: HWND) {
         let _ = AppendMenuW(menu, MF_STRING | check, ID_TOGGLE, &item(tr!("Grabando", "Recording", "Gravando")));
         let mic = with_app(|a| a.cfg.mic_audio).unwrap_or(false);
         let _ = AppendMenuW(menu, MF_STRING | if mic { MF_CHECKED } else { MF_UNCHECKED }, ID_MIC, &item(tr!("Micrófono", "Microphone", "Microfone")));
-        let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, &item(tr!("Abrir Clippy", "Open Clippy", "Abrir Clippy")));
+        let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, &item(tr!("Abrir Blippy", "Open Blippy", "Abrir Blippy")));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, ID_EXIT, &item(tr!("Salir", "Quit", "Sair")));
 
@@ -443,7 +443,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if let Some((v, _)) = update::available() {
                 with_app(|a| {
                     a.balloon(
-                        tr!("Hay una versión nueva de Clippy", "A new version of Clippy is out", "Há uma nova versão do Clippy"),
+                        tr!("Hay una versión nueva de Blippy", "A new version of Blippy is out", "Há uma nova versão do Blippy"),
                         &trf!(
                             "La versión {v} está lista. Tocá acá para actualizar.",
                             "Version {v} is ready. Click here to update.",
@@ -480,7 +480,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         // wparam 0: se canceló el apagado de Windows, así que se sigue grabando.
         WM_ENDSESSION if wp.0 == 0 => LRESULT(0),
         WM_CLOSE | WM_ENDSESSION => {
-            // `taskkill /IM Clippy.exe` o apagado de Windows: salir prolijo.
+            // `taskkill /IM Blippy.exe` o apagado de Windows: salir prolijo.
             with_app(|a| a.quit());
             LRESULT(0)
         }
