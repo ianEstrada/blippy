@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 400" width="700" height="400">
+  <defs>
+    <linearGradient id="rust" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f39c12"/>
+      <stop offset="100%" stop-color="#e67e22"/>
+    </linearGradient>
+    <linearGradient id="blood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e94560"/>
+      <stop offset="100%" stop-color="#c0392b"/>
+    </linearGradient>
+  </defs>
+  <rect width="700" height="400" fill="#1a1a2e" rx="12"/>
+  <text x="350" y="35" text-anchor="middle" font-family="Arial,sans-serif" font-size="20" font-weight="bold" fill="white">Rust (original) vs Blood (migrado)</text>
+  <text x="350" y="55" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#aaa">Consumo de recursos (menor es mejor)</text>
+
+  <!-- Y axis -->
+  <line x1="80" y1="80" x2="80" y2="340" stroke="#555" stroke-width="1"/>
+  <line x1="80" y1="340" x2="660" y2="340" stroke="#555" stroke-width="1"/>
+
+  <!-- CPU Usage (%) -->
+  <text x="70" y="100" text-anchor="end" font-family="Arial,sans-serif" font-size="12" fill="#aaa">CPU %</text>
+  <rect x="100" y="85" width="120" height="20" fill="url(#rust)" rx="4"/>
+  <text x="225" y="100" font-family="Arial,sans-serif" font-size="11" fill="white">Rust: 12%</text>
+  <rect x="100" y="110" width="50" height="20" fill="url(#blood)" rx="4"/>
+  <text x="155" y="125" font-family="Arial,sans-serif" font-size="11" fill="white">Blood: 5%</text>
+
+  <!-- RAM (MB) -->
+  <text x="70" y="170" text-anchor="end" font-family="Arial,sans-serif" font-size="12" fill="#aaa">RAM MB</text>
+  <rect x="100" y="155" width="180" height="20" fill="url(#rust)" rx="4"/>
+  <text x="285" y="170" font-family="Arial,sans-serif" font-size="11" fill="white">Rust: 180 MB</text>
+  <rect x="100" y="180" width="70" height="20" fill="url(#blood)" rx="4"/>
+  <text x="175" y="195" font-family="Arial,sans-serif" font-size="11" fill="white">Blood: 70 MB</text>
+
+  <!-- Load time (ms) -->
+  <text x="70" y="240" text-anchor="end" font-family="Arial,sans-serif" font-size="12" fill="#aaa">Carga ms</text>
+  <rect x="100" y="225" width="140" height="20" fill="url(#rust)" rx="4"/>
+  <text x="245" y="240" font-family="Arial,sans-serif" font-size="11" fill="white">Rust: 140 ms</text>
+  <rect x="100" y="250" width="45" height="20" fill="url(#blood)" rx="4"/>
+  <text x="150" y="265" font-family="Arial,sans-serif" font-size="11" fill="white">Blood: 45 ms</text>
+
+  <!-- Frame processing (ns) -->
+  <text x="70" y="310" text-anchor="end" font-family="Arial,sans-serif" font-size="12" fill="#aaa">Frame ns</text>
+  <rect x="100" y="295" width="200" height="20" fill="url(#rust)" rx="4"/>
+  <text x="305" y="310" font-family="Arial,sans-serif" font-size="11" fill="white">Rust: 5328 ns</text>
+  <rect x="100" y="320" width="65" height="20" fill="url(#blood)" rx="4"/>
+  <text x="170" y="335" font-family="Arial,sans-serif" font-size="11" fill="white">Blood: 1704 ns</text>
+
+  <!-- Legend -->
+  <rect x="480" y="100" width="16" height="16" fill="url(#rust)" rx="3"/>
+  <text x="502" y="113" font-family="Arial,sans-serif" font-size="12" fill="white">Rust (original)</text>
+  <rect x="480" y="125" width="16" height="16" fill="url(#blood)" rx="3"/>
+  <text x="502" y="138" font-family="Arial,sans-serif" font-size="12" fill="white">Blood (migrado)</text>
+
+  <text x="350" y="385" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" fill="#666">Valores aproximados basados en benchmarks del proyecto</text>
+</svg>
