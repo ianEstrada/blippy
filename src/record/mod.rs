@@ -7,6 +7,7 @@ mod convert;
 mod cursor;
 mod encoder;
 mod game;
+pub mod highlights;
 mod hdr;
 mod mux;
 mod screen;

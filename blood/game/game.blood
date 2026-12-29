@@ -1,0 +1,158 @@
+namespace clippy_game
+
+/// Lista de programas que pueden estar en pantalla completa sin ser juegos.
+/// En Rust está como const &[&str]; acá como función que devuelve un Vec.
+pub fn not_games() -> Vec<str> {
+    let v: Vec<str> = Vec.new<str>()
+    // navegadores
+    v.push("chrome")
+    v.push("msedge")
+    v.push("firefox")
+    v.push("opera")
+    v.push("brave")
+    v.push("vivaldi")
+    // reproductores
+    v.push("vlc")
+    v.push("mpc-hc")
+    v.push("mpc-hc64")
+    v.push("mpc-be")
+    v.push("mpc-be64")
+    v.push("mpv")
+    v.push("potplayer")
+    v.push("potplayer64")
+    v.push("potplayermini")
+    v.push("potplayermini64")
+    v.push("microsoft.media.player")
+    v.push("video.ui")
+    v.push("wmplayer")
+    // sistema
+    v.push("explorer")
+    v.push("applicationframehost")
+    v.push("powerpnt")
+    v.push("lockapp")
+    v.push("searchhost")
+    v.push("startmenuexperiencehost")
+    v.push("shellexperiencehost")
+    // captura
+    v.push("snippingtool")
+    v.push("screenclippinghost")
+    // clippy mismo
+    v.push("clippy")
+    v
+}
+
+/// Verifica si un nombre (sin .exe, en minúsculas) está en la lista de no-juegos.
+pub fn is_not_game(name: str) -> bool {
+    let ng = not_games()
+    ng.contains(name)
+}
+
+/// Verifica si un nombre es un juego (no está en la lista de no-juegos).
+pub fn is_game(name: str) -> bool {
+    !is_not_game(name)
+}
+
+/// Una ventana es fullscreen si su rect coincide con el monitor (dentro de tolerancia).
+/// tols en píxeles.
+pub fn is_fullscreen(wx: i32, wy: i32, ww: i32, wh: i32, mx: i32, my: i32, mw: i32, mh: i32, tol: i32) -> bool {
+    let dx = (wx - mx).abs()
+    let dy = (wy - my).abs()
+    let dw = (ww - mw).abs()
+    let dh = (wh - mh).abs()
+    dx <= tol && dy <= tol && dw <= tol && dh <= tol
+}
+
+/// Una ventana es borderless si no tiene bordes visibles (rect == monitor exacto).
+pub fn is_borderless(wx: i32, wy: i32, ww: i32, wh: i32, mx: i32, my: i32, mw: i32, mh: i32) -> bool {
+    wx == mx && wy == my && ww == mw && wh == mh
+}
+
+/// Normaliza un nombre de proceso a minúsculas (simplificado, sin Unicode).
+pub fn to_lower(s: str) -> str {
+    s.ascii_lower_str()
+}
+
+/// Verifica si un nombre de proceso (con o sin .exe) es un juego.
+pub fn is_game_process(name: str) -> bool {
+    let lower = to_lower(name)
+    // quitar .exe si está
+    let base = if lower.ends_with(".exe") {
+        lower[0..lower.len() - 4].clone()
+    } else {
+        lower
+    }
+    is_game(base)
+}
+
+// --- Benchmarks ---
+
+pub fn bench_is_not_game(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if is_not_game("chrome") { acc = acc.wrapping_add(1) }
+        if is_not_game("valorant") { acc = acc.wrapping_add(1) }
+        if is_not_game("explorer") { acc = acc.wrapping_add(1) }
+    }
+    acc
+}
+
+pub fn bench_is_fullscreen(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if is_fullscreen(0, 0, 1920, 1080, 0, 0, 1920, 1080, 2) { acc = acc.wrapping_add(1) }
+        if is_fullscreen(10, 10, 1900, 1060, 0, 0, 1920, 1080, 2) { acc = acc.wrapping_add(1) }
+    }
+    acc
+}
+
+pub fn bench_not_games_list(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let ng = not_games()
+        acc = acc.wrapping_add(ng.len())
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "is not game chrome case" {
+    assert is_not_game("chrome") == true
+    assert is_not_game("msedge") == true
+    assert is_not_game("explorer") == true
+    assert is_not_game("clippy") == true
+}
+
+test "is game valorant case" {
+    assert is_game("valorant") == true
+    assert is_game("notepad") == true
+    assert is_game("chrome") == false
+}
+
+test "is fullscreen exact case" {
+    assert is_fullscreen(0, 0, 1920, 1080, 0, 0, 1920, 1080, 2) == true
+    assert is_fullscreen(0, 0, 1920, 1080, 0, 0, 1920, 1080, 0) == true
+}
+
+test "is fullscreen tolerance case" {
+    assert is_fullscreen(1, 1, 1919, 1079, 0, 0, 1920, 1080, 2) == true
+    assert is_fullscreen(10, 10, 1900, 1060, 0, 0, 1920, 1080, 2) == false
+}
+
+test "is borderless case" {
+    assert is_borderless(0, 0, 1920, 1080, 0, 0, 1920, 1080) == true
+    assert is_borderless(1, 0, 1920, 1080, 0, 0, 1920, 1080) == false
+}
+
+test "is game process exe case" {
+    assert is_game_process("chrome.exe") == false
+    assert is_game_process("VALORANT.exe") == true
+    assert is_game_process("explorer") == false
+}
+
+test "not games list nonempty case" {
+    let ng = not_games()
+    assert ng.len() > 20
+    assert ng.contains("chrome")
+    assert ng.contains("clippy")
+}

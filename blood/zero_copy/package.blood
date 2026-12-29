@@ -1,0 +1,5 @@
+Package {
+    name: "clippy_zero_copy"
+    version: "0.1.0"
+    entry: "clippy_zero_copy.main"
+}

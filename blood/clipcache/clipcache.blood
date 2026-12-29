@@ -1,0 +1,87 @@
+namespace clippy_clipcache
+
+/// Un valor de forma de onda cada 5 ms (240 muestras a 48 kHz).
+pub const WAVE_BUCKET: i64 = 50000
+
+/// (pico, RMS) entre 0 y 1 de lo que suena entre t0 y t1 (100 ns).
+pub fn wave_range(peak: Vec<u8>, rms: Vec<u8>, t0: i64, t1: i64) -> (f32, f32) {
+    let n = if peak.len() < rms.len() { peak.len() } else { rms.len() }
+    let t0c = if t0 > 0 { t0 } else { 0 }
+    let t1c = if t1 > 0 { t1 } else { 0 }
+    let i0_raw = (t0c / WAVE_BUCKET).to_u64()
+    let i0 = if i0_raw > n { n } else { i0_raw }
+    let i1_raw = ((t1c + WAVE_BUCKET - 1) / WAVE_BUCKET).to_u64()
+    let i1_candidate = if i1_raw < (i0 + 1) { (i0 + 1) } else { i1_raw }
+    let i1 = if i1_candidate > n { n } else { i1_candidate }
+
+    // peak max
+    let pmax: u8 = 0
+    let idx = i0
+    while idx < i1 {
+        if peak[idx] > pmax { pmax = peak[idx] }
+        idx = idx + 1
+    }
+
+    // rms: sqrt of mean of squares
+    let sq: u64 = 0
+    let cnt: u64 = 0
+    let idx2 = i0
+    while idx2 < i1 {
+        let v = rms[idx2].to_u32()
+        sq = sq + (v.to_u64() * v.to_u64())
+        cnt = cnt + 1
+        idx2 = idx2 + 1
+    }
+    let denom = if cnt == 0 { 1 } else { cnt }
+    let rms_val = (sq.to_f32() / denom.to_f32()).sqrt()
+
+    (pmax.to_f32() / 255.0, rms_val / 255.0)
+}
+
+// --- Benchmarks ---
+
+pub fn bench_wave_range(mut b: std.perf.Bencher) -> u64 {
+    // Build a small wave: 1000 buckets
+    let peak: Vec<u8> = Vec.new<u8>()
+    let rms: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 1000 {
+        peak.push((i % 256).to_u8())
+        rms.push((i % 128).to_u8())
+        i = i + 1
+    }
+    let acc: u64 = 0
+    while b.step() {
+        let (p, r) = wave_range(peak.clone(), rms.clone(), 0, 500000)
+        acc = acc.wrapping_add((p * 1000.0).to_u64())
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "wave_range empty" {
+    let peak: Vec<u8> = Vec.new<u8>()
+    let rms: Vec<u8> = Vec.new<u8>()
+    let (p, r) = wave_range(peak, rms, 0, 50000)
+    assert p == 0.0
+}
+
+test "wave_range single bucket" {
+    let peak: Vec<u8> = Vec.new<u8>()
+    let rms: Vec<u8> = Vec.new<u8>()
+    peak.push(255)
+    rms.push(128)
+    let (p, r) = wave_range(peak, rms, 0, 50000)
+    assert p == 1.0
+}
+
+test "wave_range clamps indices" {
+    let peak: Vec<u8> = Vec.new<u8>()
+    let rms: Vec<u8> = Vec.new<u8>()
+    peak.push(100)
+    rms.push(50)
+    // t1 beyond data
+    let (p, r) = wave_range(peak, rms, 0, 999999999)
+    assert p >= 0.0
+}

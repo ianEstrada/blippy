@@ -1,3 +1,7 @@
+[lib]
+name = "clippy"
+path = "src/lib.rs"
+
 [package]
 name = "clippy"
 version = "0.5.1"
@@ -26,6 +30,8 @@ features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
+    "Win32_Security_WinTrust",
+    "Win32_Security_Cryptography",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi",

@@ -1,0 +1,75 @@
+namespace clippy_mf
+
+/// Muestras de audio por segundo.
+pub const RATE: i64 = 48000
+
+/// Bytes de una muestra estéreo (dos canales de 16 bits).
+pub const FRAME_BYTES: u64 = 4
+
+/// Muestras de audio que entran en `t` (100 ns).
+pub fn frames_at(t: i64) -> i64 {
+    t * RATE / 10000000
+}
+
+/// Tiempo (100 ns) que duran `frames` muestras de audio.
+pub fn time_of(frames: i64) -> i64 {
+    frames * 10000000 / RATE
+}
+
+/// Roundtrip: frames_at(time_of(x)) should be close to x.
+pub fn roundtrip(frames: i64) -> i64 {
+    frames_at(time_of(frames))
+}
+
+// --- Benchmarks ---
+
+pub fn bench_frames_at(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = frames_at(5000000)
+        acc = acc.wrapping_add(r.to_u64())
+    }
+    acc
+}
+
+pub fn bench_time_of(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = time_of(24000)
+        acc = acc.wrapping_add(r.to_u64())
+    }
+    acc
+}
+
+pub fn bench_roundtrip(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = roundtrip(24000)
+        acc = acc.wrapping_add(r.to_u64())
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "frames_at 1 sec" {
+    assert frames_at(10000000) == 48000
+}
+
+test "time_of 48000 frames" {
+    assert time_of(48000) == 10000000
+}
+
+test "frames_at 0" {
+    assert frames_at(0) == 0
+}
+
+test "time_of 0" {
+    assert time_of(0) == 0
+}
+
+test "roundtrip approximate" {
+    // roundtrip may lose precision due to integer division
+    let r = roundtrip(24000)
+    assert r == 24000 || r == 23999 || r == 24001
+}

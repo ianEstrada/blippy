@@ -1,0 +1,5 @@
+Package {
+    name: "clippy_buffer"
+    version: "0.1.0"
+    entry: "clippy_buffer.main"
+}

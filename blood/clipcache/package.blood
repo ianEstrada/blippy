@@ -1,0 +1,5 @@
+Package {
+    name: "clippy_clipcache"
+    version: "0.1.0"
+    entry: "clippy_clipcache.main"
+}

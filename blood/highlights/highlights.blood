@@ -1,0 +1,213 @@
+namespace clippy_highlights
+
+/// RMS (volumen medio) de un buffer PCM (i64 samples), normalizado 0..1.
+pub fn audio_rms(samples: Vec<i64>) -> f64 {
+    if samples.len() == 0 {
+        return 0.0
+    }
+    let sq: f64 = 0.0
+    let i: u64 = 0
+    while i < samples.len() {
+        let s = samples[i].to_f64()
+        sq = sq + s * s
+        i = i + 1
+    }
+    let mean = sq / samples.len().to_f64()
+    (mean.sqrt() / 32768.0)
+}
+
+/// Pico (máximo absoluto) de un buffer PCM, normalizado 0..1.
+pub fn audio_peak(samples: Vec<i64>) -> f64 {
+    if samples.len() == 0 {
+        return 0.0
+    }
+    let mx: i64 = 0
+    let i: u64 = 0
+    while i < samples.len() {
+        let a = samples[i]
+        let ab = if a < 0 { -a } else { a }
+        if ab > mx { mx = ab }
+        i = i + 1
+    }
+    mx.to_f64() / 32768.0
+}
+
+/// Porcentaje de píxeles que cambiaron entre dos frames (0..1).
+pub fn scene_diff(prev: Vec<u8>, curr: Vec<u8>, threshold: u8) -> f64 {
+    if prev.len() == 0 || prev.len() != curr.len() {
+        return 0.0
+    }
+    let changed: u64 = 0
+    let i: u64 = 0
+    while i < prev.len() {
+        let d = if prev[i] > curr[i] { (prev[i] - curr[i]).to_u64() } else { (curr[i] - prev[i]).to_u64() }
+        if d > threshold.to_u64() {
+            changed = changed + 1
+        }
+        i = i + 1
+    }
+    changed.to_f64() / prev.len().to_f64()
+}
+
+/// Score de interés (0-100).
+pub fn highlight_score(audio_rms: f64, audio_peak: f64, scene_change: f64, game_detected: bool) -> u64 {
+    let score: u64 = 0
+    if audio_peak > 0.8 {
+        score = score + 30
+    } else if audio_peak > 0.5 {
+        score = score + 15
+    }
+    if audio_rms > 0.4 {
+        score = score + 20
+    } else if audio_rms > 0.2 {
+        score = score + 10
+    }
+    if scene_change > 0.3 {
+        score = score + 25
+    } else if scene_change > 0.15 {
+        score = score + 10
+    }
+    if game_detected {
+        score = score + 15
+    }
+    if score > 100 { 100 } else { score }
+}
+
+pub const HIGHLIGHT_THRESHOLD: u64 = 60
+
+pub fn is_highlight(score: u64) -> bool {
+    score >= HIGHLIGHT_THRESHOLD
+}
+
+// --- Benchmarks ---
+
+pub fn bench_audio_rms(mut b: std.perf.Bencher) -> u64 {
+    let samples: Vec<i64> = Vec.new<i64>()
+    let i: u64 = 0
+    while i < 1000 {
+        samples.push(i.to_i64().wrapping_mul(100))
+        i = i + 1
+    }
+    let acc: u64 = 0
+    while b.step() {
+        let r = audio_rms(samples.clone())
+        acc = acc.wrapping_add((r * 1000.0).to_u64())
+    }
+    acc
+}
+
+pub fn bench_scene_diff(mut b: std.perf.Bencher) -> u64 {
+    let a: Vec<u8> = Vec.new<u8>()
+    let bb: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 10000 {
+        a.push(128)
+        bb.push(130)
+        i = i + 1
+    }
+    let acc: u64 = 0
+    while b.step() {
+        let r = scene_diff(a.clone(), bb.clone(), 10)
+        acc = acc.wrapping_add((r * 1000.0).to_u64())
+    }
+    acc
+}
+
+pub fn bench_highlight_score(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = highlight_score(0.5, 0.9, 0.4, true)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "audio_rms silence" {
+    let samples: Vec<i64> = Vec.new<i64>()
+    let i: u64 = 0
+    while i < 100 {
+        samples.push(0)
+        i = i + 1
+    }
+    let r = audio_rms(samples)
+    assert r < 0.01
+}
+
+test "audio_rms full scale" {
+    let samples: Vec<i64> = Vec.new<i64>()
+    let i: u64 = 0
+    while i < 100 {
+        samples.push(32767)
+        i = i + 1
+    }
+    let r = audio_rms(samples)
+    assert r > 0.9
+}
+
+test "audio_peak empty" {
+    let samples: Vec<i64> = Vec.new<i64>()
+    assert audio_peak(samples) == 0.0
+}
+
+test "audio_peak max" {
+    let samples: Vec<i64> = Vec.new<i64>()
+    samples.push(0)
+    samples.push(32767)
+    samples.push(0)
+    let r = audio_peak(samples)
+    assert r > 0.99
+}
+
+test "scene_diff identical" {
+    let frame: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 100 {
+        frame.push(128)
+        i = i + 1
+    }
+    let r = scene_diff(frame.clone(), frame, 10)
+    assert r == 0.0
+}
+
+test "scene_diff all changed" {
+    let a: Vec<u8> = Vec.new<u8>()
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 100 {
+        a.push(0)
+        b.push(255)
+        i = i + 1
+    }
+    let r = scene_diff(a, b, 10)
+    assert r > 0.99
+}
+
+test "scene_diff different size" {
+    let a: Vec<u8> = Vec.new<u8>()
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 100 { a.push(0); i = i + 1 }
+    i = 0
+    while i < 50 { b.push(0); i = i + 1 }
+    let r = scene_diff(a, b, 10)
+    assert r == 0.0
+}
+
+test "highlight_score high" {
+    let s = highlight_score(0.5, 0.9, 0.4, true)
+    assert s >= 60
+    assert is_highlight(s)
+}
+
+test "highlight_score low" {
+    let s = highlight_score(0.05, 0.1, 0.05, false)
+    assert s < 60
+    assert !is_highlight(s)
+}
+
+test "highlight threshold" {
+    assert is_highlight(60)
+    assert !is_highlight(59)
+}

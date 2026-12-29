@@ -1,0 +1,261 @@
+namespace clippy_config
+
+/// Modo de captura: "pantalla" o "juegos".
+pub fn is_games_mode(mode: str) -> bool {
+    mode == "juegos"
+}
+
+/// Configuración persistente de Clippy (parte pura, sin Windows API).
+/// En Rust se complementa con output_dir y max_seconds (que dependen del SO).
+@derive(std.Json)
+pub struct Config {
+    pub enabled: bool
+    pub seconds: u32
+    pub hotkey_vk: u32
+    pub hotkey_mods: u32
+    pub fps: u32
+    pub bitrate_mbps: u32
+    pub resolution: u32
+    pub game_audio: bool
+    pub game_volume: u32
+    pub desktop_audio: bool
+    pub desktop_volume: u32
+    pub mic_audio: bool
+    pub mic_volume: u32
+    pub mic_device: str
+    pub capture_mode: str
+    pub cursor: bool
+    pub sound_on_save: bool
+    pub toggle_vk: u32
+    pub toggle_mods: u32
+    pub editor_vk: u32
+    pub editor_mods: u32
+    pub folder_vk: u32
+    pub folder_mods: u32
+    pub language: str
+}
+
+pub fn default_config() -> Config {
+    Config {
+        enabled: true
+        seconds: 30
+        hotkey_vk: 0x78
+        hotkey_mods: 0
+        fps: 60
+        bitrate_mbps: 30
+        resolution: 0
+        game_audio: true
+        game_volume: 100
+        desktop_audio: true
+        desktop_volume: 100
+        mic_audio: false
+        mic_volume: 100
+        mic_device: ""
+        capture_mode: "pantalla"
+        cursor: false
+        sound_on_save: true
+        toggle_vk: 0
+        toggle_mods: 0
+        editor_vk: 0
+        editor_mods: 0
+        folder_vk: 0
+        folder_mods: 0
+        language: "auto"
+    }
+}
+
+/// Normaliza valores fuera de rango (equivalente a Config::sanitize de Rust).
+pub fn sanitize_fps(fps: u32) -> u32 {
+    if fps == 30 || fps == 60 || fps == 120 {
+        fps
+    } else {
+        60
+    }
+}
+
+pub fn sanitize_bitrate(b: u32) -> u32 {
+    if b < 5 { 5 } else if b > 150 { 150 } else { b }
+}
+
+pub fn sanitize_volume(v: u32, max: u32) -> u32 {
+    if v > max { max } else { v }
+}
+
+pub fn sanitize_resolution(r: u32) -> u32 {
+    if r == 0 || r == 720 || r == 1080 || r == 1440 {
+        r
+    } else {
+        0
+    }
+}
+
+/// Valida que el vk sea válido (0 = sin asignar, o 1..=0xFE).
+pub fn sanitize_vk(vk: u32) -> u32 {
+    if vk == 0 || vk <= 0xFE { vk } else { 0 }
+}
+
+/// Mascara de mods a 3 bits.
+pub fn sanitize_mods(m: u32) -> u32 {
+    m & 0x7
+}
+
+/// El cursor va solo con "Toda la pantalla".
+pub fn cursor_on(cursor: bool, capture_mode: str) -> bool {
+    cursor && capture_mode == "pantalla"
+}
+
+/// Audio activo si al menos un canal está prendido.
+pub fn audio_on(game: bool, desktop: bool, mic: bool) -> bool {
+    game || desktop || mic
+}
+
+/// Codec de idioma válido.
+pub fn is_valid_language(lang: str) -> bool {
+    lang == "auto" || lang == "es" || lang == "en" || lang == "pt"
+}
+
+test "default config serializes case" {
+    let c = default_config()
+    let s = std.json.encode(c)
+    assert s.contains("\"enabled\":true")
+    assert s.contains("\"fps\":60")
+    assert s.contains("\"capture_mode\":\"pantalla\"")
+}
+
+test "sanitize fps case" {
+    assert sanitize_fps(30) == 30
+    assert sanitize_fps(60) == 60
+    assert sanitize_fps(120) == 120
+    assert sanitize_fps(45) == 60
+    assert sanitize_fps(0) == 60
+}
+
+test "sanitize bitrate clamps case" {
+    assert sanitize_bitrate(0) == 5
+    assert sanitize_bitrate(5) == 5
+    assert sanitize_bitrate(30) == 30
+    assert sanitize_bitrate(200) == 150
+}
+
+test "sanitize resolution case" {
+    assert sanitize_resolution(0) == 0
+    assert sanitize_resolution(1080) == 1080
+    assert sanitize_resolution(999) == 0
+}
+
+test "sanitize volume case" {
+    assert sanitize_volume(50, 100) == 50
+    assert sanitize_volume(150, 100) == 100
+    assert sanitize_volume(0, 100) == 0
+}
+
+test "sanitize vk case" {
+    assert sanitize_vk(0) == 0
+    assert sanitize_vk(0x78) == 0x78
+    assert sanitize_vk(0xFF) == 0
+    assert sanitize_vk(0x100) == 0
+}
+
+test "sanitize mods case" {
+    assert sanitize_mods(0x7) == 0x7
+    assert sanitize_mods(0xF) == 0x7
+    assert sanitize_mods(0) == 0
+}
+
+test "cursor on logic case" {
+    assert cursor_on(true, "pantalla") == true
+    assert cursor_on(true, "juegos") == false
+    assert cursor_on(false, "pantalla") == false
+}
+
+test "audio on logic case" {
+    assert audio_on(true, false, false) == true
+    assert audio_on(false, false, false) == false
+    assert audio_on(false, true, true) == true
+}
+
+test "is valid language case" {
+    assert is_valid_language("auto") == true
+    assert is_valid_language("es") == true
+    assert is_valid_language("xx") == false
+}
+
+test "roundtrip json case" {
+    let c = default_config()
+    let s = std.json.encode(c)
+    let c2: Config = std.json.decode<Config>(s)?
+    assert c2.enabled == c.enabled
+    assert c2.fps == c.fps
+    assert c2.seconds == c.seconds
+    assert c2.capture_mode == c.capture_mode
+    assert c2.language == c.language
+}
+/// Funcion exportada para FFI de prueba (devuelve segundos por defecto).
+@export("default_seconds")
+pub fn default_seconds() -> u32 {
+    30
+}
+
+@export("sanitize_fps_ffi")
+pub fn sanitize_fps_ffi(fps: u32) -> u32 {
+    sanitize_fps(fps)
+}
+namespace clippy_config
+
+/// Benchmark: sanitize_fps (100k iterations equivalent via step loop).
+pub fn bench_sanitize_fps(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = sanitize_fps(45)
+        acc = acc.wrapping_add(r.to_u64())
+    }
+    acc
+}
+
+/// Benchmark: sanitize_bitrate.
+pub fn bench_sanitize_bitrate(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = sanitize_bitrate(200)
+        acc = acc.wrapping_add(r.to_u64())
+    }
+    acc
+}
+
+/// Benchmark: default_config + encode + decode roundtrip.
+pub fn bench_config_roundtrip(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let c = default_config()
+        let s = std.json.encode(c)
+        let c2: Config = try { std.json.decode<Config>(s)? } catch { _ => default_config() }
+        acc = acc.wrapping_add(c2.fps.to_u64())
+    }
+    acc
+}
+
+/// Benchmark: sanitize completo (equivalente a Config::sanitize de Rust).
+pub fn bench_sanitize_full(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let fps = sanitize_fps(45)
+        let br = sanitize_bitrate(200)
+        let res = sanitize_resolution(999)
+        let gv = sanitize_volume(150, 100)
+        let dv = sanitize_volume(50, 100)
+        let mv = sanitize_volume(250, 200)
+        let vk = sanitize_vk(0x100)
+        let mods = sanitize_mods(0xF)
+        acc = acc.wrapping_add(fps.to_u64() + br.to_u64() + res.to_u64() + gv.to_u64() + dv.to_u64() + mv.to_u64() + vk.to_u64() + mods.to_u64())
+    }
+    acc
+}
+
+/// Benchmark: cursor_on.
+pub fn bench_cursor_on(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if cursor_on(true, "pantalla") { acc = acc.wrapping_add(1) }
+    }
+    acc
+}

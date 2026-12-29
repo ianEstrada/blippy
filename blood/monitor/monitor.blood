@@ -1,0 +1,181 @@
+namespace clippy_monitor
+
+/// Selecciona el monitor a grabar por prioridad: juego > activo > primario.
+pub fn select_monitor(game: u64, active: u64, primary: u64, has_game: bool, has_active: bool) -> u64 {
+    if has_game {
+        return game
+    }
+    if has_active {
+        return active
+    }
+    primary
+}
+
+/// Verifica si un monitor sigue disponible.
+pub fn monitor_available(monitor_id: u64, available: Vec<u64>) -> bool {
+    let i: u64 = 0
+    while i < available.len() {
+        if available[i] == monitor_id {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+/// Fallback: si el monitor del juego desapareció, usar primario o el primero disponible.
+pub fn fallback_monitor(game_monitor: u64, available: Vec<u64>, primary: u64) -> u64 {
+    if monitor_available(game_monitor, available.clone()) {
+        return game_monitor
+    }
+    if monitor_available(primary, available.clone()) {
+        return primary
+    }
+    if available.len() > 0 {
+        return available[0]
+    }
+    primary
+}
+
+/// Ajusta una resolución al monitor: no superar las dimensiones del monitor.
+pub fn fit_to_monitor(req_w: u64, req_h: u64, mon_w: u64, mon_h: u64) -> (u64, u64) {
+    if req_w == 0 || req_h == 0 {
+        return (mon_w, mon_h)
+    }
+    if req_w <= mon_w && req_h <= mon_h {
+        return (req_w, req_h)
+    }
+    // escalar proporcionalmente
+    let scale_w = mon_w.to_f64() / req_w.to_f64()
+    let scale_h = mon_h.to_f64() / req_h.to_f64()
+    let scale = if scale_w < scale_h { scale_w } else { scale_h }
+    let w = (req_w.to_f64() * scale).to_u64()
+    let h = (req_h.to_f64() * scale).to_u64()
+    if w == 0 { (1, h) } else if h == 0 { (w, 1) } else { (w, h) }
+}
+
+/// Cuenta de monitores disponibles.
+pub fn monitor_count(available: Vec<u64>) -> u64 {
+    available.len()
+}
+
+// --- Benchmarks ---
+
+pub fn bench_select_monitor(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = select_monitor(2, 1, 0, true, true)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+pub fn bench_monitor_available(mut b: std.perf.Bencher) -> u64 {
+    let avail: Vec<u64> = Vec.new<u64>()
+    avail.push(0)
+    avail.push(1)
+    avail.push(2)
+    let acc: u64 = 0
+    while b.step() {
+        if monitor_available(2, avail.clone()) { acc = acc.wrapping_add(1) }
+    }
+    acc
+}
+
+pub fn bench_fit_to_monitor(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let (w, h) = fit_to_monitor(3840, 2160, 1920, 1080)
+        acc = acc.wrapping_add(w + h)
+    }
+    acc
+}
+
+pub fn bench_fallback_monitor(mut b: std.perf.Bencher) -> u64 {
+    let avail: Vec<u64> = Vec.new<u64>()
+    avail.push(0)
+    avail.push(1)
+    let acc: u64 = 0
+    while b.step() {
+        let r = fallback_monitor(99, avail.clone(), 0)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "select monitor game priority" {
+    assert select_monitor(2, 1, 0, true, true) == 2
+    assert select_monitor(2, 1, 0, true, false) == 2
+}
+
+test "select monitor active fallback" {
+    assert select_monitor(2, 1, 0, false, true) == 1
+}
+
+test "select monitor primary fallback" {
+    assert select_monitor(2, 1, 0, false, false) == 0
+}
+
+test "monitor available yes" {
+    let avail: Vec<u64> = Vec.new<u64>()
+    avail.push(0)
+    avail.push(1)
+    avail.push(2)
+    assert monitor_available(1, avail) == true
+}
+
+test "monitor available no" {
+    let avail: Vec<u64> = Vec.new<u64>()
+    avail.push(0)
+    avail.push(1)
+    assert monitor_available(5, avail) == false
+}
+
+test "fallback monitor game exists" {
+    let avail: Vec<u64> = Vec.new<u64>()
+    avail.push(0)
+    avail.push(1)
+    avail.push(2)
+    assert fallback_monitor(2, avail, 0) == 2
+}
+
+test "fallback monitor game gone uses primary" {
+    let avail: Vec<u64> = Vec.new<u64>()
+    avail.push(0)
+    avail.push(1)
+    assert fallback_monitor(99, avail, 0) == 0
+}
+
+test "fallback monitor primary gone uses first" {
+    let avail: Vec<u64> = Vec.new<u64>()
+    avail.push(1)
+    avail.push(2)
+    assert fallback_monitor(99, avail, 0) == 1
+}
+
+test "fit to monitor exact" {
+    let (w, h) = fit_to_monitor(1920, 1080, 1920, 1080)
+    assert w == 1920
+    assert h == 1080
+}
+
+test "fit to monitor downscale" {
+    let (w, h) = fit_to_monitor(3840, 2160, 1920, 1080)
+    assert w <= 1920
+    assert h <= 1080
+}
+
+test "fit to monitor zero means native" {
+    let (w, h) = fit_to_monitor(0, 0, 1920, 1080)
+    assert w == 1920
+    assert h == 1080
+}
+
+test "monitor count" {
+    let avail: Vec<u64> = Vec.new<u64>()
+    avail.push(0)
+    avail.push(1)
+    assert monitor_count(avail) == 2
+}

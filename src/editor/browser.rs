@@ -84,6 +84,8 @@ pub(super) struct Browser {
     pub(super) dir: Option<PathBuf>,
     /// Las carpetas de adentro de la de los clips.
     pub(super) folders: Vec<Folder>,
+    /// Vista en mosaico (4 columnas) en vez de 2.
+    pub(super) tile_mode: bool,
     /// Lo elegido.
     pub(super) sel: HashSet<PathBuf>,
     /// Desde dónde elige Shift + clic (lugar en la lista de videos).
@@ -191,11 +193,20 @@ fn asset_card(ui: &mut egui::Ui, rect: Rect, a: &Asset, info: Option<&library::I
     }
     ui.set_opacity(opacity);
     let title = &a.title;
-    let resp = resp.on_hover_text(trf!(
-        "{title}\nArrastralo a una carpeta o a la línea de tiempo; con doble clic va al final de la línea",
-        "{title}\nDrag it to a folder or to the timeline; double-click to add it at the end of the timeline",
-        "{title}\nArraste-o para uma pasta ou para a linha do tempo; com clique duplo vai para o fim da linha"
-    ));
+    let resp = resp.on_hover_ui(|ui| {
+        if let Some(i) = info {
+            if let Some(t) = i.cover.clone() {
+                ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(280.0, 157.5)));
+                ui.add_space(4.0);
+            }
+        }
+        ui.label(RichText::new(title).strong());
+        ui.label(RichText::new(trf!(
+            "Arrastralo a una carpeta o a la línea de tiempo; doble clic va al final de la línea",
+            "Drag it to a folder or to the timeline; double-click adds at the end",
+            "Arraste-o para uma pasta ou para a linha do tempo; clique duplo vai para o fim"
+        )).size(11.0).color(MUTED));
+    });
     (resp, add)
 }
 
@@ -311,6 +322,17 @@ impl EditorApp {
                 if r.clicked() {
                     self.import_dialog();
                 }
+                // Alternar entre vista de 2 columnas y mosaico de 4.
+                let tile_tip = if self.browser.tile_mode {
+                    tr!("Vista de lista (2 columnas)", "List view (2 columns)", "Vista de lista (2 colunas)")
+                } else {
+                    tr!("Vista en mosaico (4 columnas)", "Tile view (4 columns)", "Vista em mosaico (4 colunas)")
+                };
+                let tile_label = if self.browser.tile_mode { "2" } else { "4" };
+                if icon_only_button(ui, Glyph::Film, Kind::Ghost, tile_tip).clicked() {
+                    self.browser.tile_mode = !self.browser.tile_mode;
+                }
+                let _ = tile_label;
                 if self.browser.dir.is_none() {
                     let r = icon_only_button(ui, Glyph::NewFolder, Kind::Ghost, new_folder());
                     if r.clicked() {
@@ -430,7 +452,8 @@ impl EditorApp {
 
     fn library_grid(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
         let nf = if self.browser.dir.is_none() { self.browser.folders.len() } else { 0 };
-        let w = ((ui.available_width() - GAP) / 2.0).floor();
+        let cols: usize = if self.browser.tile_mode { 4 } else { 2 };
+        let w = ((ui.available_width() - GAP * (cols as f32 - 1.0)) / cols as f32).floor().max(60.0);
         let card = egui::vec2(w, (w * 9.0 / 16.0).round() + CARD_TEXT_H);
         let row_h = card.y + ROW_GAP;
         let n = nf + self.assets.len();
@@ -447,15 +470,15 @@ impl EditorApp {
         let bg = ui.interact(Rect::from_x_y_ranges(ui.clip_rect().x_range(), area.y_range()), ui.id().with("lib_bg"), Sense::click_and_drag());
         let b = &mut self.browser;
         let out = sa.show_viewport(ui, |ui, view| {
-            ui.set_height(n.div_ceil(2) as f32 * row_h);
+            ui.set_height(n.div_ceil(cols) as f32 * row_h);
             let origin = ui.max_rect().min;
-            let at = |k: usize| Rect::from_min_size(Pos2::new((k % 2) as f32 * (w + GAP), (k / 2) as f32 * row_h), card);
+            let at = |k: usize| Rect::from_min_size(Pos2::new((k % cols) as f32 * (w + GAP), (k / cols) as f32 * row_h), card);
             let screen = view.translate(origin.to_vec2());
             // El mouse sobre la lista (no sobre lo que quedó tapado arriba o abajo).
             let pointer = ui.input(|i| i.pointer.interact_pos()).filter(|h| screen.contains(*h));
             let mut over_card = false;
-            let first = (view.top() / row_h).floor().max(0.0) as usize * 2;
-            let last = ((view.bottom() / row_h).ceil() as usize * 2).min(n);
+            let first = (view.top() / row_h).floor().max(0.0) as usize * cols;
+            let last = ((view.bottom() / row_h).ceil() as usize * cols).min(n);
             for k in first.max(nf)..last {
                 let a = &self.assets[k - nf];
                 self.loader.want_cover(&a.path, (a.size, a.modified));

@@ -1,0 +1,148 @@
+namespace clippy_zero_copy
+
+/// Stride alineado a 16 bytes (requisito de NV12/D3D11).
+pub fn nv12_stride(width: u64) -> u64 {
+    (width + 15) / 16 * 16
+}
+
+/// Tamaño del buffer NV12: plano Y (stride × height) + plano UV (stride × height/2).
+pub fn nv12_size(width: u64, height: u64) -> u64 {
+    let stride = nv12_stride(width)
+    let y_plane = stride * height
+    let uv_plane = stride * (height / 2)
+    y_plane + uv_plane
+}
+
+/// Bytes por frame BGRA (4 bytes por píxel).
+pub fn frame_bytes_bgra(width: u64, height: u64) -> u64 {
+    width * height * 4
+}
+
+/// Cantidad de frames en el buffer circular.
+pub fn buffer_frame_count(duration_ms: u64, fps: u64) -> u64 {
+    if fps == 0 { return 0 }
+    duration_ms * fps / 1000
+}
+
+/// Memoria GPU estimada para el buffer (bytes).
+pub fn gpu_memory_estimate(width: u64, height: u64, fps: u64, buffer_seconds: u64) -> u64 {
+    let frames = buffer_seconds * fps
+    let per_frame = nv12_size(width, height)
+    frames * per_frame
+}
+
+/// Comparación: memoria CPU (readback) vs GPU (zero-copy).
+/// CPU: frame en RAM (BGRA) + NV12 en RAM + encoder input.
+/// GPU: solo NV12 en VRAM, sin readback.
+pub fn cpu_memory_per_frame(width: u64, height: u64) -> u64 {
+    // BGRA readback + NV12 conversion buffer
+    frame_bytes_bgra(width, height) + nv12_size(width, height)
+}
+
+pub fn gpu_memory_per_frame(width: u64, height: u64) -> u64 {
+    // Solo NV12 en VRAM
+    nv12_size(width, height)
+}
+
+/// Ahorro de memoria por frame con zero-copy (porcentaje).
+pub fn memory_savings_pct(width: u64, height: u64) -> u64 {
+    let cpu = cpu_memory_per_frame(width, height)
+    let gpu = gpu_memory_per_frame(width, height)
+    if cpu == 0 { return 0 }
+    (cpu - gpu) * 100 / cpu
+}
+
+/// Latencia estimada de readback (ms) para una resolución dada.
+/// Estimación basada en ancho de banda PCIe: ~16 GB/s.
+pub fn readback_latency_ms(width: u64, height: u64) -> u64 {
+    let bytes = frame_bytes_bgra(width, height)
+    // 16 GB/s = 16000 MB/s = 16000000 KB/s
+    let ms = (bytes * 1000) / (16 * 1024 * 1024 * 1024 / 1000)
+    if ms == 0 { 1 } else { ms }
+}
+
+// --- Benchmarks ---
+
+pub fn bench_nv12_size(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = nv12_size(1920, 1080)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+pub fn bench_nv12_stride(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = nv12_stride(1920)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+pub fn bench_gpu_memory_estimate(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = gpu_memory_estimate(1920, 1080, 60, 30)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+pub fn bench_memory_savings(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = memory_savings_pct(1920, 1080)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "nv12 stride aligned case" {
+    assert nv12_stride(1920) == 1920
+    assert nv12_stride(1921) == 1936
+    assert nv12_stride(1919) == 1920
+}
+
+test "nv12 size 1080p case" {
+    let s = nv12_size(1920, 1080)
+    // 1920*1080 + 1920*540 = 2073600 + 1036800 = 3110400
+    assert s == 3110400
+}
+
+test "frame bytes bgra 1080p case" {
+    assert frame_bytes_bgra(1920, 1080) == 8294400
+}
+
+test "buffer frame count case" {
+    assert buffer_frame_count(30000, 60) == 1800
+    assert buffer_frame_count(0, 60) == 0
+    assert buffer_frame_count(1000, 0) == 0
+}
+
+test "gpu memory estimate case" {
+    let m = gpu_memory_estimate(1920, 1080, 60, 30)
+    // 1800 frames * 3110400 bytes = ~5.6 GB
+    assert m > 5000000000
+}
+
+test "cpu vs gpu memory case" {
+    let cpu = cpu_memory_per_frame(1920, 1080)
+    let gpu = gpu_memory_per_frame(1920, 1080)
+    assert cpu > gpu
+}
+
+test "memory savings pct case" {
+    let pct = memory_savings_pct(1920, 1080)
+    // CPU: 8294400 + 3110400 = 11404800; GPU: 3110400; savings = 72%
+    assert pct > 70
+    assert pct < 75
+}
+
+test "readback latency case" {
+    let ms = readback_latency_ms(1920, 1080)
+    assert ms >= 1
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "clippy_game"
+    version: "0.1.0"
+    entry: "clippy_game.main"
+}

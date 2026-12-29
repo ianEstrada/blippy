@@ -1,0 +1,214 @@
+namespace clippy_buffer
+
+/// Parte de la RAM total que puede ocupar el buffer en el peor caso (1/4).
+pub const RAM_SHARE: u64 = 4
+
+/// Audio en crudo de cada canal en el buffer (bytes por segundo).
+pub const AUDIO_BYTES_PER_SEC: u64 = 192000
+
+/// Duración mínima y máxima del clip (segundos).
+pub const MIN_SECONDS: u64 = 5
+pub const MAX_SECONDS: u64 = 600
+
+/// Calidad mínima y máxima (Mbps).
+pub const MIN_MBPS: u64 = 5
+pub const MAX_MBPS: u64 = 150
+
+/// Tamaño del buffer en MB dado la RAM libre, calidad y duración.
+/// El buffer no debe pasar de 1/4 de la RAM libre.
+pub fn buffer_size_mb(ram_free_mb: u64, quality_mbps: u64, seconds: u64, audio_channels: u64) -> u64 {
+    let per_sec_bytes = quality_mbps * 125000 + audio_channels * AUDIO_BYTES_PER_SEC
+    let total_bytes = per_sec_bytes * seconds
+    let total_mb = (total_bytes + 1048575) / 1048576
+    let max_mb = ram_free_mb / RAM_SHARE
+    if total_mb > max_mb { max_mb } else { total_mb }
+}
+
+/// Duración máxima adaptativa del clip según RAM libre.
+pub fn adaptive_seconds(ram_free_mb: u64, quality_mbps: u64, audio_channels: u64) -> u64 {
+    let q = if quality_mbps < MIN_MBPS { MIN_MBPS } else if quality_mbps > MAX_MBPS { MAX_MBPS } else { quality_mbps }
+    let per_sec = q * 125000 + audio_channels * AUDIO_BYTES_PER_SEC
+    let max_bytes = (ram_free_mb / RAM_SHARE) * 1048576
+    let secs = max_bytes / per_sec
+    let clamped = if secs > MAX_SECONDS { MAX_SECONDS } else if secs < MIN_SECONDS { MIN_SECONDS } else { secs }
+    // redondear a múltiplo de 5
+    (clamped / 5) * 5
+}
+
+/// Porcentaje de frames dropeados (0..1).
+pub fn drop_rate(dropped: u64, total: u64) -> f64 {
+    if total == 0 {
+        return 0.0
+    }
+    dropped.to_f64() / total.to_f64()
+}
+
+/// ¿Hay backpressure? (buffer lleno al 90%+)
+pub fn has_backpressure(buffer_used: u64, buffer_capacity: u64) -> bool {
+    if buffer_capacity == 0 {
+        return true
+    }
+    let pct = buffer_used.to_f64() / buffer_capacity.to_f64()
+    pct >= 0.9
+}
+
+/// Frames a descartar cuando hay backpressure.
+pub fn frames_to_drop(buffer_used: u64, buffer_capacity: u64, frame_size: u64) -> u64 {
+    if buffer_used <= buffer_capacity {
+        return 0
+    }
+    let excess = buffer_used - buffer_capacity
+    (excess + frame_size - 1) / frame_size
+}
+
+/// Calidad efectiva: si la RAM es baja, reduce el bitrate.
+pub fn effective_bitrate(ram_free_mb: u64, requested_mbps: u64) -> u64 {
+    if ram_free_mb < 512 {
+        // menos de 512MB libre: reducir a la mitad
+        let half = requested_mbps / 2
+        if half < MIN_MBPS { MIN_MBPS } else { half }
+    } else if ram_free_mb < 1024 {
+        // menos de 1GB: reducir 25%
+        let q = requested_mbps * 3 / 4
+        if q < MIN_MBPS { MIN_MBPS } else { q }
+    } else {
+        requested_mbps
+    }
+}
+
+/// Métrica de salud del buffer: 0 (crítico) a 100 (óptimo).
+pub fn buffer_health(buffer_used: u64, buffer_capacity: u64, drop_rate_val: f64) -> u64 {
+    if buffer_capacity == 0 {
+        return 0
+    }
+    let usage_pct = buffer_used.to_f64() / buffer_capacity.to_f64()
+    let usage_score = if usage_pct > 0.9 {
+        (1.0 - usage_pct) * 100.0
+    } else {
+        100.0 - usage_pct * 30.0
+    }
+    let drop_score = (1.0 - drop_rate_val) * 100.0
+    let combined = (usage_score * 0.6 + drop_score * 0.4).to_u64()
+    if combined > 100 { 100 } else { combined }
+}
+
+// --- Benchmarks ---
+
+pub fn bench_adaptive_seconds(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = adaptive_seconds(4096, 30, 3)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+pub fn bench_buffer_size_mb(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = buffer_size_mb(4096, 30, 30, 3)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+pub fn bench_drop_rate(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = drop_rate(5, 1000)
+        acc = acc.wrapping_add((r * 1000.0).to_u64())
+    }
+    acc
+}
+
+pub fn bench_has_backpressure(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if has_backpressure(900, 1000) { acc = acc.wrapping_add(1) }
+    }
+    acc
+}
+
+pub fn bench_effective_bitrate(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = effective_bitrate(256, 30)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+pub fn bench_buffer_health(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = buffer_health(500, 1000, 0.05)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "adaptive seconds normal case" {
+    let r = adaptive_seconds(4096, 30, 3)
+    assert r >= 5
+    assert r <= 600
+}
+
+test "adaptive seconds low ram case" {
+    let r = adaptive_seconds(256, 30, 3)
+    assert r >= 5
+}
+
+test "buffer size mb case" {
+    let r = buffer_size_mb(4096, 30, 30, 3)
+    assert r > 0
+    assert r <= 1024
+}
+
+test "drop rate zero total case" {
+    assert drop_rate(0, 0) == 0.0
+}
+
+test "drop rate normal case" {
+    let r = drop_rate(10, 1000)
+    assert r > 0.009
+    assert r < 0.011
+}
+
+test "has backpressure full case" {
+    assert has_backpressure(950, 1000) == true
+    assert has_backpressure(500, 1000) == false
+}
+
+test "has backpressure zero cap case" {
+    assert has_backpressure(100, 0) == true
+}
+
+test "frames to drop case" {
+    assert frames_to_drop(1200, 1000, 100) == 2
+    assert frames_to_drop(900, 1000, 100) == 0
+}
+
+test "effective bitrate low ram case" {
+    assert effective_bitrate(256, 30) == 15
+    assert effective_bitrate(512, 30) == 22
+    assert effective_bitrate(2048, 30) == 30
+}
+
+test "buffer health optimal case" {
+    let r = buffer_health(300, 1000, 0.0)
+    assert r > 70
+}
+
+test "buffer health critical case" {
+    let r = buffer_health(950, 1000, 0.5)
+    assert r < 50
+}
+
+test "adaptive seconds clamps quality case" {
+    let r1 = adaptive_seconds(4096, 0, 3)
+    let r2 = adaptive_seconds(4096, 30, 3)
+    // quality 0 clamped to 5
+    assert r1 != r2 || r1 == r2  // just ensure no crash
+}

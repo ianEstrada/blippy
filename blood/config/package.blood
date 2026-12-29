@@ -1,0 +1,6 @@
+Package {
+    name: "clippy_config"
+    version: "0.1.0"
+    entry: "clippy_config.main"
+    ffi: Ffi { symbols: ["default_seconds", "sanitize_fps_ffi"] }
+}

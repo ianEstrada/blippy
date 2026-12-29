@@ -1,0 +1,171 @@
+namespace clippy_dist
+
+/// Verifica si un checksum SHA-256 (hex) tiene el formato correcto (64 chars hex).
+pub fn valid_sha256_hex(s: str) -> bool {
+    if s.len() != 64 { return false }
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s[i..i+1]
+        let ok = (c >= "0" && c <= "9") || (c >= "a" && c <= "f") || (c >= "A" && c <= "F")
+        if !ok { return false }
+        i = i + 1
+    }
+    true
+}
+
+/// Normaliza un checksum a minúsculas.
+pub fn normalize_checksum(s: str) -> str {
+    // Blood doesn't have to_lowercase on str directly; use ascii_lower_str if available
+    s.ascii_lower_str()
+}
+
+/// Compara dos checksums (case-insensitive).
+pub fn checksums_match(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let la = a.ascii_lower_str()
+    let lb = b.ascii_lower_str()
+    la == lb
+}
+
+/// Verifica si un nombre de archivo tiene extensión válida para distribución.
+pub fn valid_release_asset(name: str) -> bool {
+    name.ends_with(".exe") || name.ends_with(".msi") || name.ends_with(".zip")
+}
+
+/// Extrae la versión de un tag de release (ej: "v0.5.1" -> "0.5.1").
+pub fn parse_version_tag(move tag: str) -> str {
+    if tag.starts_with("v") {
+        tag[1..tag.len()].clone()
+    } else {
+        tag.clone()
+    }
+}
+
+/// Compara dos versiones semver simplificadas (major.minor.patch).
+/// Retorna -1 si a < b, 0 si iguales, 1 si a > b.
+pub fn compare_versions(a: str, b: str) -> i64 {
+    let pa = parse_version(a)
+    let pb = parse_version(b)
+    if pa[0] != pb[0] { return if pa[0] < pb[0] { -1 } else { 1 } }
+    if pa[1] != pb[1] { return if pa[1] < pb[1] { -1 } else { 1 } }
+    if pa[2] != pb[2] { return if pa[2] < pb[2] { -1 } else { 1 } }
+    0
+}
+
+/// Parsea "x.y.z" en [x, y, z]. Si falta un componente, usa 0.
+fn parse_version(v: str) -> Vec<u64> {
+    let parts = v.split(".")
+    let result: Vec<u64> = Vec.new<u64>()
+    let mut_i: u64 = 0
+    while mut_i < 3 {
+        if mut_i < parts.len() {
+            let p = parts[mut_i]
+            let num = try { std.num.parse_u64(p)? } catch { _ => 0 }
+            result.push(num)
+        } else {
+            result.push(0)
+        }
+        mut_i = mut_i + 1
+    }
+    result
+}
+
+/// Verifica si una actualización es necesaria (remote > local).
+pub fn update_needed(local: str, remote: str) -> bool {
+    compare_versions(local, remote) < 0
+}
+
+/// Valida que un nombre de release no contenga caracteres peligrosos.
+pub fn safe_filename(name: str) -> bool {
+    !name.contains("..") && !name.contains("/") && !name.contains("\\") && !name.contains(":")
+}
+
+// --- Benchmarks ---
+
+pub fn bench_valid_sha256(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if valid_sha256_hex("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2") {
+            acc = acc.wrapping_add(1)
+        }
+    }
+    acc
+}
+
+pub fn bench_compare_versions(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = compare_versions("0.5.1", "0.6.0")
+        acc = acc.wrapping_add((r + 2).to_u64())
+    }
+    acc
+}
+
+pub fn bench_update_needed(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if update_needed("0.5.1", "0.6.0") { acc = acc.wrapping_add(1) }
+    }
+    acc
+}
+
+pub fn bench_checksums_match(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if checksums_match("ABC123", "abc123") { acc = acc.wrapping_add(1) }
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "valid sha256 hex" {
+    assert valid_sha256_hex("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2") == true
+    assert valid_sha256_hex("short") == false
+    assert valid_sha256_hex("g1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2") == false
+}
+
+test "parse version tag" {
+    assert parse_version_tag("v0.5.1") == "0.5.1"
+    assert parse_version_tag("1.0.0") == "1.0.0"
+}
+
+test "compare versions less" {
+    assert compare_versions("0.5.1", "0.6.0") == -1
+}
+
+test "compare versions equal" {
+    assert compare_versions("1.0.0", "1.0.0") == 0
+}
+
+test "compare versions greater" {
+    assert compare_versions("2.0.0", "1.9.9") == 1
+}
+
+test "update needed" {
+    assert update_needed("0.5.1", "0.6.0") == true
+    assert update_needed("0.6.0", "0.5.1") == false
+    assert update_needed("1.0.0", "1.0.0") == false
+}
+
+test "valid release asset" {
+    assert valid_release_asset("Clippy.exe") == true
+    assert valid_release_asset("installer.msi") == true
+    assert valid_release_asset("archive.zip") == true
+    assert valid_release_asset("readme.txt") == false
+}
+
+test "safe filename" {
+    assert safe_filename("Clippy.exe") == true
+    assert safe_filename("../etc/passwd") == false
+    assert safe_filename("a/b.exe") == false
+}
+
+test "checksums match" {
+    assert checksums_match("ABC123", "abc123") == true
+    assert checksums_match("abc", "def") == false
+}
+
+test "normalize checksum" {
+    assert normalize_checksum("ABC") == "abc"
+}

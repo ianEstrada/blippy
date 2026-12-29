@@ -1,0 +1,5 @@
+Package {
+    name: "clippy_mf"
+    version: "0.1.0"
+    entry: "clippy_mf.main"
+}

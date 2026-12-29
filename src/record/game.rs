@@ -307,3 +307,109 @@ fn covers_monitor(h: HWND) -> bool {
         r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
     }
 }
+
+/// Verifica si el ejecutable tiene firma digital (Authenticode). Devuelve false si no se puede verificar.
+pub fn has_signature(path: &str) -> bool {
+    use windows::Win32::Security::WinTrust::*;
+    use windows::core::PCWSTR;
+    if path.is_empty() || !std::path::Path::new(path).is_absolute() {
+        return false;
+    }
+    unsafe {
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut file_info = WINTRUST_FILE_INFO {
+            cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+            pcwszFilePath: PCWSTR(wide.as_ptr()),
+            hFile: windows::Win32::Foundation::HANDLE::default(),
+            pgKnownSubject: std::ptr::null_mut(),
+        };
+        let mut data = WINTRUST_DATA {
+            cbStruct: std::mem::size_of::<WINTRUST_DATA>() as u32,
+            pPolicyCallbackData: std::ptr::null_mut(),
+            pSIPClientData: std::ptr::null_mut(),
+            dwUIChoice: WTD_UI_NONE,
+            fdwRevocationChecks: WTD_REVOKE_NONE,
+            dwUnionChoice: WTD_CHOICE_FILE,
+            Anonymous: WINTRUST_DATA_0 { pFile: &mut file_info },
+            dwStateAction: WTD_STATEACTION_IGNORE,
+            hWVTStateData: windows::Win32::Foundation::HANDLE::default(),
+            pwszURLReference: windows::core::PWSTR::null(),
+            dwProvFlags: WTD_REVOCATION_CHECK_NONE,
+            dwUIContext: WTD_UICONTEXT_EXECUTE,
+            pSignatureSettings: std::ptr::null_mut(),
+        };
+        let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        let r = WinVerifyTrust(windows::Win32::Foundation::HWND::default(), &mut action, &mut data as *mut _ as *mut core::ffi::c_void);
+        // 0 = TRUST_E_NOSIGNATURE? Actually 0 means success (trusted). Non-zero means not trusted/no signature.
+        r == 0
+    }
+}
+
+/// Score de "es juego" (0-100) combinando múltiples señales. Umbral: >= 50.
+pub fn game_score(name: &str, path: &str, fullscreen: bool) -> u32 {
+    if name.is_empty() {
+        return 0;
+    }
+    let lower = name.to_ascii_lowercase();
+    // Señal 1: está en la lista de no-juegos → 0
+    if NOT_GAMES.iter().any(|n| lower == *n) {
+        return 0;
+    }
+    let mut score: u32 = 0;
+    // Señal 2: fullscreen/borderless
+    if fullscreen {
+        score += 40;
+    }
+    // Señal 3: firma digital (Authenticode)
+    if has_signature(path) {
+        score += 15;
+    }
+    // Señal 4: path en directorio de juegos (Steam, Program Files, etc.)
+    let path_lower = path.to_ascii_lowercase();
+    if path_lower.contains("steam") || path_lower.contains("epic games") || path_lower.contains("\\games\\")
+        || path_lower.contains("riot games") || path_lower.contains("ubisoft") {
+        score += 15;
+    }
+    // Señal 5: nombre del exe con palabras clave de juego
+    if lower.contains("shipping") || lower.contains("win64") || lower.contains("game")
+        || lower.contains("client") || lower.contains("launcher") {
+        score += 10;
+    }
+    // Señal 6: no es proceso del sistema (no está en system32)
+    if !path_lower.contains("\\system32\\") && !path_lower.contains("\\syswow64\\") {
+        score += 10;
+    }
+    // Señal 7: ProductName no vacío (juegos suelen tener ProductName)
+    // (no verificable acá sin llamar a product_name; se suma en open_game)
+    score.min(100)
+}
+
+/// Versión mejorada de is_game: usa scoring en vez de lista estática.
+pub fn is_game_v2(name: &str, path: &str, fullscreen: bool) -> bool {
+    game_score(name, path, fullscreen) >= 50
+}
+
+#[cfg(test)]
+mod score_tests {
+    use super::*;
+    #[test]
+    fn chrome_not_game() {
+        assert!(!is_game_v2("chrome", "C:\\Program Files\\Google\\Chrome\\chrome.exe", true));
+        assert_eq!(game_score("chrome", "C:\\Program Files\\Google\\Chrome\\chrome.exe", true), 0);
+    }
+    #[test]
+    fn fullscreen_game() {
+        // Un juego sin firma ni path conocido pero fullscreen → 40+10 (no system32) = 50 → es juego
+        assert!(is_game_v2("mygame", "C:\\Games\\mygame\\mygame.exe", true));
+    }
+    #[test]
+    fn not_fullscreen_not_game() {
+        assert!(!is_game_v2("notepad", "C:\\Windows\\System32\\notepad.exe", false));
+    }
+    #[test]
+    fn signed_game_in_steam() {
+        // Steam path + fullscreen + not system = 40+15+10 = 65+ (signature unknown in test)
+        let s = game_score("valorant", "C:\\Riot Games\\VALORANT\\VALORANT.exe", true);
+        assert!(s >= 50);
+    }
+}
