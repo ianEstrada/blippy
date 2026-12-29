@@ -12,11 +12,11 @@ use eframe::egui::emath::TSTransform;
 
 use crate::i18n::tr;
 
-pub const BG: Color32 = Color32::from_rgb(10, 10, 10);
-pub const CARD: Color32 = Color32::from_rgb(18, 18, 18);
-pub const LINE: Color32 = Color32::from_rgb(38, 38, 38);
-pub const CONTROL: Color32 = Color32::from_rgb(32, 32, 32);
-pub const CONTROL_HOVER: Color32 = Color32::from_rgb(48, 48, 48);
+pub const BG: Color32 = Color32::from_rgb(0x16, 0x1B, 0x22);
+pub const CARD: Color32 = Color32::from_rgb(0x1C, 0x21, 0x28);
+pub const LINE: Color32 = Color32::from_rgb(0x2B, 0x31, 0x3C);
+pub const CONTROL: Color32 = Color32::from_rgb(0x21, 0x26, 0x2D);
+pub const CONTROL_HOVER: Color32 = Color32::from_rgb(0x2B, 0x31, 0x3C);
 pub const TEXT: Color32 = Color32::from_rgb(245, 245, 245);
 pub const MUTED: Color32 = Color32::from_rgb(140, 140, 140);
 pub const WHITE: Color32 = Color32::from_rgb(250, 250, 250);
@@ -30,8 +30,12 @@ pub const BORDER: Color32 = Color32::from_rgb(60, 60, 60);
 /// Ícono en reposo (se aclara a `TEXT` con el mouse encima).
 pub const ICON: Color32 = Color32::from_rgb(210, 210, 210);
 /// Botón principal con el mouse encima y apretado.
-pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(225, 225, 225);
-pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(200, 200, 200);
+/// Brand: crimson primario (#E11D48) y su hover (#FF2E54).
+pub const BRAND_CRIMSON: Color32 = Color32::from_rgb(0xE1, 0x1D, 0x48);
+pub const BRAND_CRIMSON_HOVER: Color32 = Color32::from_rgb(0xFF, 0x2E, 0x54);
+pub const PRIMARY: Color32 = BRAND_CRIMSON;
+pub const PRIMARY_HOVER: Color32 = BRAND_CRIMSON_HOVER;
+pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x3C);
 /// Capa oscura sobre toda la ventana (soltar archivos, detrás de un diálogo).
 pub const SCRIM: Color32 = Color32::from_black_alpha(200);
 /// Fondo de una etiqueta encima de una imagen (nombre del clip, duración).
@@ -236,9 +240,9 @@ fn colors(kind: Kind, enabled: bool, hovered: bool, pressed: bool) -> (Color32, 
             } else if hovered {
                 PRIMARY_HOVER
             } else {
-                WHITE
+                BRAND_CRIMSON
             },
-            BLACK,
+            WHITE,
         ),
         Kind::Secondary => (if pressed { Color32::from_rgb(40, 40, 40) } else if hovered { CONTROL_HOVER } else { CONTROL }, TEXT),
         Kind::Ghost => (if pressed { CONTROL } else if hovered { CONTROL_HOVER } else { Color32::TRANSPARENT }, TEXT),

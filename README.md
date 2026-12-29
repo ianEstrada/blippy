@@ -1,8 +1,10 @@
 <div align="center">
 
-# ![Blippy Logo](docs/assets/logo.svg)
-
-# Blippy
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/blippy-horizontal-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/blippy-horizontal-light.svg">
+  <img alt="Blippy" src="docs/assets/brand/blippy-horizontal-dark.svg" width="400">
+</picture>
 
 **Clippy (instant replay recorder) migrado a Blood + mejoras**
 
