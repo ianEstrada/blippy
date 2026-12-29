@@ -9,12 +9,23 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Blood](https://img.shields.io/badge/Language-Blood-red.svg)](https://blood-lang.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows-0078D6.svg)]()
+[![Download](https://img.shields.io/badge/Download-Latest%20Release-brightgreen.svg)](https://github.com/ianEstrada/blippy/releases/latest)
 
 </div>
 
 ---
 
 > **Créditos**: este proyecto es un fork/migración de [Clippy](https://github.com/santiremedi/clippy) por [@santiremedi](https://github.com/santiremedi). Licencia original: GPL-3.0-or-later. El nombre "Clippy" y su ícono pertenecen al proyecto original.
+
+## Descargar
+
+<div align="center">
+
+[![Descargar Clippy.exe](https://img.shields.io/badge/⬇%20Descargar-Clippy.exe-brightgreen?style=for-the-badge&logo=windows)](https://github.com/ianEstrada/blippy/releases/latest/download/Clippy.exe)
+
+**[Ver todas las releases](https://github.com/ianEstrada/blippy/releases)**
+
+</div>
 
 ## ¿Qué es?
 
