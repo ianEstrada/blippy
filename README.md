@@ -23,7 +23,7 @@
 
 <div align="center">
 
-[![Descargar Clippy.exe](https://img.shields.io/badge/⬇%20Descargar-Clippy.exe-brightgreen?style=for-the-badge&logo=windows)](https://github.com/ianEstrada/blippy/releases/latest/download/Clippy.exe)
+[![Descargar Blippy.exe](https://img.shields.io/badge/⬇%20Descargar-Clippy.exe-brightgreen?style=for-the-badge&logo=windows)](https://github.com/ianEstrada/blippy/releases/latest/download/Blippy.exe)
 
 **[Ver todas las releases](https://github.com/ianEstrada/blippy/releases)**
 
