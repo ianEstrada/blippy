@@ -91,6 +91,8 @@ struct SettingsApp {
     maximized: bool,
     page: Page,
     confirm_quit: bool,
+    /// Logo de Blippy cargado desde el PNG embebido.
+    logo: egui::TextureHandle,
     /// Se eligió "Personalizada" en la calidad (aunque el valor coincida con uno de los fijos).
     custom_quality: bool,
 }
@@ -105,7 +107,13 @@ enum Page {
 impl SettingsApp {
     fn new(ctx: egui::Context) -> Self {
         let cfg = config::load();
-        let watcher = Watcher::new(ctx, cfg.output_dir.clone(), true);
+        let watcher = Watcher::new(ctx.clone(), cfg.output_dir.clone(), true);
+        // Logo embebido desde el brand asset.
+        let logo_img = image::load_from_memory(include_bytes!("../../docs/assets/brand/blippy-icon-dark.png")).unwrap();
+        let logo_rgba = logo_img.to_rgba8();
+        let logo_size = [logo_img.width() as usize, logo_img.height() as usize];
+        let logo_color = egui::ColorImage::from_rgba_unmultiplied(logo_size, logo_rgba.as_raw());
+        let logo = ctx.load_texture("blippy-logo", logo_color, egui::TextureOptions::LINEAR);
         let mut s = Self {
             saved: cfg.clone(),
             prev: cfg.clone(),
@@ -134,6 +142,7 @@ impl SettingsApp {
             page: Page::Home,
             confirm_quit: false,
             custom_quality: false,
+            logo,
         };
         // Prueba (CLIPPY_TEST_PAGE=atajos o general): abre en esa página, para sacar capturas sin tocar el mouse.
         #[cfg(feature = "devtools")]

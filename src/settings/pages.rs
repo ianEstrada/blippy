@@ -42,7 +42,7 @@ impl SettingsApp {
     /// Lo de arriba de la barra lateral: logo, estado de la grabación y secciones.
     fn nav_top(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            app_mark(ui, 28.0);
+            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(egui::vec2(28.0, 28.0)));
             ui.label(RichText::new("Blippy").family(bold()).size(20.0).color(TEXT));
         });
         ui.add_space(16.0);

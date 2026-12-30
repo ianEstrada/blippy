@@ -12,11 +12,11 @@ use eframe::egui::emath::TSTransform;
 
 use crate::i18n::tr;
 
-pub const BG: Color32 = Color32::from_rgb(0x16, 0x1B, 0x22);
-pub const CARD: Color32 = Color32::from_rgb(0x1C, 0x21, 0x28);
-pub const LINE: Color32 = Color32::from_rgb(0x2B, 0x31, 0x3C);
-pub const CONTROL: Color32 = Color32::from_rgb(0x21, 0x26, 0x2D);
-pub const CONTROL_HOVER: Color32 = Color32::from_rgb(0x2B, 0x31, 0x3C);
+pub const BG: Color32 = Color32::from_rgb(0, 0, 0);
+pub const CARD: Color32 = Color32::from_rgb(0x0D, 0x0D, 0x0D);
+pub const LINE: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1A);
+pub const CONTROL: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
+pub const CONTROL_HOVER: Color32 = Color32::from_rgb(0x22, 0x22, 0x22);
 pub const TEXT: Color32 = Color32::from_rgb(245, 245, 245);
 pub const MUTED: Color32 = Color32::from_rgb(140, 140, 140);
 pub const WHITE: Color32 = Color32::from_rgb(250, 250, 250);
@@ -24,9 +24,9 @@ pub const BLACK: Color32 = Color32::from_rgb(10, 10, 10);
 pub const DANGER: Color32 = Color32::from_rgb(235, 110, 110);
 /// Borde de los controles sin fondo (botón fantasma, tuerca).
 /// Fondo del texto seleccionado.
-pub const SELECTION: Color32 = Color32::from_rgb(70, 70, 70);
+pub const SELECTION: Color32 = Color32::from_rgb(0xE1, 0x1D, 0x48);
 /// Borde de los controles sin fondo (botón fantasma, tuerca).
-pub const BORDER: Color32 = Color32::from_rgb(60, 60, 60);
+pub const BORDER: Color32 = Color32::from_rgb(0x2A, 0x2A, 0x2A);
 /// Ícono en reposo (se aclara a `TEXT` con el mouse encima).
 pub const ICON: Color32 = Color32::from_rgb(210, 210, 210);
 /// Botón principal con el mouse encima y apretado.
