@@ -1,0 +1,141 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[
+    {"id":"brandName","type":"string","label":"Brand Name","default":"BLIPPY"},
+    {"id":"originLabel","type":"string","label":"Origin Label","default":"CLIPPY · ORIGINAL ENGINE"},
+    {"id":"tagline","type":"string","label":"Tagline","default":"Powered by Blood · Inspired by Clippy"},
+    {"id":"accentBlood","type":"color","label":"Blood Crimson","default":"#E11D48"},
+    {"id":"accentRust","type":"color","label":"Rust Orange","default":"#F97316"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Blippy — Symbiote Metamorphosis Promo</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Electrolize";
+        src: url("assets/fonts/Electrolize-Regular.ttf") format("truetype");
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      :root {
+        --ground: #000000;
+        --ink: #ffffff;
+        --muted: #a1a1aa;
+        --accentBlood: #e11d48;
+        --accentRust: #f97316;
+        --font-display: "Electrolize", "Inter", sans-serif;
+        --font-mono: "JetBrains Mono", "Space Mono", monospace;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #000000;
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        font-family: var(--font-display);
+      }
+      #bg-oled {
+        position: absolute;
+        inset: 0;
+        background: #000000;
+        z-index: 0;
+      }
+      .scene-host {
+        position: absolute;
+        inset: 0;
+        width: 1920px;
+        height: 1080px;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="14"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div id="bg-oled" data-layout-ignore></div>
+
+      <div
+        id="scene1-origin"
+        class="scene-host"
+        data-composition-id="scene1-origin"
+        data-composition-src="compositions/scene1-origin.html"
+        data-start="0"
+        data-duration="3.5"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 1"
+      ></div>
+
+      <div
+        id="scene2-symbiote"
+        class="scene-host"
+        data-composition-id="scene2-symbiote"
+        data-composition-src="compositions/scene2-symbiote.html"
+        data-start="3.5"
+        data-duration="4.0"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 2"
+      ></div>
+
+      <div
+        id="scene3-unleashed"
+        class="scene-host"
+        data-composition-id="scene3-unleashed"
+        data-composition-src="compositions/scene3-unleashed.html"
+        data-start="7.5"
+        data-duration="4.0"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 3"
+      ></div>
+
+      <div
+        id="scene4-credits"
+        class="scene-host"
+        data-composition-id="scene4-credits"
+        data-composition-src="compositions/scene4-credits.html"
+        data-start="11.5"
+        data-duration="2.5"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 4"
+      ></div>
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      tl.to("#bg-oled", { opacity: 1, duration: 14, ease: "none" }, 0);
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

@@ -1,0 +1,269 @@
+<template>
+  <style>
+    @font-face {
+      font-family: "Electrolize";
+      src: url("assets/fonts/Electrolize-Regular.ttf") format("truetype");
+      font-weight: 400;
+      font-style: normal;
+      font-display: block;
+    }
+    #root {
+      position: absolute;
+      inset: 0;
+      background: #000000;
+      overflow: hidden;
+      font-family: "Electrolize", "Inter", sans-serif;
+    }
+    .s4-layer {
+      position: absolute;
+      inset: 0;
+    }
+    .s4-glow {
+      position: absolute;
+      left: 460px;
+      top: 140px;
+      width: 1000px;
+      height: 800px;
+      border-radius: 50%;
+      background: radial-gradient(
+        ellipse,
+        rgba(225, 29, 72, 0.24) 0%,
+        rgba(136, 19, 55, 0.08) 44%,
+        rgba(0, 0, 0, 0) 74%
+      );
+      opacity: 0;
+    }
+    .s4-center-stack {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding-bottom: 16px;
+    }
+    .s4-logo-wrap {
+      opacity: 0;
+    }
+    .s4-logo-img {
+      width: 560px;
+      height: auto;
+      display: block;
+    }
+    .s4-divider {
+      width: 540px;
+      height: 2px;
+      margin-top: 46px;
+      background: linear-gradient(
+        90deg,
+        rgba(225, 29, 72, 0) 0%,
+        #ff2e54 32%,
+        #ffffff 50%,
+        #f97316 68%,
+        rgba(249, 115, 22, 0) 100%
+      );
+      opacity: 0;
+    }
+    .s4-tagline {
+      margin-top: 38px;
+      font-family: "Electrolize", "Inter", sans-serif;
+      font-size: 36px;
+      letter-spacing: 0.14em;
+      color: #f4f4f5;
+      text-align: center;
+      opacity: 0;
+    }
+    .s4-accent-blood {
+      color: #ff2e54;
+    }
+    .s4-accent-rust {
+      color: #f97316;
+    }
+    .s4-sep {
+      color: #a1a1aa;
+      margin: 0 14px;
+    }
+    .s4-credits-row {
+      margin-top: 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      opacity: 0;
+    }
+    .s4-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 24px;
+      border-radius: 999px;
+      background: rgba(16, 16, 20, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 20px;
+      letter-spacing: 0.08em;
+      color: #e4e4e7;
+    }
+    .s4-pill-blood {
+      border-color: rgba(255, 46, 84, 0.42);
+    }
+    .s4-pill-rust {
+      border-color: rgba(249, 115, 22, 0.42);
+    }
+    .s4-dot-blood {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #ff2e54;
+    }
+    .s4-dot-rust {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #f97316;
+    }
+    .s4-footer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 72px;
+      text-align: center;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 15px;
+      letter-spacing: 0.24em;
+      color: #a1a1aa;
+      opacity: 0;
+    }
+    .s4-sheen {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: -200px;
+      width: 140px;
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0));
+      pointer-events: none;
+    }
+    .s4-divider-track {
+      position: relative;
+      overflow: hidden;
+      width: 540px;
+      height: 2px;
+      margin-top: 46px;
+    }
+    .s4-divider-fill {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        90deg,
+        rgba(225, 29, 72, 0) 0%,
+        #ff2e54 30%,
+        #ffffff 50%,
+        #f97316 70%,
+        rgba(249, 115, 22, 0) 100%
+      );
+      opacity: 0;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene4-credits" data-width="1920" data-height="1080">
+    <!-- Subtle OLED crimson aura -->
+    <div id="s4-bg-clip" class="clip s4-layer" data-start="0" data-duration="2.5" data-layout-ignore>
+      <div id="s4-glow" class="s4-glow"></div>
+    </div>
+
+    <!-- Centered End Card -->
+    <div id="s4-main-clip" class="clip s4-layer" data-start="0" data-duration="2.5">
+      <div class="s4-center-stack">
+        <div id="s4-logo-wrap" class="s4-logo-wrap">
+          <img
+            id="s4-logo-img"
+            class="s4-logo-img"
+            src="assets/brand/blippy-horizontal-dark.svg"
+            alt="Blippy"
+          />
+        </div>
+
+        <div class="s4-divider-track">
+          <div id="s4-divider-fill" class="s4-divider-fill"></div>
+          <div id="s4-sheen" class="s4-sheen" data-layout-ignore></div>
+        </div>
+
+        <div id="s4-tagline" class="s4-tagline">
+          Powered by <span class="s4-accent-blood">Blood</span><span class="s4-sep">·</span>Inspired by <span class="s4-accent-rust">Clippy</span>
+        </div>
+
+        <div id="s4-credits-row" class="s4-credits-row">
+          <div class="s4-pill s4-pill-blood">
+            <span class="s4-dot-blood"></span>
+            <span>anomalyco/blood</span>
+          </div>
+          <div class="s4-pill s4-pill-rust">
+            <span class="s4-dot-rust"></span>
+            <span>santiremedi/clippy</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="s4-footer" class="s4-footer">GPL-3.0-OR-LATER · WINDOWS X86-64 · INSTANT REPLAY</div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Ambient OLED glow
+    tl.fromTo(
+      "#s4-glow",
+      { opacity: 0, scale: 0.78 },
+      { opacity: 1, scale: 1.0, duration: 0.85, ease: "expo.out" },
+      0.04
+    );
+
+    // Official Blippy Horizontal Logo sharpens cleanly into center
+    tl.fromTo(
+      "#s4-logo-wrap",
+      { opacity: 0, scale: 0.9, filter: "blur(10px)", y: 12 },
+      { opacity: 1, scale: 1.0, filter: "blur(0px)", y: 0, duration: 0.62, ease: "expo.out" },
+      0.08
+    );
+
+    // Split Crimson-to-Rust energy divider expands from center
+    tl.fromTo(
+      "#s4-divider-fill",
+      { opacity: 1, scaleX: 0 },
+      { opacity: 1, scaleX: 1, duration: 0.48, ease: "expo.out" },
+      0.20
+    );
+
+    // Tagline resolves crisply with >= 2.1s readable hold before film ends
+    tl.fromTo(
+      "#s4-tagline",
+      { opacity: 0, y: 14, filter: "blur(6px)" },
+      { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.42, ease: "power4.out" },
+      0.24
+    );
+
+    // Explicit repo attribution pills
+    tl.fromTo(
+      "#s4-credits-row",
+      { opacity: 0, y: 16 },
+      { opacity: 1, y: 0, duration: 0.42, ease: "expo.out" },
+      0.42
+    );
+
+    tl.fromTo("#s4-footer", { opacity: 0 }, { opacity: 0.85, duration: 0.4, ease: "power2.out" }, 0.56);
+
+    // Subtle sheen travels across the divider during the hold
+    tl.fromTo(
+      "#s4-sheen",
+      { x: 0 },
+      { x: 920, duration: 1.35, ease: "power1.inOut" },
+      0.78
+    );
+
+    // Keep end card dead-still and crisp through final frame
+    tl.to("#s4-glow", { opacity: 0.88, duration: 0.35, ease: "power1.inOut" }, 2.1);
+
+    window.__timelines["scene4-credits"] = tl;
+  </script>
+</template>

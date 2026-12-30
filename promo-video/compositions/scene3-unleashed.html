@@ -1,0 +1,457 @@
+<template>
+  <style>
+    @font-face {
+      font-family: "Electrolize";
+      src: url("assets/fonts/Electrolize-Regular.ttf") format("truetype");
+      font-weight: 400;
+      font-style: normal;
+      font-display: block;
+    }
+    #root {
+      position: absolute;
+      inset: 0;
+      background: #000000;
+      overflow: hidden;
+      font-family: "Electrolize", "Inter", sans-serif;
+    }
+    .s3-layer {
+      position: absolute;
+      inset: 0;
+    }
+    .s3-grid {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(225, 29, 72, 0.07) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(225, 29, 72, 0.07) 1px, transparent 1px);
+      background-size: 96px 96px;
+      opacity: 0.6;
+    }
+    .s3-vignette {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(
+        ellipse 68% 64% at 50% 42%,
+        rgba(0, 0, 0, 0) 15%,
+        rgba(0, 0, 0, 0.85) 75%,
+        #000000 100%
+      );
+    }
+    .s3-hero-glow {
+      position: absolute;
+      left: 360px;
+      top: -60px;
+      width: 1200px;
+      height: 820px;
+      border-radius: 50%;
+      background: radial-gradient(
+        ellipse,
+        rgba(225, 29, 72, 0.3) 0%,
+        rgba(136, 19, 55, 0.1) 42%,
+        rgba(0, 0, 0, 0) 72%
+      );
+      opacity: 0;
+    }
+    .s3-svg {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+    }
+    .s3-top-meta {
+      position: absolute;
+      top: 64px;
+      left: 96px;
+      right: 96px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 16px;
+      letter-spacing: 0.2em;
+      color: #a1a1aa;
+      opacity: 0;
+    }
+    .s3-meta-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ff2e54;
+      margin-right: 12px;
+      vertical-align: middle;
+    }
+    /* Main Hero Lockup: Mark + BLIPPY Electrolize */
+    .s3-lockup-wrap {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 235px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 44px;
+    }
+    .s3-mark-box {
+      width: 280px;
+      height: 280px;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .s3-mark-svg {
+      width: 280px;
+      height: 280px;
+      display: block;
+    }
+    .s3-title-col {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .s3-brand-title {
+      font-family: "Electrolize", "Inter", sans-serif;
+      font-size: 148px;
+      line-height: 0.94;
+      letter-spacing: 0.14em;
+      color: #ffffff;
+      text-shadow: 0 0 36px rgba(225, 29, 72, 0.36);
+      opacity: 0;
+    }
+    .s3-underline-bar {
+      width: 615px;
+      height: 4px;
+      margin-top: 14px;
+      background: linear-gradient(90deg, #ff2e54 0%, #e11d48 68%, rgba(225, 29, 72, 0) 100%);
+      transform-origin: left center;
+      opacity: 0;
+    }
+    .s3-brand-sub {
+      margin-top: 18px;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 20px;
+      letter-spacing: 0.26em;
+      color: #d4d4d8;
+      opacity: 0;
+    }
+    /* Razor flare flash at t=0 */
+    .s3-flare-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 536px;
+      height: 8px;
+      background: linear-gradient(
+        90deg,
+        rgba(255, 46, 84, 0) 0%,
+        #ff2e54 32%,
+        #ffffff 50%,
+        #ff2e54 68%,
+        rgba(255, 46, 84, 0) 100%
+      );
+      opacity: 0;
+    }
+    /* 4 Verified Stat Chips */
+    .s3-stats-wrap {
+      position: absolute;
+      left: 112px;
+      right: 112px;
+      top: 646px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 28px;
+    }
+    .s3-chip {
+      position: relative;
+      background: linear-gradient(180deg, rgba(18, 12, 16, 0.94) 0%, rgba(9, 9, 12, 0.96) 100%);
+      border: 1px solid rgba(225, 29, 72, 0.34);
+      border-radius: 14px;
+      padding: 34px 28px 32px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      overflow: hidden;
+      opacity: 0;
+    }
+    .s3-chip-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 4px;
+      background: linear-gradient(90deg, #ff2e54 0%, #e11d48 70%, rgba(225, 29, 72, 0.15) 100%);
+    }
+    .s3-chip-value {
+      font-family: "Electrolize", "Inter", sans-serif;
+      font-size: 62px;
+      line-height: 1;
+      letter-spacing: 0.03em;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .s3-chip-value-accent {
+      color: #ff2e54;
+    }
+    .s3-chip-label {
+      margin-top: 16px;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 26px;
+      letter-spacing: 0.1em;
+      color: #f4f4f5;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .s3-chip-meta {
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 14px;
+      letter-spacing: 0.18em;
+      color: #a1a1aa;
+    }
+    .s3-chip-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #ff2e54;
+    }
+    .s3-bottom-tag {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 930px;
+      text-align: center;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 16px;
+      letter-spacing: 0.28em;
+      color: #a1a1aa;
+      opacity: 0;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene3-unleashed" data-width="1920" data-height="1080">
+    <!-- Backdrop -->
+    <div id="s3-bg-clip" class="clip s3-layer" data-start="0" data-duration="4.0" data-layout-ignore>
+      <div id="s3-grid" class="s3-grid"></div>
+      <div class="s3-vignette"></div>
+      <div id="s3-glow" class="s3-hero-glow"></div>
+    </div>
+
+    <!-- Subtle orbital rewind arcs in background SVG -->
+    <div id="s3-bg-arcs-clip" class="clip s3-layer" data-start="0" data-duration="4.0" data-layout-allow-overflow>
+      <svg class="s3-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <g id="s3-bg-arcs" opacity="0">
+          <circle cx="960" cy="400" r="460" stroke="#E11D48" stroke-opacity="0.14" stroke-width="1.5" stroke-dasharray="110 80" />
+          <circle cx="960" cy="400" r="610" stroke="#FF2E54" stroke-opacity="0.09" stroke-width="1" stroke-dasharray="60 120" />
+        </g>
+        <circle id="s3-snap-ring" cx="960" cy="540" r="90" stroke="#FF2E54" stroke-width="8" fill="none" opacity="0" />
+      </svg>
+    </div>
+
+    <!-- Top meta -->
+    <div id="s3-chrome-clip" class="clip s3-layer" data-start="0" data-duration="4.0">
+      <div id="s3-top-meta" class="s3-top-meta">
+        <span><span class="s3-meta-dot"></span>03 // BLIPPY UNLEASHED</span>
+        <span>DXGI · D3D11 · H.264</span>
+      </div>
+    </div>
+
+    <!-- Hero Lockup: Official Blippy Crimson Drop-Rewind Mark + BLIPPY Electrolize -->
+    <div id="s3-hero-clip" class="clip s3-layer" data-start="0" data-duration="4.0">
+      <div id="s3-flare" class="s3-flare-line" data-layout-ignore></div>
+
+      <div id="s3-lockup" class="s3-lockup-wrap">
+        <div class="s3-mark-box">
+          <!-- Official blippy-icon-dark.svg vector paths (exact geometry) -->
+          <svg
+            id="s3-mark-svg"
+            class="s3-mark-svg"
+            viewBox="0 0 512 512"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <defs>
+              <filter id="s3-mark-glow" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="12" result="b" />
+                <feMerge>
+                  <feMergeNode in="b" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            <g filter="url(#s3-mark-glow)">
+              <path
+                id="s3-shard-top"
+                d="M254.0 40.0 L200.1 116.7 L200.1 235.1 L254.0 208.2 L313.2 235.1 L364.3 193.4 Z"
+                fill="#E11D48"
+              />
+              <path
+                id="s3-shard-left"
+                d="M162.5 158.4 L103.3 217.6 L101.9 317.2 L123.4 375.1 L170.5 341.5 L162.5 315.9 Z"
+                fill="#E11D48"
+              />
+              <path
+                id="s3-shard-bottom"
+                d="M423.6 178.6 L332.0 251.3 L353.6 307.8 L326.7 371.1 L252.6 406.1 L175.9 368.4 L88.4 435.7 L139.6 414.1 L255.3 472.0 L373.8 412.8 L416.8 302.4 L387.2 231.1 Z"
+                fill="#E11D48"
+              />
+            </g>
+            <g>
+              <path id="s3-tri-1" d="M245.9 264.7 L185.3 306.5 L245.9 348.2 Z" fill="#FFFFFF" />
+              <path id="s3-tri-2" d="M309.2 264.7 L248.6 306.5 L309.2 348.2 Z" fill="#FFFFFF" />
+            </g>
+          </svg>
+        </div>
+
+        <div class="s3-title-col">
+          <div id="s3-title" class="s3-brand-title" data-var-text="brandName">BLIPPY</div>
+          <div id="s3-underline" class="s3-underline-bar"></div>
+          <div id="s3-sub" class="s3-brand-sub">INSTANT REPLAY RECORDER · WINDOWS</div>
+        </div>
+      </div>
+
+      <!-- 4 Verified Real Stat Chips -->
+      <div id="s3-stats" class="s3-stats-wrap">
+        <div id="s3-chip-1" class="s3-chip">
+          <div class="s3-chip-bar"></div>
+          <div class="s3-chip-value"><span class="s3-chip-value-accent">−98%</span></div>
+          <div class="s3-chip-label">IDLE RAM</div>
+          <div class="s3-chip-meta"><span class="s3-chip-dot"></span><span>REST MODE</span></div>
+        </div>
+
+        <div id="s3-chip-2" class="s3-chip">
+          <div class="s3-chip-bar"></div>
+          <div class="s3-chip-value"><span class="s3-chip-value-accent">−34%</span></div>
+          <div class="s3-chip-label">CPU</div>
+          <div class="s3-chip-meta"><span class="s3-chip-dot"></span><span>OPTIMIZED</span></div>
+        </div>
+
+        <div id="s3-chip-3" class="s3-chip">
+          <div class="s3-chip-bar"></div>
+          <div class="s3-chip-value"><span class="s3-chip-value-accent">&lt; 1s</span></div>
+          <div class="s3-chip-label">BLOOD MP4 MUX</div>
+          <div class="s3-chip-meta"><span class="s3-chip-dot"></span><span>F9 INSTANT</span></div>
+        </div>
+
+        <div id="s3-chip-4" class="s3-chip">
+          <div class="s3-chip-bar"></div>
+          <div class="s3-chip-value"><span class="s3-chip-value-accent">DIRECT</span></div>
+          <div class="s3-chip-label">NVENC</div>
+          <div class="s3-chip-meta"><span class="s3-chip-dot"></span><span>ZERO-COPY GPU</span></div>
+        </div>
+      </div>
+
+      <div id="s3-bottom-tag" class="s3-bottom-tag">RUST CAPTURE · BLOOD PURE LOGIC · FFI</div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // 1. Razor Flare Snap Release (coming straight out of Scene 2 singularity)
+    tl.fromTo(
+      "#s3-flare",
+      { scaleX: 0.08, opacity: 1 },
+      { scaleX: 1.4, opacity: 0, duration: 0.42, ease: "expo.out" },
+      0.0
+    );
+    tl.fromTo(
+      "#s3-snap-ring",
+      { scale: 0.3, opacity: 0.95, svgOrigin: "960 540" },
+      { scale: 8.5, opacity: 0, svgOrigin: "960 540", duration: 0.65, ease: "expo.out" },
+      0.0
+    );
+    tl.fromTo(
+      "#s3-glow",
+      { opacity: 0, scale: 0.7 },
+      { opacity: 1, scale: 1.0, duration: 0.75, ease: "expo.out" },
+      0.06
+    );
+    tl.fromTo("#s3-bg-arcs", { opacity: 0 }, { opacity: 1, duration: 0.8, ease: "power2.out" }, 0.15);
+    tl.fromTo(
+      "#s3-bg-arcs",
+      { rotation: 0, svgOrigin: "960 400" },
+      { rotation: 22, svgOrigin: "960 400", duration: 3.9, ease: "none" },
+      0.0
+    );
+    tl.fromTo("#s3-top-meta", { opacity: 0, y: -12 }, { opacity: 0.92, y: 0, duration: 0.48, ease: "power3.out" }, 0.14);
+
+    // 2. Official Blippy Crimson Drop-Rewind Shards snap together cleanly
+    tl.fromTo(
+      "#s3-shard-top",
+      { y: -78, x: 18, opacity: 0, filter: "blur(6px)" },
+      { y: 0, x: 0, opacity: 1, filter: "blur(0px)", duration: 0.56, ease: "expo.out" },
+      0.1
+    );
+    tl.fromTo(
+      "#s3-shard-left",
+      { x: -76, y: 12, opacity: 0, filter: "blur(6px)" },
+      { x: 0, y: 0, opacity: 1, filter: "blur(0px)", duration: 0.56, ease: "expo.out" },
+      0.16
+    );
+    tl.fromTo(
+      "#s3-shard-bottom",
+      { y: 74, x: 34, opacity: 0, filter: "blur(6px)" },
+      { y: 0, x: 0, opacity: 1, filter: "blur(0px)", duration: 0.58, ease: "expo.out" },
+      0.22
+    );
+    tl.fromTo(
+      "#s3-tri-1",
+      { x: 32, opacity: 0, scale: 0.72, svgOrigin: "216 306" },
+      { x: 0, opacity: 1, scale: 1, svgOrigin: "216 306", duration: 0.4, ease: "power4.out" },
+      0.38
+    );
+    tl.fromTo(
+      "#s3-tri-2",
+      { x: 46, opacity: 0, scale: 0.72, svgOrigin: "279 306" },
+      { x: 0, opacity: 1, scale: 1, svgOrigin: "279 306", duration: 0.4, ease: "power4.out" },
+      0.45
+    );
+
+    // 3. BLIPPY Wordmark + Crimson Bar + Subtitle
+    tl.fromTo(
+      "#s3-title",
+      { opacity: 0, x: -24, filter: "blur(10px)" },
+      { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.55, ease: "expo.out" },
+      0.34
+    );
+    tl.fromTo(
+      "#s3-underline",
+      { opacity: 1, scaleX: 0 },
+      { opacity: 1, scaleX: 1, duration: 0.55, ease: "expo.out" },
+      0.52
+    );
+    tl.fromTo(
+      "#s3-sub",
+      { opacity: 0, y: 10 },
+      { opacity: 1, y: 0, duration: 0.42, ease: "power3.out" },
+      0.66
+    );
+
+    // 4. Four Verified Stat Chips ignite in crisp staggered rhythm
+    const chips = ["#s3-chip-1", "#s3-chip-2", "#s3-chip-3", "#s3-chip-4"];
+    chips.forEach((sel, idx) => {
+      tl.fromTo(
+        sel,
+        { opacity: 0, y: 34, scale: 0.94, filter: "blur(6px)" },
+        { opacity: 1, y: 0, scale: 1, filter: "blur(0px)", duration: 0.5, ease: "expo.out" },
+        0.78 + idx * 0.11
+      );
+    });
+
+    tl.fromTo("#s3-bottom-tag", { opacity: 0 }, { opacity: 0.85, duration: 0.42, ease: "power2.out" }, 1.28);
+
+    // 5. Crisp showcase hold (global 9.5s = local 2.0s sits right here!)
+    // 6. Clean exit before Scene 4 Credits
+    tl.to(
+      "#s3-lockup, #s3-stats, #s3-bottom-tag, #s3-top-meta",
+      { opacity: 0, filter: "blur(10px)", y: -16, duration: 0.42, ease: "power3.in" },
+      3.52
+    );
+    tl.to("#s3-glow, #s3-bg-arcs, #s3-grid", { opacity: 0, duration: 0.4, ease: "power2.in" }, 3.55);
+
+    window.__timelines["scene3-unleashed"] = tl;
+  </script>
+</template>
