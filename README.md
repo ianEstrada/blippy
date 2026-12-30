@@ -54,17 +54,11 @@
 
 </div>
 
-<p align="center"><sub>Full raw data and methodology in <a href="docs/benchmarks.md">docs/benchmarks.md</a>.</sub></p>
-
 ---
 
 ## Credits
 
 - Built on **[Clippy](https://github.com/santiremedi/clippy)** by `santiremedi/clippy` (GPL-3.0-or-later).
 - MP4 muxer powered by **[Blood](https://github.com/anomalyco/blood)** by `anomalyco/blood`.
-
-## Technical Docs
-
-[Comparison](docs/comparison.md) · [Benchmarks](docs/benchmarks.md) · [Architecture](docs/architecture.md) · [Migration](docs/migration.md)
 
 <sub>Licensed under <a href="LICENSE">GPL-3.0-or-later</a>.</sub>
