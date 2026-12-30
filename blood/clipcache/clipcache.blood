@@ -4,7 +4,7 @@ namespace clippy_clipcache
 pub const WAVE_BUCKET: i64 = 50000
 
 /// (pico, RMS) entre 0 y 1 de lo que suena entre t0 y t1 (100 ns).
-pub fn wave_range(peak: Vec<u8>, rms: Vec<u8>, t0: i64, t1: i64) -> (f32, f32) {
+pub fn wave_range(peak: [u8], rms: [u8], t0: i64, t1: i64) -> (f32, f32) {
     let n = if peak.len() < rms.len() { peak.len() } else { rms.len() }
     let t0c = if t0 > 0 { t0 } else { 0 }
     let t1c = if t1 > 0 { t1 } else { 0 }
@@ -52,7 +52,7 @@ pub fn bench_wave_range(mut b: std.perf.Bencher) -> u64 {
     }
     let acc: u64 = 0
     while b.step() {
-        let (p, r) = wave_range(peak.clone(), rms.clone(), 0, 500000)
+        let (p, r) = wave_range(peak, rms, 0, 500000)
         acc = acc.wrapping_add((p * 1000.0).to_u64())
     }
     acc
