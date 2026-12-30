@@ -93,6 +93,7 @@ Blippy records continuously in the background (in RAM) and with one key (F9) sav
 |----------|-------------|
 | [Architecture](docs/architecture.md) | System (Rust + Blood + egui) |
 | [Benchmarks](docs/benchmarks.md) | Full before/after comparison |
+| [Comparison](docs/comparison.md) | Clippy vs Blippy (idle, action, foreground, background, save) |
 | [Migration](docs/migration.md) | Migration plan to Blood (9 modules) |
 
 ## Build
