@@ -1,0 +1,5 @@
+Package {
+    name: "clippy_async_enc"
+    version: "0.1.0"
+    entry: "clippy_async_enc.main"
+}

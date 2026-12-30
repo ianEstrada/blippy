@@ -1,0 +1,102 @@
+namespace clippy_async_enc
+
+/// Tasa de descarte del encoder asíncrono (0..1).
+pub fn encoder_drop_rate(queued: u64, dropped: u64) -> f64 {
+    if queued + dropped == 0 {
+        return 0.0
+    }
+    dropped.to_f64() / (queued + dropped).to_f64()
+}
+
+/// ¿El encoder está saturado? (tasa de descarte > 5%)
+pub fn encoder_saturated(queued: u64, dropped: u64) -> bool {
+    encoder_drop_rate(queued, dropped) > 0.05
+}
+
+/// Capacidad efectiva del buffer del encoder (frames).
+pub fn effective_queue_cap(base_cap: u64, ram_free_mb: u64) -> u64 {
+    if ram_free_mb < 512 {
+        if base_cap / 2 < 2 { 2 } else { base_cap / 2 }
+    } else {
+        base_cap
+    }
+}
+
+/// Score de salud del encoder (0-100).
+pub fn encoder_health(queued: u64, dropped: u64, queue_cap: u64) -> u64 {
+    let dr = encoder_drop_rate(queued, dropped)
+    let drop_score = ((1.0 - dr) * 100.0).to_u64()
+    let utilization = if queue_cap == 0 { 1.0 } else { queued.to_f64() / queue_cap.to_f64() }
+    let util_score = if utilization > 0.9 {
+        ((1.0 - utilization) * 100.0).to_u64()
+    } else {
+        100
+    }
+    (drop_score * 60 + util_score * 40) / 100
+}
+
+// --- Benchmarks ---
+
+pub fn bench_encoder_drop_rate(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = encoder_drop_rate(1000, 50)
+        acc = acc.wrapping_add((r * 1000.0).to_u64())
+    }
+    acc
+}
+
+pub fn bench_encoder_saturated(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if encoder_saturated(1000, 50) { acc = acc.wrapping_add(1) }
+    }
+    acc
+}
+
+pub fn bench_encoder_health(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = encoder_health(5, 2, 8)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "drop rate zero" {
+    assert encoder_drop_rate(0, 0) == 0.0
+}
+
+test "drop rate normal" {
+    let r = encoder_drop_rate(1000, 50)
+    assert r > 0.04
+    assert r < 0.06
+}
+
+test "saturated yes" {
+    assert encoder_saturated(1000, 100) == true
+}
+
+test "saturated no" {
+    assert encoder_saturated(1000, 10) == false
+}
+
+test "effective queue cap low ram" {
+    assert effective_queue_cap(8, 256) == 4
+}
+
+test "effective queue cap normal" {
+    assert effective_queue_cap(8, 2048) == 8
+}
+
+test "encoder health good" {
+    let r = encoder_health(3, 0, 8)
+    assert r > 80
+}
+
+test "encoder health bad" {
+    let r = encoder_health(8, 50, 8)
+    assert r < 60
+}

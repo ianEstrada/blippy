@@ -1,6 +1,7 @@
 //! Grabación: captura de pantalla y audio, codificación en la GPU, buffer en RAM y guardado de clips.
 
 pub mod audio;
+pub mod async_encoder;
 mod capture;
 pub mod clock;
 mod convert;
