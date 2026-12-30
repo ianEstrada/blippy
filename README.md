@@ -55,9 +55,8 @@ Esta versión migra la lógica pura de Rust al nuevo lenguaje **[Blood](https://
 | `sanitize` (completo) | config | 435.5 | 0.42 | ~1000x |
 | `fit_short` | config | 0.1 | 0.21 | comparable |
 | `max_seconds` | config | 431.5 | — | — |
-| `audio_rms` + `audio_peak` (1k samples) | highlights | 673.8 | 736.3 | comparable |
-| `scene_diff` (10k px, scalar) | highlights | 5327.8 | 1683.5 | 3.1x |
-| `scene_diff` (10k px, SIMD u8x32) | highlights | 5327.8 | 271.9 | **19.4x** |
+| `audio_rms` (1k, SIMD i16x8) | highlights | 672.3 | 436.9 | 1.5x |
+| `scene_diff` (10k px, SIMD u8x32) | highlights | 5288.4 | 271.9 | **19.4x** |
 | `highlight_score` | highlights | 0.2 | 0.42 | comparable |
 | `is_not_game` (5 names) | game | 2.1 | 7.58 | Blood 3.6x (optimizado) |
 | `is_fullscreen` | game | — | 0.42 | — |
@@ -102,7 +101,7 @@ Esta versión migra la lógica pura de Rust al nuevo lenguaje **[Blood](https://
 | game | 8 ✅ | is_not_game: 341.5 ns, is_fullscreen: 0.42 ns |
 | mf | 6 ✅ | frames_at: 0.42 ns, time_of: 0.21 ns |
 | clipcache | 4 ✅ | wave_range: 40.19 ns |
-| highlights | 11 ✅ | audio_rms: 736.3 ns, scene_diff: 1683.5 ns (SIMD: 271.9 ns) |
+| highlights | 11 ✅ | audio_rms: 436.9 ns (SIMD), scene_diff: 271.9 ns (SIMD) |
 | buffer | 13 ✅ | adaptive_seconds: 0.42 ns, buffer_health: 0.43 ns |
 | monitor | 13 ✅ | select_monitor: 0.42 ns, fit_to_monitor: 0.21 ns |
 | zero_copy | 9 ✅ | nv12_size: 0.21 ns, memory_savings: 72% |
