@@ -45,13 +45,26 @@ pub struct Audio {
     pub source: Source,
     pub device_id: String,
     shared: Arc<Shared>,
+    /// Buffers reusados entre `poll` y el hilo de captura para evitar asignaciones por paquete.
+    scratch: Vec<Packet>,
+    free: Vec<Vec<i16>>,
+}
+
+/// Tope de buffers PCM estéreo reciclados por canal (acota la memoria si `poll` se atrasa).
+const MAX_POOL: usize = 16;
+
+#[derive(Default)]
+struct ReadState {
+    packets: Vec<Packet>,
+    free: Vec<Vec<i16>>,
+    error: Option<anyhow::Error>,
 }
 
 /// Lo que comparten la captura y su hilo.
 #[derive(Default)]
 struct Shared {
-    /// Paquetes leídos que todavía no pasaron al buffer, y el error si la lectura se cortó.
-    read: Mutex<(Vec<Packet>, Option<anyhow::Error>)>,
+    /// Paquetes leídos que todavía no pasaron al buffer, buffers libres para reusar y el error si la lectura se cortó.
+    read: Mutex<ReadState>,
     stop: AtomicBool,
 }
 
@@ -128,14 +141,27 @@ impl Audio {
             #[cfg(feature = "devtools")]
             crate::devtools::crash_at("audio");
             let mut got = Vec::new();
+            let mut pool = Vec::new();
             while !s.stop.load(Ordering::Relaxed) {
                 // Con tope: la captura por proceso no avisa nada mientras el juego está callado.
                 WaitForSingleObject(client.event, 100);
-                let r = client.read(&mut got);
+                {
+                    let mut read = s.read.lock().unwrap();
+                    for buf in read.free.drain(..) {
+                        if pool.len() < MAX_POOL {
+                            pool.push(buf);
+                        }
+                    }
+                }
+                let r = client.read(&mut got, &mut pool);
                 let mut read = s.read.lock().unwrap();
-                read.0.append(&mut got);
+                if read.packets.is_empty() {
+                    std::mem::swap(&mut read.packets, &mut got);
+                } else {
+                    read.packets.append(&mut got);
+                }
                 if let Err(e) = r {
-                    read.1 = Some(e);
+                    read.error = Some(e);
                     break;
                 }
             }
@@ -144,18 +170,33 @@ impl Audio {
                 CoUninitialize();
             }
         })?;
-        Ok(Self { source, device_id, shared })
+        Ok(Self { source, device_id, shared, scratch: Vec::new(), free: Vec::new() })
     }
 
     /// Pasa al buffer los paquetes que leyó el hilo, ubicados en la línea de tiempo según su marca QPC.
     pub fn poll(&mut self, buf: &mut AudioBuf, t0: i64) -> Result<()> {
-        let (got, err) = {
+        let err = {
             let mut read = self.shared.read.lock().unwrap();
-            (std::mem::take(&mut read.0), read.1.take())
+            std::mem::swap(&mut self.scratch, &mut read.packets);
+            read.error.take()
         };
-        for p in got {
+        for mut p in self.scratch.drain(..) {
             let pos = if p.qpc != 0 { frames_at(p.qpc - t0) } else { buf.end() };
             buf.push_at(pos, p.stereo.as_deref(), p.frames);
+            if let Some(mut stereo) = p.stereo.take() {
+                if self.free.len() < MAX_POOL {
+                    stereo.clear();
+                    self.free.push(stereo);
+                }
+            }
+        }
+        if !self.free.is_empty() {
+            let mut read = self.shared.read.lock().unwrap();
+            for v in self.free.drain(..) {
+                if read.free.len() < MAX_POOL {
+                    read.free.push(v);
+                }
+            }
         }
         err.map_or(Ok(()), Err)
     }
@@ -231,8 +272,8 @@ impl Client {
         Ok(Self { client, cap, event, device_id, downmix: downmix(channels, mask) })
     }
 
-    /// Suma a `got` los paquetes disponibles, ya en estéreo.
-    unsafe fn read(&self, got: &mut Vec<Packet>) -> Result<()> {
+    /// Suma a `got` los paquetes disponibles, ya en estéreo, reciclando buffers de `pool`.
+    unsafe fn read(&self, got: &mut Vec<Packet>, pool: &mut Vec<Vec<i16>>) -> Result<()> {
         while self.cap.GetNextPacketSize()? != 0 {
             let mut data = std::ptr::null_mut();
             let mut frames = 0u32;
@@ -242,7 +283,10 @@ impl Client {
             let stereo = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 == 0 && !data.is_null()).then(|| {
                 let ch = self.downmix.len();
                 let src = std::slice::from_raw_parts(data as *const f32, frames as usize * ch);
-                let mut out = Vec::with_capacity(frames as usize * 2);
+                let needed = frames as usize * 2;
+                let mut out = pool.pop().unwrap_or_else(|| Vec::with_capacity(needed));
+                out.clear();
+                out.reserve(needed);
                 for f in src.chunks_exact(ch) {
                     let (mut l, mut r) = (0.0f32, 0.0f32);
                     for (x, (gl, gr)) in f.iter().zip(&self.downmix) {
@@ -418,6 +462,30 @@ impl AudioBuf {
             self.data.drain(..n * 2);
             self.start += n as i64;
         }
+    }
+
+    /// Copia solo las muestras en `[from, to)` (en frames desde `t0`) para mezclar fuera del hilo de grabación.
+    pub fn snapshot(&self, from: i64, to: i64) -> Self {
+        let lo = from.max(self.start);
+        let hi = to.min(self.end());
+        if hi <= lo {
+            return Self::default();
+        }
+        let mut first = ((lo - self.start) * 2) as usize;
+        let mut left = ((hi - lo) * 2) as usize;
+        let mut data = Vec::with_capacity(left);
+        let (a, b) = self.data.as_slices();
+        for part in [a, b] {
+            if left == 0 {
+                break;
+            }
+            let src = part.get(first..).unwrap_or(&[]);
+            first = first.saturating_sub(part.len());
+            let n = src.len().min(left);
+            data.extend_from_slice(&src[..n]);
+            left -= n;
+        }
+        Self { start: lo, data: data.into() }
     }
 
     /// Suma en `out` (estéreo intercalado, que empieza en el frame `from`) lo grabado en ese tramo,

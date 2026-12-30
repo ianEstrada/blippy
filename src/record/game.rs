@@ -58,6 +58,8 @@ pub struct Detector {
     on_top: bool,
     /// Último proceso en pantalla completa que resultó no ser juego (para no consultarlo de nuevo).
     not_game: u32,
+    /// Última ventana en pantalla completa que resultó no ser juego (evita consultar su PID de nuevo).
+    last_not_game_hwnd: Option<HWND>,
     next_fs: i64,
     next_alive: i64,
 }
@@ -76,20 +78,45 @@ impl Detector {
         }
         if now >= self.next_fs {
             self.next_fs = now + FS_EVERY;
-            if let Some((pid, window)) = fullscreen_window() {
-                if let Some(g) = self.game.as_mut().filter(|g| g.pid == pid) {
-                    g.window = window;
-                } else if pid != self.not_game {
-                    match open_game(pid, window) {
-                        Some(p) => {
-                            self.game = Some(p);
-                            changed = true;
-                        }
-                        None => self.not_game = pid,
+            match foreground() {
+                None => {
+                    self.last_not_game_hwnd = None;
+                    if self.monitor().is_none() {
+                        self.on_top = false;
                     }
                 }
+                Some(h) => {
+                    let covers = covers_monitor(h);
+                    if covers {
+                        if !self.game.as_ref().is_some_and(|g| g.window == h) && self.last_not_game_hwnd != Some(h) {
+                            self.last_not_game_hwnd = None;
+                            let mut pid = 0u32;
+                            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+                            if pid != 0 {
+                                if let Some(g) = self.game.as_mut().filter(|g| g.pid == pid) {
+                                    g.window = h;
+                                } else if pid == self.not_game {
+                                    self.last_not_game_hwnd = Some(h);
+                                } else {
+                                    match open_game(pid, h) {
+                                        Some(p) => {
+                                            self.game = Some(p);
+                                            changed = true;
+                                        }
+                                        None => {
+                                            self.not_game = pid;
+                                            self.last_not_game_hwnd = Some(h);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        self.last_not_game_hwnd = None;
+                    }
+                    self.watch_fg(h, covers);
+                }
             }
-            self.watch();
         }
         changed
     }
@@ -138,7 +165,19 @@ impl Detector {
             return false;
         };
         let Some(h) = foreground() else { return false };
-        if self.is_front(h) {
+        self.watch_fg_on(m, h, covers_monitor(h))
+    }
+
+    fn watch_fg(&mut self, h: HWND, covers: bool) -> bool {
+        let Some(m) = self.monitor() else {
+            self.on_top = false;
+            return false;
+        };
+        self.watch_fg_on(m, h, covers)
+    }
+
+    fn watch_fg_on(&mut self, m: HMONITOR, h: HWND, covers: bool) -> bool {
+        if covers && self.game.as_ref().is_some_and(|g| g.window == h) {
             self.on_top = true;
             return false;
         }
@@ -282,14 +321,6 @@ fn snapshot() -> Vec<(u32, String)> {
     v
 }
 
-/// (PID, ventana) de la ventana activa si ocupa todo su monitor (el escritorio no cuenta).
-fn fullscreen_window() -> Option<(u32, HWND)> {
-    let h = foreground().filter(|&h| covers_monitor(h))?;
-    let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-    (pid != 0).then_some((pid, h))
-}
-
 /// La ventana `h` ocupa todo su monitor. Las ventanas normales y las maximizadas no cuentan: en un monitor sin barra
 /// de tareas una ventana maximizada también lo tapa entero, y apps sin barra de título estándar (Discord, Spotify)
 /// parecerían juegos. Un juego sin bordes no se maximiza: se agranda al tamaño del monitor.
@@ -305,5 +336,23 @@ fn covers_monitor(h: HWND) -> bool {
         }
         let m = mi.rcMonitor;
         r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_game;
+
+    #[test]
+    fn is_game_filters_not_games_case_insensitively() {
+        assert!(!is_game(""));
+        assert!(!is_game("blippy"));
+        assert!(!is_game("Blippy"));
+        assert!(!is_game("BLIPPY"));
+        assert!(!is_game("chrome"));
+        assert!(!is_game("CHROME"));
+        assert!(is_game("valorant"));
+        assert!(is_game("VALORANT"));
+        assert!(is_game("VALORANT-Win64-Shipping"));
     }
 }

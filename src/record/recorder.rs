@@ -80,6 +80,8 @@ impl Drop for Recorder {
 
 enum End {
     Stop,
+    /// En modo "Solo juegos" no hay juego hace `IDLE_GRACE`: soltar captura, encoder y audio hasta que aparezca uno.
+    Idle,
     /// Volver a empezar grabando este monitor (el del juego).
     Restart(HMONITOR),
     /// Se perdió la placa al pasar a `on`: volver a empezar grabando `back` (el de antes) y no probar más `on`.
@@ -99,6 +101,49 @@ struct Target {
 /// Cada cuánto se vuelve a intentar grabar después de un error.
 const RETRY: Duration = Duration::from_secs(3);
 
+/// Tiempo sin juego en modo "Solo juegos" antes de soltar captura, encoder y audio (100 ns).
+const IDLE_GRACE: i64 = 50_000_000;
+
+/// Cada cuánto se vuelve a buscar un juego mientras la grabadora está en espera.
+const IDLE_POLL: Duration = Duration::from_millis(500);
+
+fn should_idle(mode: CaptureMode, has_game: bool, no_game_elapsed: i64, grace: i64) -> bool {
+    mode == CaptureMode::GamesOnly && !has_game && no_game_elapsed >= grace
+}
+
+/// En modo "Solo juegos" espera sin crear captura, encoder ni audio hasta que aparezca un juego
+/// (o cambie el modo a "Pantalla"). Devuelve false si hay que terminar el hilo.
+fn wait_for_game(cfg: &mut Config, rx: &Receiver<Cmd>, notify: &Notify) -> bool {
+    if cfg.capture_mode != CaptureMode::GamesOnly {
+        return true;
+    }
+    let mut detector = game::Detector::default();
+    let t_idle = now_100ns();
+    detector.poll(0);
+    if detector.pid().is_some() {
+        return true;
+    }
+    log("en espera: no hay juego detectado (modo \"Solo juegos\")");
+    while cfg.capture_mode == CaptureMode::GamesOnly && detector.pid().is_none() {
+        match rx.recv_timeout(IDLE_POLL) {
+            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return false,
+            Ok(Cmd::Update(c)) => *cfg = c,
+            Ok(Cmd::Save) => notify(Event::SaveFailed(
+                tr!(
+                    "Blippy no está grabando: no hay juego detectado",
+                    "Blippy isn't recording: no game detected",
+                    "O Blippy não está gravando: nenhum jogo detectado"
+                )
+                .into(),
+            )),
+            Err(RecvTimeoutError::Timeout) => {
+                detector.poll(now_100ns() - t_idle);
+            }
+        }
+    }
+    true
+}
+
 fn thread_main(mut cfg: Config, rx: Receiver<Cmd>, notify: Notify) {
     let _mf = Mf::init();
     unsafe {
@@ -112,9 +157,17 @@ fn thread_main(mut cfg: Config, rx: Receiver<Cmd>, notify: Notify) {
     // Una vez que el encoder rechazó un tamaño que no es múltiplo de 16, se graba siempre alineado.
     let mut align = false;
     loop {
+        if !wait_for_game(&mut cfg, &rx, &notify) {
+            break;
+        }
         let mut untested = None;
         match session(&mut cfg, &rx, &notify, &target, &mut failing, align, &mut untested) {
             Ok(End::Stop) => break,
+            Ok(End::Idle) => {
+                target.monitor = None;
+                failing = None;
+                notify(Event::Game(None));
+            }
             Ok(End::Restart(m)) => target.monitor = Some(m),
             Ok(End::Lost { on, back }) => {
                 target.lost_on.push(on);
@@ -331,6 +384,8 @@ fn session(
     let mut stall_told = false;
     // "Solo juegos": desde cuándo el juego se ve en el monitor que se graba.
     let mut seen_since: Option<i64> = None;
+    // "Solo juegos": desde cuándo no hay juego detectado (para entrar en espera tras IDLE_GRACE).
+    let mut no_game_since: Option<i64> = None;
 
     loop {
         loop {
@@ -358,6 +413,15 @@ fn session(
             let name = au.game.name();
             log(&format!("juego detectado: {}", name.as_deref().unwrap_or("ninguno")));
             notify(Event::Game(name));
+        }
+        let has_game = au.game.pid().is_some();
+        if cfg.capture_mode == CaptureMode::GamesOnly && !has_game {
+            let since = *no_game_since.get_or_insert(now);
+            if should_idle(cfg.capture_mode, has_game, now - since, IDLE_GRACE) {
+                return Ok(End::Idle);
+            }
+        } else {
+            no_game_since = None;
         }
         if now >= next_aim {
             next_aim = now + AIM_EVERY;
@@ -491,49 +555,6 @@ fn trim_video(p: &mut VecDeque<Packet>, min_pts: i64) {
     }
 }
 
-/// Mezcla juego, micrófono y escritorio con sus volúmenes (el aviso de guardado se silencia en escritorio).
-/// Corre en el hilo de grabación al apretar la tecla: va por tramos cortos para no frenar la captura
-/// ni pedir otra copia del audio entero.
-fn mixed_audio(cfg: &Config, au: &AudioState, from: i64, to: i64) -> Vec<i16> {
-    const CHUNK: usize = 4096; // frames por tramo
-    let n = (to - from).max(0) as usize;
-    // Partes del canal escritorio donde no sonó el aviso de guardado (los avisos ya están en orden).
-    let frame = |t: i64| ((frames_at(t) - from).max(0) as usize).min(n);
-    let mut desktop = Vec::new();
-    let mut at = 0;
-    for (a, b) in au.masks.iter().map(|&(a, b)| (frame(a), frame(b))).chain([(n, n)]) {
-        if a > at {
-            desktop.push((at, a));
-        }
-        at = at.max(b);
-    }
-
-    let mut out = Vec::with_capacity(n * 2);
-    let mut buf = [0f32; CHUNK * 2];
-    for c0 in (0..n).step_by(CHUNK) {
-        let c1 = (c0 + CHUNK).min(n);
-        let mix = &mut buf[..(c1 - c0) * 2];
-        mix.fill(0.0);
-        let f = from + c0 as i64;
-        if cfg.game_audio {
-            au.game_ch.buf.mix_into(mix, f, cfg.game_volume as f32 / 100.0);
-        }
-        if cfg.mic_audio {
-            au.mic.buf.mix_into(mix, f, cfg.mic_volume as f32 / 100.0);
-        }
-        if cfg.desktop_audio {
-            for &(a, b) in &desktop {
-                let (a, b) = (a.max(c0), b.min(c1));
-                if a < b {
-                    au.desktop.buf.mix_into(&mut mix[(a - c0) * 2..(b - c0) * 2], from + a as i64, cfg.desktop_volume as f32 / 100.0);
-                }
-            }
-        }
-        out.extend(mix.iter().map(|x| x.clamp(i16::MIN as f32, i16::MAX as f32) as i16));
-    }
-    out
-}
-
 /// Arma el trabajo de guardado y lo lanza en otro hilo. Devuelve false si no había nada que guardar.
 fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &AudioState, now: i64, frame_dur: i64, notify: &Notify) -> bool {
     let keep = cfg.seconds as i64 * 10_000_000;
@@ -559,7 +580,19 @@ fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &Audio
         pk.len() as f64 / secs,
         pk.iter().filter(|p| p.key).count()
     ));
-    let audio = cfg.audio_on().then(|| mixed_audio(cfg, au, frames_at(base), frames_at(end)));
+    let audio = cfg.audio_on().then(|| {
+        let from = frames_at(base);
+        let to = frames_at(end);
+        let game = cfg.game_audio.then(|| (au.game_ch.buf.snapshot(from, to), cfg.game_volume as f32 / 100.0));
+        let mic = cfg.mic_audio.then(|| (au.mic.buf.snapshot(from, to), cfg.mic_volume as f32 / 100.0));
+        let desktop = cfg.desktop_audio.then(|| (au.desktop.buf.snapshot(from, to), cfg.desktop_volume as f32 / 100.0));
+        let masks = if desktop.is_some() {
+            au.masks.iter().copied().filter(|&(a, b)| frames_at(b) > from && frames_at(a) < to).collect()
+        } else {
+            Vec::new()
+        };
+        mux::AudioMix { game, mic, desktop, from, to, masks }
+    });
     if au.game.pid().is_none() {
         if cfg.game_audio {
             log("clip sin canal de juego: no se detectó ningún juego");
@@ -595,4 +628,21 @@ fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &Audio
         }
     });
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{should_idle, IDLE_GRACE};
+    use crate::config::CaptureMode;
+
+    #[test]
+    fn should_idle_only_in_games_only_after_grace() {
+        assert!(!should_idle(CaptureMode::GamesOnly, false, 0, IDLE_GRACE));
+        assert!(!should_idle(CaptureMode::GamesOnly, false, IDLE_GRACE - 1, IDLE_GRACE));
+        assert!(should_idle(CaptureMode::GamesOnly, false, IDLE_GRACE, IDLE_GRACE));
+        assert!(should_idle(CaptureMode::GamesOnly, false, IDLE_GRACE + 10, IDLE_GRACE));
+        assert!(!should_idle(CaptureMode::GamesOnly, true, IDLE_GRACE + 10, IDLE_GRACE));
+        assert!(!should_idle(CaptureMode::Screen, false, IDLE_GRACE + 10, IDLE_GRACE));
+        assert!(!should_idle(CaptureMode::Screen, true, IDLE_GRACE + 10, IDLE_GRACE));
+    }
 }

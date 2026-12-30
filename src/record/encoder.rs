@@ -60,6 +60,8 @@ pub struct Encoder {
     seq_header: Option<Vec<u8>>,
     provides_samples: bool,
     out_size: u32,
+    /// Muestra reutilizable cuando el encoder no provee sus propias muestras de salida.
+    out_sample: Option<IMFSample>,
     pub name: String,
     /// Tamaño y cuadros por segundo con que codifica (el de procesador puede usar menos que lo pedido).
     pub width: u32,
@@ -149,6 +151,14 @@ impl Encoder {
         let provides = info.dwFlags
             & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32)
             != 0;
+        let out_size = info.cbSize.max(4 * 1024 * 1024);
+        let out_sample = if provides {
+            None
+        } else {
+            let s = MFCreateSample()?;
+            s.AddBuffer(&MFCreateMemoryBuffer(out_size)?)?;
+            Some(s)
+        };
 
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
@@ -163,7 +173,8 @@ impl Encoder {
             pending_input: 0,
             seq_header: None,
             provides_samples: provides,
-            out_size: info.cbSize.max(4 * 1024 * 1024),
+            out_size,
+            out_sample,
             name,
             width: w,
             height: h,
@@ -211,9 +222,18 @@ impl Encoder {
         unsafe {
             let own = if self.provides_samples {
                 None
+            } else if let Some(s) = &self.out_sample {
+                let _ = s.DeleteAllItems();
+                let _ = s.SetSampleTime(0);
+                let _ = s.SetSampleDuration(0);
+                if let Ok(mb) = s.GetBufferByIndex(0) {
+                    let _ = mb.SetCurrentLength(0);
+                }
+                Some(s.clone())
             } else {
                 let s = MFCreateSample()?;
                 s.AddBuffer(&MFCreateMemoryBuffer(self.out_size)?)?;
+                self.out_sample = Some(s.clone());
                 Some(s)
             };
             let mut buf = [MFT_OUTPUT_DATA_BUFFER {
@@ -229,8 +249,33 @@ impl Encoder {
             match r {
                 Ok(()) => {}
                 Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    drop(sample);
                     let t = self.mft.GetOutputAvailableType(0, 0)?;
                     self.mft.SetOutputType(0, &t, 0)?;
+                    if let Ok(info) = self.mft.GetOutputStreamInfo(0) {
+                        let provides = info.dwFlags
+                            & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32
+                                | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32)
+                            != 0;
+                        self.provides_samples = provides;
+                        if provides {
+                            self.out_sample = None;
+                        } else {
+                            let new_size = info.cbSize.max(self.out_size);
+                            let cur_max = self
+                                .out_sample
+                                .as_ref()
+                                .and_then(|s| s.GetBufferByIndex(0).ok())
+                                .and_then(|mb| mb.GetMaxLength().ok())
+                                .unwrap_or(0);
+                            if new_size > cur_max || self.out_sample.is_none() {
+                                let s = MFCreateSample()?;
+                                s.AddBuffer(&MFCreateMemoryBuffer(new_size)?)?;
+                                self.out_sample = Some(s);
+                            }
+                            self.out_size = new_size;
+                        }
+                    }
                     return Ok(true);
                 }
                 Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(false),
@@ -500,28 +545,33 @@ impl Readback {
 
 // --- Utilidades Annex-B -------------------------------------------------------
 
-fn nals(d: &[u8]) -> Vec<&[u8]> {
-    let mut starts = Vec::new();
+fn trim_nal(d: &[u8], s: usize, mut e: usize) -> Option<&[u8]> {
+    while e > s && d[e - 1] == 0 {
+        e -= 1;
+    }
+    (e > s).then_some(&d[s..e])
+}
+
+/// Recorre los NAL Annex-B (00 00 01 y 00 00 00 01) sin asignar memoria; corta si `f` devuelve `true`.
+fn for_each_nal(d: &[u8], mut f: impl FnMut(&[u8]) -> bool) {
     let mut i = 0;
+    let mut start = None;
     while i + 3 <= d.len() {
         if d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 {
-            starts.push(i + 3);
+            if let Some(nal) = start.and_then(|s| trim_nal(d, s, i)) {
+                if f(nal) {
+                    return;
+                }
+            }
             i += 3;
+            start = Some(i);
         } else {
             i += 1;
         }
     }
-    let mut out = Vec::with_capacity(starts.len());
-    for (k, &s) in starts.iter().enumerate() {
-        let mut e = if k + 1 < starts.len() { starts[k + 1] - 3 } else { d.len() };
-        while e > s && d[e - 1] == 0 {
-            e -= 1;
-        }
-        if e > s {
-            out.push(&d[s..e]);
-        }
+    if let Some(nal) = start.and_then(|s| trim_nal(d, s, d.len())) {
+        f(nal);
     }
-    out
 }
 
 fn nal_type(n: &[u8]) -> u8 {
@@ -535,17 +585,106 @@ fn is_annex_b(d: &[u8]) -> bool {
 
 /// ¿Hay una imagen IDR (NAL 5)?
 fn is_keyframe(d: &[u8]) -> bool {
-    nals(d).iter().any(|n| nal_type(n) == 5)
+    let mut key = false;
+    for_each_nal(d, |n| {
+        if nal_type(n) == 5 {
+            key = true;
+            true
+        } else {
+            false
+        }
+    });
+    key
 }
 
 /// SPS (7) y PPS (8), para el encabezado del MP4.
 fn param_sets(d: &[u8]) -> Vec<u8> {
     let mut v = Vec::new();
-    for n in nals(d) {
+    for_each_nal(d, |n| {
         if matches!(nal_type(n), 7 | 8) {
             v.extend_from_slice(&[0, 0, 0, 1]);
             v.extend_from_slice(n);
         }
-    }
+        false
+    });
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn annex_b_detection() {
+        assert!(is_annex_b(&[0, 0, 1, 0x65]));
+        assert!(is_annex_b(&[0, 0, 0, 1, 0x67]));
+        assert!(!is_annex_b(&[0, 0, 0, 2, 0x65]));
+        assert!(!is_annex_b(&[0x65, 0x88]));
+        assert!(!is_annex_b(&[]));
+    }
+
+    #[test]
+    fn keyframe_detection() {
+        assert!(is_keyframe(&[0, 0, 1, 0x65, 0x88]));
+        assert!(is_keyframe(&[0, 0, 0, 1, 0x65, 0x88]));
+        assert!(!is_keyframe(&[0, 0, 1, 0x41, 0x9a]));
+        assert!(!is_keyframe(&[0, 0, 0, 1, 0x41, 0x9a]));
+        assert!(!is_keyframe(&[]));
+        assert!(!is_keyframe(&[0x65, 0x88]));
+        let idr_seq = [
+            0, 0, 0, 1, 0x67, 0x42, 0x00, // SPS
+            0, 0, 0, 1, 0x68, 0xce, // PPS
+            0, 0, 1, 0x65, 0x88, // IDR
+        ];
+        assert!(is_keyframe(&idr_seq));
+    }
+
+    #[test]
+    fn keyframe_short_circuits_on_idr() {
+        let data = [
+            0, 0, 1, 0x67, 0x42,
+            0, 0, 1, 0x65, 0x88,
+            0, 0, 1, 0x41, 0x9a,
+        ];
+        let mut seen = Vec::new();
+        for_each_nal(&data, |n| {
+            seen.push(nal_type(n));
+            nal_type(n) == 5
+        });
+        assert_eq!(seen, vec![7, 5]);
+    }
+
+    #[test]
+    fn param_sets_extracts_and_trims() {
+        let data = [
+            0, 0, 1, 0x67, 0x42, 0x00, 0x00, // SPS with trailing zeros
+            0, 0, 0, 1, 0x68, 0xce, 0x00, // PPS with trailing zero
+            0, 0, 1, 0x06, 0x05, // SEI (skipped)
+            0, 0, 0, 1, 0x65, 0x88, 0x00, 0x00, // IDR (skipped)
+        ];
+        assert_eq!(
+            param_sets(&data),
+            vec![0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xce]
+        );
+        assert!(param_sets(&[0, 0, 1, 0x41, 0x9a]).is_empty());
+        assert!(param_sets(&[]).is_empty());
+    }
+
+    #[test]
+    fn for_each_nal_handles_edge_cases() {
+        let mut out = Vec::new();
+        // Leading garbage, back-to-back start codes, mixed 3/4-byte, trailing zeros.
+        let data = [
+            0xff, 0xaa,
+            0, 0, 1,
+            0, 0, 0, 1, 0x67, 0x42, 0, 0,
+            0, 0, 1, 0x68, 0xce,
+            0, 0, 1, 0, 0,
+        ];
+        for_each_nal(&data, |n| {
+            out.push(n.to_vec());
+            false
+        });
+        assert_eq!(out, vec![vec![0x67, 0x42], vec![0x68, 0xce]]);
+    }
 }
