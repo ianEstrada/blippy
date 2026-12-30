@@ -36,6 +36,7 @@ pub struct Wave {
 
 impl Wave {
     /// Cantidad de valores.
+#[allow(clippy::len_without_is_empty)]
     #[cfg(feature = "devtools")]
     pub fn len(&self) -> usize {
         self.peak.len()
@@ -57,6 +58,7 @@ impl Wave {
 }
 
 /// Arma la forma de onda a medida que llegan las muestras (estéreo, 48 kHz).
+#[allow(clippy::new_without_default)]
 pub struct WaveBuilder {
     peak: Vec<u8>,
     rms: Vec<u8>,
@@ -68,6 +70,9 @@ pub struct WaveBuilder {
 /// Muestras por valor de la forma de onda.
 const PER: usize = crate::mf::frames_at(WAVE_BUCKET) as usize;
 
+impl Default for WaveBuilder {
+    fn default() -> Self { Self::new() }
+}
 impl WaveBuilder {
     pub fn new() -> Self {
         Self { peak: Vec::new(), rms: Vec::new(), cur: 0, sum: 0.0, n: 0 }

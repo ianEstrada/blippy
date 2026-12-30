@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::missing_safety_doc)]
 pub mod app;
 pub mod clipcache;
 pub mod config;

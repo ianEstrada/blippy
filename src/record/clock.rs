@@ -30,6 +30,9 @@ pub fn now_100ns() -> i64 {
 /// Temporizador de alta resolución: duerme el hilo sin girar la CPU.
 pub struct Timer(Option<HANDLE>);
 
+impl Default for Timer {
+    fn default() -> Self { Self::new() }
+}
 impl Timer {
     pub fn new() -> Self {
         let h = unsafe {

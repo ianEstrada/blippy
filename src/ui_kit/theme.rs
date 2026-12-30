@@ -33,7 +33,6 @@ pub const ICON: Color32 = Color32::from_rgb(210, 210, 210);
 /// Brand: crimson primario (#E11D48) y su hover (#FF2E54).
 pub const BRAND_CRIMSON: Color32 = Color32::from_rgb(0xE1, 0x1D, 0x48);
 pub const BRAND_CRIMSON_HOVER: Color32 = Color32::from_rgb(0xFF, 0x2E, 0x54);
-pub const PRIMARY: Color32 = BRAND_CRIMSON;
 pub const PRIMARY_HOVER: Color32 = BRAND_CRIMSON_HOVER;
 pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x3C);
 /// Capa oscura sobre toda la ventana (soltar archivos, detrás de un diálogo).

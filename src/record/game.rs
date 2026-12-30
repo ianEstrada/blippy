@@ -309,6 +309,7 @@ fn covers_monitor(h: HWND) -> bool {
 }
 
 /// Verifica si el ejecutable tiene firma digital (Authenticode). Devuelve false si no se puede verificar.
+#[allow(dead_code)]
 pub fn has_signature(path: &str) -> bool {
     use windows::Win32::Security::WinTrust::*;
     use windows::core::PCWSTR;
@@ -346,6 +347,7 @@ pub fn has_signature(path: &str) -> bool {
 }
 
 /// Score de "es juego" (0-100) combinando múltiples señales. Umbral: >= 50.
+#[allow(dead_code)]
 pub fn game_score(name: &str, path: &str, fullscreen: bool) -> u32 {
     if name.is_empty() {
         return 0;
@@ -385,6 +387,7 @@ pub fn game_score(name: &str, path: &str, fullscreen: bool) -> u32 {
 }
 
 /// Versión mejorada de is_game: usa scoring en vez de lista estática.
+#[allow(dead_code)]
 pub fn is_game_v2(name: &str, path: &str, fullscreen: bool) -> bool {
     game_score(name, path, fullscreen) >= 50
 }

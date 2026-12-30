@@ -1,7 +1,7 @@
 //! Encoder asíncrono: envía cuadros al encoder en un hilo separado para no bloquear la captura.
 //! Cuando el encoder no da abasto, los cuadros se encolan (hasta un límite) en vez de descartarse.
 
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
