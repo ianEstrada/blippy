@@ -4,7 +4,6 @@
 //! y solo la imagen ya convertida pasa a la memoria.
 
 use std::mem::ManuallyDrop;
-use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -16,6 +15,7 @@ use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 
+use super::ring::VideoRing;
 use crate::config::fit_short;
 use crate::i18n::tr;
 use crate::log::log;
@@ -24,6 +24,14 @@ use crate::log::log;
 struct NvencSession {
     _private: [u8; 0],
 }
+
+type NvencPacketCb = unsafe extern "C" fn(
+    data: *const u8,
+    len: u32,
+    pts_100ns: i64,
+    is_idr: i32,
+    user: *mut core::ffi::c_void,
+);
 
 extern "C" {
     fn nvenc_create(
@@ -35,15 +43,13 @@ extern "C" {
         use_bgra: i32,
         out: *mut *mut NvencSession,
     ) -> i32;
-    fn nvenc_encode(
+    fn nvenc_encode_cb(
         s: *mut NvencSession,
         d3d11_tex: *mut core::ffi::c_void,
         pts_100ns: i64,
         force_idr: i32,
-        out_data: *mut *const u8,
-        out_len: *mut u32,
-        out_pts: *mut i64,
-        out_is_idr: *mut i32,
+        cb: NvencPacketCb,
+        user: *mut core::ffi::c_void,
     ) -> i32;
     fn nvenc_get_seq_header(
         s: *mut NvencSession,
@@ -52,13 +58,6 @@ extern "C" {
         out_len: *mut u32,
     ) -> i32;
     fn nvenc_destroy(s: *mut NvencSession);
-}
-
-#[derive(Clone)]
-pub struct Packet {
-    pub data: Arc<[u8]>,
-    pub pts: i64,
-    pub key: bool,
 }
 
 /// Con qué se codifica el video (lo muestra la ventana principal).
@@ -109,7 +108,6 @@ enum Path {
         session: *mut NvencSession,
         bgra: bool,
         bitrate: u32,
-        ready_packets: Vec<Packet>,
     },
     /// Encoder de la placa (asíncrono): lee las texturas de la GPU y avisa con eventos cuándo quiere otra.
     Gpu {
@@ -146,7 +144,7 @@ impl Encoder {
                         next_key: 0,
                         last_key: 0,
                         warned_keys: false,
-                        path: Path::NvencDirect { session, bgra: prefer_bgra, bitrate, ready_packets: Vec::new() },
+                        path: Path::NvencDirect { session, bgra: prefer_bgra, bitrate },
                         pending_input: 1,
                         seq_header,
                         provides_samples: false,
@@ -280,20 +278,27 @@ impl Encoder {
         matches!(self.path, Path::NvencDirect { bgra: true, .. })
     }
 
-    /// Junta los paquetes listos sin bloquear y anota cuántas imágenes más acepta el encoder.
-    pub fn poll(&mut self, out: &mut Vec<Packet>) -> Result<()> {
+    /// Indica si el encoder usa Media Foundation desde sus propios hilos (requiere protección multihilo D3D11).
+    pub fn uses_media_foundation(&self) -> bool {
+        !matches!(self.path, Path::NvencDirect { .. })
+    }
+
+    /// Junta los paquetes listos sin bloquear directo en `ring` y devuelve cuántos se agregaron.
+    pub fn poll_into(&mut self, ring: &mut VideoRing) -> Result<usize> {
+        let mut pushed = 0usize;
         let events = match &mut self.path {
-            Path::NvencDirect { ready_packets, .. } => {
-                out.append(ready_packets);
+            Path::NvencDirect { .. } => {
                 self.pending_input = 1;
-                return Ok(());
+                return Ok(0);
             }
             Path::Gpu { events, .. } => events.clone(),
             // El de procesador codifica al recibir la imagen: lo que sale ya está, y siempre acepta otra.
             Path::Cpu { .. } => {
-                while self.pull(out)? {}
+                while self.pull_into(ring)? {
+                    pushed += 1;
+                }
                 self.pending_input = 1;
-                return Ok(());
+                return Ok(pushed);
             }
         };
         loop {
@@ -305,15 +310,15 @@ impl Encoder {
             let t = unsafe { ev.GetType()? };
             if t == METransformNeedInput.0 as u32 {
                 self.pending_input += 1;
-            } else if t == METransformHaveOutput.0 as u32 {
-                self.pull(out)?;
+            } else if t == METransformHaveOutput.0 as u32 && self.pull_into(ring)? {
+                pushed += 1;
             }
         }
-        Ok(())
+        Ok(pushed)
     }
 
-    /// Saca un paquete del encoder, si tiene uno listo.
-    fn pull(&mut self, out: &mut Vec<Packet>) -> Result<bool> {
+    /// Saca un paquete del encoder directo hacia `ring` sin asignar `Arc<[u8]>`.
+    fn pull_into(&mut self, ring: &mut VideoRing) -> Result<bool> {
         let mft = match &self.path {
             Path::Gpu { mft, .. } | Path::Cpu { mft, .. } => mft.clone(),
             Path::NvencDirect { .. } => return Ok(false),
@@ -388,13 +393,12 @@ impl Encoder {
             let mut p = std::ptr::null_mut();
             let mut len = 0u32;
             mb.Lock(&mut p, None, Some(&mut len))?;
-            let data: Arc<[u8]> = std::slice::from_raw_parts(p, len as usize).into();
-            mb.Unlock()?;
+            let data = std::slice::from_raw_parts(p, len as usize);
 
             // Un clip tiene que empezar en una imagen IDR: con otra imagen "limpia" (I sin IDR, que algunos
             // encoders marcan igual) los reproductores muestran negro o verde hasta el próximo IDR.
             // Si la salida no es Annex B no se puede mirar adentro y vale la marca del encoder.
-            let key = if is_annex_b(&data) { is_keyframe(&data) } else { clean };
+            let key = if is_annex_b(data) { is_keyframe(data) } else { clean };
             if key {
                 self.last_key = pts;
             } else if pts - self.last_key > KEY_LATE && !self.warned_keys {
@@ -402,7 +406,7 @@ impl Encoder {
                 log(&format!("el encoder {} no genera fotogramas clave: los clips pueden salir negros o verdes", self.name));
             }
             if key {
-                let ps = Some(param_sets(&data)).filter(|ps| !ps.is_empty());
+                let ps = Some(param_sets(data)).filter(|ps| !ps.is_empty());
                 if self.seq_header.is_none() {
                     let published = self.published_header();
                     let hex = |h: &Option<Vec<u8>>| h.as_ref().map_or("no".into(), |h| h.iter().map(|b| format!("{b:02x}")).collect::<String>());
@@ -413,12 +417,49 @@ impl Encoder {
                     self.seq_header = ps;
                 }
             }
-            out.push(Packet { data, pts, key });
+            ring.push(data, pts, key);
+            mb.Unlock()?;
         }
         Ok(true)
     }
 
-    pub fn feed(&mut self, tex: &ID3D11Texture2D, pts: i64, dur: i64) -> Result<()> {
+    pub fn feed_into(&mut self, tex: &ID3D11Texture2D, pts: i64, dur: i64, ring: &mut VideoRing) -> Result<()> {
+        struct CbCtx<'a> {
+            ring: &'a mut VideoRing,
+            last_key: &'a mut i64,
+            warned_keys: &'a mut bool,
+            seq_header: &'a mut Option<Vec<u8>>,
+            name: &'a str,
+            pushed: bool,
+        }
+        unsafe extern "C" fn on_nvenc_packet(
+            data: *const u8,
+            len: u32,
+            pts_100ns: i64,
+            is_idr: i32,
+            user: *mut core::ffi::c_void,
+        ) {
+            if data.is_null() || len == 0 || user.is_null() {
+                return;
+            }
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let ctx = &mut *(user as *mut CbCtx<'_>);
+                let bytes = std::slice::from_raw_parts(data, len as usize);
+                let key = is_idr != 0 || (is_annex_b(bytes) && is_keyframe(bytes));
+                if key {
+                    *ctx.last_key = pts_100ns;
+                    let ps = Some(param_sets(bytes)).filter(|ps| !ps.is_empty());
+                    if ps.is_some() {
+                        *ctx.seq_header = ps;
+                    }
+                } else if pts_100ns - *ctx.last_key > KEY_LATE && !*ctx.warned_keys {
+                    *ctx.warned_keys = true;
+                    log(&format!("el encoder {} no genera fotogramas clave: los clips pueden salir negros o verdes", ctx.name));
+                }
+                ctx.ring.push(bytes, pts_100ns, key);
+                ctx.pushed = true;
+            }));
+        }
         unsafe {
             // Solo si el encoder no generó uno solo (con margen: los paquetes salen unos cuadros después).
             let force_key = pts >= self.next_key && pts - self.last_key > KEY_EVERY * 3 / 2;
@@ -426,39 +467,27 @@ impl Encoder {
                 self.next_key = pts + KEY_EVERY;
             }
             match &mut self.path {
-                Path::NvencDirect { session, ready_packets, .. } => {
-                    let mut out_ptr: *const u8 = std::ptr::null();
-                    let mut out_len = 0u32;
-                    let mut out_pts = 0i64;
-                    let mut out_is_idr = 0i32;
-                    let rc = nvenc_encode(
+                Path::NvencDirect { session, .. } => {
+                    let mut cb_ctx = CbCtx {
+                        ring,
+                        last_key: &mut self.last_key,
+                        warned_keys: &mut self.warned_keys,
+                        seq_header: &mut self.seq_header,
+                        name: &self.name,
+                        pushed: false,
+                    };
+                    let rc = nvenc_encode_cb(
                         *session,
                         tex.as_raw(),
                         pts,
                         force_key as i32,
-                        &mut out_ptr,
-                        &mut out_len,
-                        &mut out_pts,
-                        &mut out_is_idr,
+                        on_nvenc_packet,
+                        (&mut cb_ctx as *mut CbCtx<'_>).cast(),
                     );
                     if rc != 0 {
-                        return Err(anyhow!("nvenc_encode failed ({rc})"));
+                        return Err(anyhow!("nvenc_encode_cb failed ({rc})"));
                     }
-                    if out_len > 0 && !out_ptr.is_null() {
-                        let data: Arc<[u8]> = std::slice::from_raw_parts(out_ptr, out_len as usize).into();
-                        let key = out_is_idr != 0 || (is_annex_b(&data) && is_keyframe(&data));
-                        if key {
-                            self.last_key = out_pts;
-                            let ps = Some(param_sets(&data)).filter(|ps| !ps.is_empty());
-                            if ps.is_some() {
-                                self.seq_header = ps;
-                            }
-                        } else if out_pts - self.last_key > KEY_LATE && !self.warned_keys {
-                            self.warned_keys = true;
-                            log(&format!("el encoder {} no genera fotogramas clave: los clips pueden salir negros o verdes", self.name));
-                        }
-                        ready_packets.push(Packet { data, pts: out_pts, key });
-                    }
+                    let _ = cb_ctx.pushed;
                 }
                 Path::Gpu { mft, api, .. } => {
                     if force_key {

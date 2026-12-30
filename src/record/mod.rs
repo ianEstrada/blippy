@@ -8,7 +8,9 @@ mod cursor;
 mod encoder;
 pub mod game;
 mod hdr;
+pub mod mem;
 mod mux;
+pub mod ring;
 mod screen;
 pub mod recorder;
 

@@ -2,18 +2,19 @@
 //! con fallback automático al Sink Writer de Media Foundation.
 //! El video se copia tal cual (sin recodificar); el audio PCM se comprime a AAC.
 
+use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use anyhow::{bail, Result};
-use windows::core::{GUID, HSTRING, PCSTR};
+use windows::core::{GUID, HSTRING, Interface, PCSTR};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 use super::audio::AudioBuf;
-use super::encoder::Packet;
+use super::ring::{self, PacketMeta, VideoRing};
 use crate::mf::{self, frames_at, time_of, Mf, FRAME_BYTES};
 
 /// Standard Media Foundation CLSID for the AAC encoder MFT (`CLSID_AACMFTEncoder`).
@@ -192,10 +193,200 @@ fn slice_ptr<T>(s: &[T]) -> (*const T, usize) {
     }
 }
 
-struct AacFrames {
-    data: Vec<u8>,
-    offsets: Vec<u64>,
-    lengths: Vec<u64>,
+pub struct AacFrames {
+    pub data: Vec<u8>,
+    pub offsets: Vec<u64>,
+    pub lengths: Vec<u64>,
+}
+
+/// Codificador AAC-LC en vivo: comprime audio mezclado de 1024 frames (~21.3 ms) al vuelo
+/// dentro de un `VideoRing` compacto (~1.44 MB para 60 s en vez de 35-48 MB de PCM).
+pub struct LiveAacRing {
+    mft: IMFTransform,
+    provides: bool,
+    out_sample: Option<IMFSample>,
+    ring: VideoRing,
+    next_frame: i64,
+    /// Cola de timestamps (en 100 ns) enviados y aún no entregados por el MFT.
+    pending_pts: VecDeque<i64>,
+}
+
+impl LiveAacRing {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let mft: IMFTransform = CoCreateInstance(&CLSID_AAC_MFT_ENCODER, None, CLSCTX_INPROC_SERVER)?;
+            let in_type = mf::pcm_type()?;
+            mft.SetInputType(0, &in_type, 0)?;
+
+            let out_type = mf::aac_type()?;
+            out_type.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+            mft.SetOutputType(0, &out_type, 0)?;
+
+            let info = mft.GetOutputStreamInfo(0)?;
+            let provides = info.dwFlags
+                & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32)
+                != 0;
+            let out_buf_size = info.cbSize.max(4096);
+            let out_sample = if provides {
+                None
+            } else {
+                let s = MFCreateSample()?;
+                s.AddBuffer(&MFCreateMemoryBuffer(out_buf_size)?)?;
+                Some(s)
+            };
+            let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+            let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+            Ok(Self {
+                mft,
+                provides,
+                out_sample,
+                ring: VideoRing::new(0),
+                next_frame: 0,
+                pending_pts: VecDeque::new(),
+            })
+        }
+    }
+
+    /// Primer frame PCM aún no codificado (100 ns -> frames a 48 kHz).
+    pub fn next_frame(&self) -> i64 {
+        self.next_frame
+    }
+
+    /// Codifica exactamente un bloque de 1024 frames estéreo (`pcm.len() == 2048`).
+    pub fn push_chunk(&mut self, start_frame: i64, pcm: &[i16]) -> Result<()> {
+        const CHUNK: usize = 1024;
+        if pcm.len() != CHUNK * 2 {
+            return Ok(());
+        }
+        unsafe {
+            let bytes = std::slice::from_raw_parts(pcm.as_ptr() as *const u8, CHUNK * FRAME_BYTES);
+            let t = time_of(start_frame);
+            let d = time_of(start_frame + CHUNK as i64) - t;
+            let sample = mf::sample(bytes, t, d)?;
+            match self.mft.ProcessInput(0, &sample, 0) {
+                Ok(()) => {}
+                Err(e) if e.code() == MF_E_NOTACCEPTING => {
+                    self.drain()?;
+                    self.mft.ProcessInput(0, &sample, 0)?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+            self.pending_pts.push_back(t);
+            self.next_frame = start_frame + CHUNK as i64;
+            self.drain()?;
+        }
+        Ok(())
+    }
+
+    unsafe fn drain(&mut self) -> Result<()> {
+        loop {
+            let own = if self.provides {
+                None
+            } else if let Some(s) = &self.out_sample {
+                let _ = s.DeleteAllItems();
+                if let Ok(mb) = s.GetBufferByIndex(0) {
+                    let _ = mb.SetCurrentLength(0);
+                }
+                Some(s.clone())
+            } else {
+                None
+            };
+            let mut buf = [MFT_OUTPUT_DATA_BUFFER {
+                dwStreamID: 0,
+                pSample: ManuallyDrop::new(own),
+                dwStatus: 0,
+                pEvents: ManuallyDrop::new(None),
+            }];
+            let mut status = 0u32;
+            let r = self.mft.ProcessOutput(0, &mut buf, &mut status);
+            let sample = ManuallyDrop::take(&mut buf[0].pSample);
+            drop(ManuallyDrop::take(&mut buf[0].pEvents));
+            match r {
+                Ok(()) => {
+                    if let Some(s) = sample {
+                        let bytes = mf::sample_bytes(&s)?;
+                        let pts = self
+                            .pending_pts
+                            .pop_front()
+                            .or_else(|| s.GetSampleTime().ok())
+                            .unwrap_or(time_of(self.next_frame));
+                        if !bytes.is_empty() {
+                            self.ring.push(&bytes, pts, true);
+                        }
+                    }
+                }
+                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
+    pub fn trim_before(&mut self, cutoff_pts: i64) {
+        self.ring.trim_before(cutoff_pts);
+    }
+
+    pub fn snapshot_from(&self, from_pts: i64) -> AacFrames {
+        let (raw_data, meta) = self.ring.snapshot_from(from_pts);
+        let Some(first) = meta.first() else {
+            return AacFrames { data: Vec::new(), offsets: Vec::new(), lengths: Vec::new() };
+        };
+        let chunk_hns = time_of(1024).max(1);
+        let gap_chunks = ((first.pts - from_pts).max(0) / chunk_hns) as usize;
+        // If audio started mid-session after video `base`, prepend silent AAC-LC frames to keep exact A/V sync.
+        let silence = (gap_chunks > 0)
+            .then(|| {
+                let _mf = Mf::init();
+                encode_aac_frames(&[0i16; 1024 * 2]).ok()
+            })
+            .flatten()
+            .and_then(|f| {
+                f.offsets
+                    .first()
+                    .zip(f.lengths.first())
+                    .map(|(&o, &l)| f.data[o as usize..(o + l) as usize].to_vec())
+            });
+        let pad = if silence.is_some() { gap_chunks } else { 0 };
+        let pad_bytes = silence.as_ref().map_or(0, |s| s.len() * pad);
+        let mut data = Vec::with_capacity(pad_bytes + raw_data.len());
+        let mut offsets = Vec::with_capacity(pad + meta.len());
+        let mut lengths = Vec::with_capacity(pad + meta.len());
+        if let Some(s) = silence.as_ref() {
+            for _ in 0..pad {
+                offsets.push(data.len() as u64);
+                lengths.push(s.len() as u64);
+                data.extend_from_slice(s);
+            }
+        }
+        let base_off = data.len() as u64;
+        data.extend_from_slice(&raw_data);
+        for m in meta {
+            offsets.push(base_off + m.offset as u64);
+            lengths.push(m.len as u64);
+        }
+        AacFrames { data, offsets, lengths }
+    }
+
+    pub fn reset_cursor(&mut self, next_frame: i64) {
+        self.next_frame = next_frame;
+    }
+
+    pub fn clear_and_release(&mut self) {
+        self.ring.clear_and_release();
+        self.pending_pts.clear();
+    }
+}
+
+impl Drop for LiveAacRing {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+            if let Ok(sd) = self.mft.cast::<IMFShutdown>() {
+                let _ = sd.Shutdown();
+            }
+        }
+    }
 }
 
 enum BloodAttempt {
@@ -217,9 +408,13 @@ pub struct AudioMix {
 pub struct Job {
     pub path: PathBuf,
     pub video_type: Vec<u8>,
-    pub packets: Vec<Packet>,
+    pub video_data: Vec<u8>,
+    pub video_meta: Vec<PacketMeta>,
     pub base: i64,
     pub frame_dur: i64,
+    /// Audio pre-codificado en AAC en vivo (ruta ultra-baja RAM).
+    pub aac_preencoded: Option<AacFrames>,
+    /// Fallback PCM cuando el codificador AAC en vivo no está disponible.
     pub audio: Option<AudioMix>,
 }
 
@@ -269,8 +464,12 @@ pub fn mix_audio(spec: &AudioMix) -> Vec<i16> {
 }
 
 pub fn write(job: Job) -> Result<PathBuf> {
-    let audio = job.audio.as_ref().map(mix_audio);
-    let r = match try_write_blood(&job, audio.as_deref()) {
+    let audio = if job.aac_preencoded.is_none() {
+        job.audio.as_ref().map(mix_audio)
+    } else {
+        None
+    };
+    let r = match try_write_blood(&job, job.aac_preencoded.as_ref(), audio.as_deref()) {
         Ok(BloodAttempt::Written(mode)) => {
             crate::log::log(&format!("mux: blood mp4_mux ({mode})"));
             Ok(())
@@ -289,33 +488,38 @@ pub fn write(job: Job) -> Result<PathBuf> {
     } else {
         // Forma de onda y fotogramas clave listos para el editor (así abre el clip al instante).
         let wave = audio.as_deref().map(crate::clipcache::wave_from_pcm).unwrap_or_default();
-        let kf: Vec<i64> = job.packets.iter().filter(|p| p.key).map(|p| p.pts - job.base).collect();
+        let kf: Vec<i64> = job.video_meta.iter().filter(|p| p.key).map(|p| p.pts - job.base).collect();
         crate::clipcache::save(&job.path, &wave, &kf);
     }
     r.map(|_| job.path)
 }
 
-fn try_write_blood(job: &Job, audio: Option<&[i16]>) -> Result<BloodAttempt> {
+fn try_write_blood(job: &Job, pre_aac: Option<&AacFrames>, audio: Option<&[i16]>) -> Result<BloodAttempt> {
     let Some(mux) = BloodMux::get() else {
         return Ok(BloodAttempt::Fallback("blippy_mp4_mux.dll unavailable".into()));
     };
-    if job.packets.is_empty() {
+    if job.video_meta.is_empty() {
         return Ok(BloodAttempt::Fallback("no video packets".into()));
     }
-    let Some((sps, pps)) = extract_sps_pps(&job.packets) else {
+    let Some((sps, pps)) = extract_sps_pps(&job.video_data, &job.video_meta) else {
         return Ok(BloodAttempt::Fallback("SPS/PPS not found in video packets".into()));
     };
     let Some((width, height)) = parse_sps_dimensions(&sps) else {
         return Ok(BloodAttempt::Fallback("failed to parse SPS dimensions".into()));
     };
 
-    let has_audio = audio.is_some_and(|a| a.len() >= 2);
-    let aac = if let Some(pcm) = audio.filter(|_| has_audio) {
+    let owned_aac;
+    let aac: Option<&AacFrames> = if let Some(pre) = pre_aac.filter(|a| !a.offsets.is_empty()) {
+        Some(pre)
+    } else if let Some(pcm) = audio.filter(|a| a.len() >= 2) {
         let mf = Mf::init();
         let encoded = encode_aac_frames(pcm);
         drop(mf);
         match encoded {
-            Ok(frames) => Some(frames),
+            Ok(frames) => {
+                owned_aac = frames;
+                Some(&owned_aac)
+            }
             Err(e) => {
                 return Ok(BloodAttempt::Fallback(format!("AAC encode failed: {e}")));
             }
@@ -324,21 +528,19 @@ fn try_write_blood(job: &Job, audio: Option<&[i16]>) -> Result<BloodAttempt> {
         None
     };
 
-    let total_v_bytes: usize = job.packets.iter().map(|p| p.data.len()).sum();
-    let mut v_data = Vec::with_capacity(total_v_bytes);
-    let mut v_offsets = Vec::with_capacity(job.packets.len());
-    let mut v_lengths = Vec::with_capacity(job.packets.len());
-    let mut v_pts = Vec::with_capacity(job.packets.len());
-    let mut v_flags = Vec::with_capacity(job.packets.len());
-    for p in &job.packets {
-        v_offsets.push(v_data.len() as u64);
-        v_lengths.push(p.data.len() as u64);
-        v_data.extend_from_slice(&p.data);
+    // Zero extra copy of the video stream: feed `job.video_data` directly using metadata offsets!
+    let mut v_offsets = Vec::with_capacity(job.video_meta.len());
+    let mut v_lengths = Vec::with_capacity(job.video_meta.len());
+    let mut v_pts = Vec::with_capacity(job.video_meta.len());
+    let mut v_flags = Vec::with_capacity(job.video_meta.len());
+    for p in &job.video_meta {
+        v_offsets.push(p.offset as u64);
+        v_lengths.push(p.len as u64);
         v_pts.push(p.pts - job.base);
         v_flags.push(u8::from(p.key));
     }
 
-    let (a_data, a_offsets, a_lengths, sample_rate, channels) = if let Some(ref a) = aac {
+    let (a_data, a_offsets, a_lengths, sample_rate, channels) = if let Some(a) = aac {
         (a.data.as_slice(), a.offsets.as_slice(), a.lengths.as_slice(), mf::RATE as u32, 2u16)
     } else {
         (&[][..], &[][..], &[][..], 0u32, 0u16)
@@ -347,7 +549,7 @@ fn try_write_blood(job: &Job, audio: Option<&[i16]>) -> Result<BloodAttempt> {
 
     let (sps_ptr, sps_len) = slice_ptr(&sps);
     let (pps_ptr, pps_len) = slice_ptr(&pps);
-    let (vd_ptr, vd_len) = slice_ptr(&v_data);
+    let (vd_ptr, vd_len) = slice_ptr(&job.video_data);
     let (vo_ptr, vo_len) = slice_ptr(&v_offsets);
     let (vl_ptr, vl_len) = slice_ptr(&v_lengths);
     let (vp_ptr, vp_len) = slice_ptr(&v_pts);
@@ -430,11 +632,11 @@ fn find_start_code(data: &[u8], from: usize) -> Option<(usize, usize)> {
     None
 }
 
-fn extract_sps_pps(packets: &[Packet]) -> Option<(Vec<u8>, Vec<u8>)> {
+fn extract_sps_pps(video_data: &[u8], meta: &[PacketMeta]) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut sps: Option<Vec<u8>> = None;
     let mut pps: Option<Vec<u8>> = None;
-    for p in packets.iter().filter(|p| p.key).chain(packets.iter().take(8)) {
-        let data = &p.data;
+    for p in meta.iter().filter(|p| p.key).chain(meta.iter().take(8)) {
+        let data = ring::slice(video_data, p);
         let mut pos = 0;
         while let Some((sc, sc_len)) = find_start_code(data, pos) {
             let nal_start = sc + sc_len;
@@ -741,9 +943,16 @@ fn write_inner(job: &Job, audio: Option<&[i16]>) -> Result<()> {
         let vs = writer.AddStream(&vtype)?;
         writer.SetInputMediaType(vs, &vtype, None)?;
 
+        let pre_aac = job.aac_preencoded.as_ref().filter(|_| audio.is_none()).filter(|a| !a.offsets.is_empty());
         let a_stream = if audio.is_some() {
             let s = writer.AddStream(&mf::aac_type()?)?;
             writer.SetInputMediaType(s, &mf::pcm_type()?, None)?;
+            Some(s)
+        } else if pre_aac.is_some() {
+            let aac_t = mf::aac_type()?;
+            aac_t.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+            let s = writer.AddStream(&aac_t)?;
+            writer.SetInputMediaType(s, &aac_t, None)?;
             Some(s)
         } else {
             None
@@ -754,11 +963,21 @@ fn write_inner(job: &Job, audio: Option<&[i16]>) -> Result<()> {
         const CHUNK: usize = 1024; // frames de audio por muestra
         let audio = audio.unwrap_or(&[]);
         let total_af = audio.len() / 2;
-        let n = job.packets.len();
-        let (mut vi, mut ai) = (0usize, 0usize);
+        let total_pre = pre_aac.map_or(0, |a| a.offsets.len());
+        let n = job.video_meta.len();
+        let (mut vi, mut ai, mut aaci) = (0usize, 0usize, 0usize);
         loop {
-            let vt = (vi < n).then(|| job.packets[vi].pts - job.base);
-            let at = (a_stream.is_some() && ai < total_af).then(|| time_of(ai as i64));
+            let vt = (vi < n).then(|| job.video_meta[vi].pts - job.base);
+            let at = if let Some(s) = a_stream {
+                let _ = s;
+                if pre_aac.is_some() {
+                    (aaci < total_pre).then(|| time_of(aaci as i64 * CHUNK as i64))
+                } else {
+                    (ai < total_af).then(|| time_of(ai as i64))
+                }
+            } else {
+                None
+            };
             let write_audio = match (vt, at) {
                 (None, None) => break,
                 (Some(v), Some(a)) => a < v,
@@ -766,17 +985,27 @@ fn write_inner(job: &Job, audio: Option<&[i16]>) -> Result<()> {
                 (Some(_), None) => false,
             };
             if write_audio {
-                let frames = CHUNK.min(total_af - ai);
-                let bytes = std::slice::from_raw_parts(audio[ai * 2..].as_ptr() as *const u8, frames * FRAME_BYTES);
-                let t = time_of(ai as i64);
-                let d = time_of((ai + frames) as i64) - t;
-                writer.WriteSample(a_stream.unwrap(), &mf::sample(bytes, t, d)?)?;
-                ai += frames;
+                if let Some(pre) = pre_aac {
+                    let off = pre.offsets[aaci] as usize;
+                    let len = pre.lengths[aaci] as usize;
+                    let bytes = &pre.data[off..off + len];
+                    let t = time_of(aaci as i64 * CHUNK as i64);
+                    let d = time_of((aaci as i64 + 1) * CHUNK as i64) - t;
+                    writer.WriteSample(a_stream.unwrap(), &mf::sample(bytes, t, d)?)?;
+                    aaci += 1;
+                } else {
+                    let frames = CHUNK.min(total_af - ai);
+                    let bytes = std::slice::from_raw_parts(audio[ai * 2..].as_ptr() as *const u8, frames * FRAME_BYTES);
+                    let t = time_of(ai as i64);
+                    let d = time_of((ai + frames) as i64) - t;
+                    writer.WriteSample(a_stream.unwrap(), &mf::sample(bytes, t, d)?)?;
+                    ai += frames;
+                }
             } else {
-                let p = &job.packets[vi];
+                let p = &job.video_meta[vi];
                 let t = p.pts - job.base;
-                let d = if vi + 1 < n { job.packets[vi + 1].pts - p.pts } else { job.frame_dur };
-                let s = mf::sample(&p.data, t, d.max(1))?;
+                let d = if vi + 1 < n { job.video_meta[vi + 1].pts - p.pts } else { job.frame_dur };
+                let s = mf::sample(ring::slice(&job.video_data, p), t, d.max(1))?;
                 if p.key {
                     s.SetUINT32(&MFSampleExtension_CleanPoint, 1)?;
                 }

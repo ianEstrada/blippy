@@ -575,20 +575,37 @@ struct NvencSession {
     uint32_t                buffer_format;
     uint32_t                frame_idx;
     uint64_t                use_tick;
+    int                     tex_cache_cap;
     TexCacheEntry           tex_cache[NVENC_TEX_CACHE_CAP];
     uint8_t                *out_buf;
     uint32_t                out_cap;
 };
 
+static int nvenc_effective_tex_cache_cap(const NvencSession *s) {
+    int cap = s->tex_cache_cap;
+    if (cap < 0) {
+        return 0;
+    }
+    if (cap > NVENC_TEX_CACHE_CAP) {
+        return NVENC_TEX_CACHE_CAP;
+    }
+    return cap;
+}
+
 static int nvenc_find_or_register(NvencSession *s, void *d3d11_tex,
                                   NV_ENC_REGISTERED_PTR *out_reg) {
+    int cap = nvenc_effective_tex_cache_cap(s);
+    if (cap <= 0) {
+        return -1;
+    }
+
     int empty_idx = -1;
     int lru_idx = 0;
     uint64_t lru_tick = UINT64_MAX;
 
     s->use_tick++;
 
-    for (int i = 0; i < NVENC_TEX_CACHE_CAP; i++) {
+    for (int i = 0; i < cap; i++) {
         TexCacheEntry *e = &s->tex_cache[i];
         if (e->tex == d3d11_tex && e->registered != NULL) {
             e->last_used = s->use_tick;
@@ -659,6 +676,8 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     s->height = height;
     s->fps = fps;
     s->buffer_format = use_bgra ? NV_ENC_BUFFER_FORMAT_ARGB : NV_ENC_BUFFER_FORMAT_NV12;
+    /* BGRA path only ever holds direct_tex + direct_black. */
+    s->tex_cache_cap = use_bgra ? 4 : 16;
 
     s->dll = LoadLibraryW(L"nvEncodeAPI64.dll");
     if (s->dll == NULL) {
@@ -750,16 +769,21 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     cfg.gopLength = fps;
     cfg.frameIntervalP = 1; /* 0 B-frames: instant encode, zero reorder delay. */
 
-    uint32_t headroom = bitrate_bps / 2;
+    /* ~1.17x headroom with overflow-safe clamping and tight 0.5 s VBV. */
+    uint32_t headroom = bitrate_bps / 6;
     uint32_t max_bitrate = (bitrate_bps > UINT32_MAX - headroom)
         ? UINT32_MAX
         : (bitrate_bps + headroom);
+    uint32_t vbv_size = bitrate_bps / 2;
 
     cfg.rcParams.version = NV_ENC_RC_PARAMS_VER;
     cfg.rcParams.rateControlMode = NV_ENC_PARAMS_RC_VBR;
     cfg.rcParams.averageBitRate = bitrate_bps;
     cfg.rcParams.maxBitRate = max_bitrate;
+    cfg.rcParams.vbvBufferSize = vbv_size;
+    cfg.rcParams.vbvInitialDelay = vbv_size;
 
+    cfg.encodeCodecConfig.h264Config.maxNumRefFrames = 1;
     cfg.encodeCodecConfig.h264Config.repeatSPSPPS = 1;
     cfg.encodeCodecConfig.h264Config.idrPeriod = fps;
 
@@ -800,18 +824,9 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     return 0;
 }
 
-int nvenc_encode(NvencSession *s, void *d3d11_tex, int64_t pts_100ns, int force_idr,
-                 const uint8_t **out_data, uint32_t *out_len, int64_t *out_pts, int *out_is_idr) {
-    if (s == NULL || d3d11_tex == NULL || out_data == NULL || out_len == NULL ||
-        out_pts == NULL || out_is_idr == NULL) {
-        return -1;
-    }
-
-    *out_data = NULL;
-    *out_len = 0;
-    *out_pts = 0;
-    *out_is_idr = 0;
-
+static int nvenc_encode_locked(NvencSession *s, void *d3d11_tex, int64_t pts_100ns,
+                               int force_idr, NV_ENC_INPUT_PTR *out_mapped,
+                               NvEncLockBitstream *out_lock) {
     NV_ENC_REGISTERED_PTR reg_ptr = NULL;
     int rc = nvenc_find_or_register(s, d3d11_tex, &reg_ptr);
     if (rc != 0) {
@@ -848,15 +863,49 @@ int nvenc_encode(NvencSession *s, void *d3d11_tex, int64_t pts_100ns, int force_
         return (int)st;
     }
 
-    NvEncLockBitstream lock;
-    memset(&lock, 0, sizeof(lock));
-    lock.version = NV_ENC_LOCK_BITSTREAM_VER;
-    lock.outputBitstream = s->bitstream_buf;
+    memset(out_lock, 0, sizeof(*out_lock));
+    out_lock->version = NV_ENC_LOCK_BITSTREAM_VER;
+    out_lock->outputBitstream = s->bitstream_buf;
 
-    st = s->fn.nvEncLockBitstream(s->encoder, &lock);
+    st = s->fn.nvEncLockBitstream(s->encoder, out_lock);
     if (st != NV_ENC_SUCCESS) {
         (void)s->fn.nvEncUnmapInputResource(s->encoder, map.mappedResource);
         return (int)st;
+    }
+
+    *out_mapped = map.mappedResource;
+    return 0;
+}
+
+static int nvenc_unlock_and_unmap(NvencSession *s, NV_ENC_INPUT_PTR mapped) {
+    NVENCSTATUS unlock_st = s->fn.nvEncUnlockBitstream(s->encoder, s->bitstream_buf);
+    NVENCSTATUS unmap_st = s->fn.nvEncUnmapInputResource(s->encoder, mapped);
+    if (unlock_st != NV_ENC_SUCCESS) {
+        return (int)unlock_st;
+    }
+    if (unmap_st != NV_ENC_SUCCESS) {
+        return (int)unmap_st;
+    }
+    return 0;
+}
+
+int nvenc_encode(NvencSession *s, void *d3d11_tex, int64_t pts_100ns, int force_idr,
+                 const uint8_t **out_data, uint32_t *out_len, int64_t *out_pts, int *out_is_idr) {
+    if (s == NULL || d3d11_tex == NULL || out_data == NULL || out_len == NULL ||
+        out_pts == NULL || out_is_idr == NULL) {
+        return -1;
+    }
+
+    *out_data = NULL;
+    *out_len = 0;
+    *out_pts = 0;
+    *out_is_idr = 0;
+
+    NV_ENC_INPUT_PTR mapped = NULL;
+    NvEncLockBitstream lock;
+    int rc = nvenc_encode_locked(s, d3d11_tex, pts_100ns, force_idr, &mapped, &lock);
+    if (rc != 0) {
+        return rc;
     }
 
     uint32_t size = lock.bitstreamSizeInBytes;
@@ -865,8 +914,7 @@ int nvenc_encode(NvencSession *s, void *d3d11_tex, int64_t pts_100ns, int force_
             uint32_t new_cap = size;
             uint8_t *grown = (uint8_t *)realloc(s->out_buf, new_cap);
             if (grown == NULL) {
-                (void)s->fn.nvEncUnlockBitstream(s->encoder, s->bitstream_buf);
-                (void)s->fn.nvEncUnmapInputResource(s->encoder, map.mappedResource);
+                (void)nvenc_unlock_and_unmap(s, mapped);
                 return -2;
             }
             s->out_buf = grown;
@@ -880,16 +928,30 @@ int nvenc_encode(NvencSession *s, void *d3d11_tex, int64_t pts_100ns, int force_
     *out_pts = (int64_t)lock.outputTimeStamp;
     *out_is_idr = (lock.pictureType == NV_ENC_PIC_TYPE_IDR) ? 1 : 0;
 
-    NVENCSTATUS unlock_st = s->fn.nvEncUnlockBitstream(s->encoder, s->bitstream_buf);
-    NVENCSTATUS unmap_st = s->fn.nvEncUnmapInputResource(s->encoder, map.mappedResource);
-    if (unlock_st != NV_ENC_SUCCESS) {
-        return (int)unlock_st;
-    }
-    if (unmap_st != NV_ENC_SUCCESS) {
-        return (int)unmap_st;
+    return nvenc_unlock_and_unmap(s, mapped);
+}
+
+int nvenc_encode_cb(NvencSession *s, void *d3d11_tex, int64_t pts_100ns, int force_idr,
+                    nvenc_packet_cb cb, void *user) {
+    if (s == NULL || d3d11_tex == NULL || cb == NULL) {
+        return -1;
     }
 
-    return 0;
+    NV_ENC_INPUT_PTR mapped = NULL;
+    NvEncLockBitstream lock;
+    int rc = nvenc_encode_locked(s, d3d11_tex, pts_100ns, force_idr, &mapped, &lock);
+    if (rc != 0) {
+        return rc;
+    }
+
+    uint32_t size = lock.bitstreamSizeInBytes;
+    if (size > 0 && lock.bitstreamBufferPtr != NULL) {
+        int is_idr = (lock.pictureType == NV_ENC_PIC_TYPE_IDR) ? 1 : 0;
+        cb((const uint8_t *)lock.bitstreamBufferPtr, size,
+           (int64_t)lock.outputTimeStamp, is_idr, user);
+    }
+
+    return nvenc_unlock_and_unmap(s, mapped);
 }
 
 int nvenc_get_seq_header(NvencSession *s, uint8_t *buf, uint32_t cap, uint32_t *out_len) {
@@ -917,7 +979,8 @@ void nvenc_destroy(NvencSession *s) {
 
     if (s->encoder != NULL) {
         if (s->fn.nvEncUnregisterResource != NULL) {
-            for (int i = 0; i < NVENC_TEX_CACHE_CAP; i++) {
+            int cap = nvenc_effective_tex_cache_cap(s);
+            for (int i = 0; i < cap; i++) {
                 if (s->tex_cache[i].registered != NULL) {
                     void *old_tex = s->tex_cache[i].tex;
                     (void)s->fn.nvEncUnregisterResource(s->encoder, s->tex_cache[i].registered);

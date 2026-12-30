@@ -167,10 +167,6 @@ impl Capture {
             )?;
             let device = device.ok_or_else(|| anyhow!("sin dispositivo D3D11"))?;
             let context = context.ok_or_else(|| anyhow!("sin contexto D3D11"))?;
-            // El encoder de Media Foundation usa el mismo dispositivo desde sus propios hilos.
-            if let Ok(mt) = device.cast::<ID3D11Multithread>() {
-                let _ = mt.SetMultithreadProtected(true);
-            }
             let mut cap = Capture {
                 device,
                 context,
@@ -208,6 +204,20 @@ impl Capture {
     /// El monitor que se graba.
     pub fn monitor(&self) -> HMONITOR {
         self.out.monitor
+    }
+
+    /// Toggles D3D11 multithread protection (only needed for Media Foundation fallback).
+    pub fn set_multithread(&self, on: bool) {
+        if let Ok(mt) = self.device.cast::<ID3D11Multithread>() {
+            unsafe {
+                let _ = mt.SetMultithreadProtected(on);
+            }
+        }
+    }
+
+    /// Hints the DXGI driver to trim temporary GPU memory on this capture device.
+    pub fn trim_gpu(&self) {
+        super::mem::trim_dxgi(&self.device);
     }
 
     /// Si desde `since` (o desde la última imagen nueva, si es después) pasaron `STALL` sin ninguna imagen nueva,

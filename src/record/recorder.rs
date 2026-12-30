@@ -2,7 +2,6 @@
 //! Se despierta exactamente `fps` veces por segundo con un temporizador de alta resolución (y cada 4 ms mientras haya
 //! cuadros esperando al encoder, o hasta 50 ms en escritorio quieto sin juego).
 
-use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +23,9 @@ use super::audio::{self, Audio, AudioBuf, Source};
 use super::capture::{Aim, Capture, DeviceLost, Frame};
 use super::clock::{now_100ns, Timer};
 use super::convert::Converter;
-use super::encoder::{Device, Encoder, Packet};
+use super::encoder::{Device, Encoder};
+use super::mem;
+use super::ring::VideoRing;
 use super::{game, mux};
 use crate::i18n::tr;
 use crate::config::{CaptureMode, Config};
@@ -137,9 +138,14 @@ fn wait_for_game(cfg: &mut Config, rx: &Receiver<Cmd>, notify: &Notify) -> bool 
         return true;
     }
     log("en espera: no hay juego detectado (modo \"Solo juegos\")");
+    mem::set_eco_qos(true);
+    mem::reclaim_all();
     while cfg.capture_mode == CaptureMode::GamesOnly && detector.pid().is_none() {
         match rx.recv_timeout(IDLE_POLL) {
-            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return false,
+            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                mem::set_eco_qos(false);
+                return false;
+            }
             Ok(Cmd::Update(c)) => *cfg = c,
             Ok(Cmd::Save) => notify(Event::SaveFailed(
                 tr!(
@@ -154,6 +160,7 @@ fn wait_for_game(cfg: &mut Config, rx: &Receiver<Cmd>, notify: &Notify) -> bool 
             }
         }
     }
+    mem::set_eco_qos(false);
     true
 }
 
@@ -251,7 +258,7 @@ impl Channel {
         let sources = || sources.iter().flatten();
         if sources().next().is_none() {
             self.audio = None;
-            self.buf = AudioBuf::default();
+            self.buf.clear_and_release();
             return;
         }
         // Solo se recuerdan las fallas de lo que se pide ahora (no se acumulan juegos viejos).
@@ -330,6 +337,12 @@ impl AudioState {
 /// Cada cuánto se revisa qué monitor grabar (100 ns).
 const AIM_EVERY: i64 = 2_500_000;
 
+/// Cada cuánto se verifica el estado de fuentes de audio si no cambió juego ni config (300 ms).
+const AU_SYNC_EVERY: i64 = 3_000_000;
+
+/// Tamaño del bloque AAC en frames estéreo (~21.3 ms a 48 kHz).
+const LIVE_AAC_CHUNK: usize = 1024;
+
 /// Cuánto después de empezar a convertir un monitor se controla la imagen para el log (100 ns).
 const PROBE_AFTER: i64 = 20_000_000;
 
@@ -392,6 +405,8 @@ fn session(
     let prefer_bgra = !target.force_nv12 && size == (cap.width, cap.height);
     // Si ni se pudo configurar (no hay encoder, otra placa), no es por el tamaño: se avisa como siempre.
     let mut enc = Encoder::new(&cap.device, cap.luid, size.0, size.1, cfg.fps.max(1), cfg.bitrate_mbps * 1_000_000, prefer_bgra)?;
+    // Solo Media Foundation usa el dispositivo D3D11 desde hilos propios; NVENC directo es síncrono.
+    cap.set_multithread(enc.uses_media_foundation());
     // El encoder por procesador puede pedir menos que lo elegido.
     let (w, h, fps) = (enc.width, enc.height, enc.fps);
     let frame_dur = 10_000_000i64 / fps as i64;
@@ -424,14 +439,28 @@ fn session(
     notify(Event::Game(au.game.name()));
     let mut game_monitor = target.monitor;
     let mut next_aim = 0i64;
+    let mut next_au_sync = 0i64;
     // Cuándo controlar la imagen del monitor actual (una vez por cada `Converter`).
     let mut probe_at: Option<i64> = None;
     au.sync(cfg, 0);
+    let mut live_aac: Option<mux::LiveAacRing> = if cfg.audio_on() {
+        match mux::LiveAacRing::new() {
+            Ok(a) => Some(a),
+            Err(e) => {
+                log(&format!("AAC en vivo no disponible ({e}): se usa buffer PCM compacto"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut live_pcm = [0i16; LIVE_AAC_CHUNK * 2];
+    let mut live_f32 = [0f32; LIVE_AAC_CHUNK * 2];
     let mut next_frame = 0i64;
     let mut last_encoded_pts = -VFR_HEARTBEAT;
     let mut prev_visible: Option<bool> = None;
-    let mut packets: VecDeque<Packet> = VecDeque::new();
-    let mut out = Vec::new();
+    let mut ring = VideoRing::new(0);
+    let mut prev_keep_secs = cfg.seconds;
     // Desde cuándo el juego está adelante en el monitor que se graba, y si ya se avisó que ahí no llegan imágenes.
     let mut front_since: Option<i64> = None;
     let mut stall_told = false;
@@ -441,36 +470,65 @@ fn session(
     let mut no_game_since: Option<i64> = None;
 
     loop {
+        let mut need_au_sync = false;
         loop {
             match rx.try_recv() {
                 Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => return Ok(End::Stop),
                 Ok(Cmd::Save) => {
                     let now = now_100ns() - t0;
-                    if save_clip(cfg, &packets, &enc, &au, now, frame_dur, notify) && cfg.sound_on_save {
-                        sound::play_saved();
-                        au.masks.push((now, now + sound::SAVED_LEN + SOUND_LATENCY));
+                    if save_clip(cfg, &ring, &enc, &au, live_aac.as_ref(), now, frame_dur, notify) {
+                        if cfg.sound_on_save {
+                            sound::play_saved();
+                            au.masks.push((now, now + sound::SAVED_LEN + SOUND_LATENCY));
+                        }
+                        cap.trim_gpu();
+                        mem::reclaim_all();
                     }
                 }
                 Ok(Cmd::Update(c)) => {
+                    let audio_was_on = cfg.audio_on();
                     *cfg = c;
                     cap.set_cursor(cfg.cursor_on());
-                    au.sync(cfg, now_100ns() - t0);
+                    need_au_sync = true;
+                    if !cfg.audio_on() {
+                        if let Some(a) = live_aac.as_mut() {
+                            a.clear_and_release();
+                        }
+                        live_aac = None;
+                    } else if !audio_was_on && live_aac.is_none() {
+                        live_aac = mux::LiveAacRing::new().ok();
+                        if let Some(a) = live_aac.as_mut() {
+                            a.reset_cursor(frames_at(now_100ns() - t0));
+                        }
+                    }
                 }
                 Err(TryRecvError::Empty) => break,
             }
         }
         let keep = cfg.seconds as i64 * 10_000_000;
+        let shrunk_keep = cfg.seconds < prev_keep_secs;
+        prev_keep_secs = cfg.seconds;
 
         let now = now_100ns() - t0;
         if au.game.poll(now) {
             let name = au.game.name();
             log(&format!("juego detectado: {}", name.as_deref().unwrap_or("ninguno")));
             notify(Event::Game(name));
+            need_au_sync = true;
         }
         let has_game = au.game.pid().is_some();
         if cfg.capture_mode == CaptureMode::GamesOnly && !has_game {
             let since = *no_game_since.get_or_insert(now);
             if should_idle(cfg.capture_mode, has_game, now - since, IDLE_GRACE) {
+                ring.clear_and_release();
+                if let Some(a) = live_aac.as_mut() {
+                    a.clear_and_release();
+                }
+                au.game_ch.buf.clear_and_release();
+                au.desktop.buf.clear_and_release();
+                au.mic.buf.clear_and_release();
+                cap.trim_gpu();
+                mem::reclaim_all();
                 return Ok(End::Idle);
             }
         } else {
@@ -533,14 +591,22 @@ fn session(
                 probe_at = Some(now + PROBE_AFTER);
             }
         }
-        au.sync(cfg, now);
+        if need_au_sync || now >= next_au_sync {
+            au.sync(cfg, now);
+            next_au_sync = now + AU_SYNC_EVERY;
+        }
         au.game_ch.poll(t0);
         au.desktop.poll(t0);
         au.mic.poll(t0);
+        if let Some(aac) = live_aac.as_mut() {
+            if let Err(e) = pump_live_aac(cfg, &mut au, aac, now, &mut live_f32, &mut live_pcm) {
+                log(&format!("error en AAC en vivo ({e}): se cambia a buffer PCM compacto"));
+                live_aac = None;
+            }
+        }
 
-        cap.check(enc.poll(&mut out))?;
-        packets.extend(out.drain(..));
-        if !packets.is_empty() {
+        cap.check(enc.poll_into(&mut ring))?;
+        if !ring.is_empty() {
             *untested = None;
         }
 
@@ -575,10 +641,8 @@ fn session(
                         if reject {
                             anyhow::bail!("encoder de prueba: {w}x{h} no es múltiplo de 16 (0x80004005)");
                         }
-                        cap.check(enc.feed(tex, pts, frame_dur))?;
-                        cap.check(enc.poll(&mut out))?;
-                        packets.extend(out.drain(..));
-                        if !packets.is_empty() {
+                        cap.check(enc.feed_into(tex, pts, frame_dur, &mut ring))?;
+                        if !ring.is_empty() {
                             *untested = None;
                         }
                         last_encoded_pts = pts;
@@ -607,15 +671,34 @@ fn session(
             next_frame = (now / frame_dur + 1) * frame_dur;
         }
         if let Some(c) = conv.as_mut() {
-            feed(&mut enc, c, &cap, frame_dur)?;
+            feed(&mut enc, c, &cap, frame_dur, &mut ring)?;
         }
 
-        trim_video(&mut packets, now - keep);
-        let a_min = frames_at(now - keep - 20_000_000);
-        au.game_ch.buf.trim_before(a_min);
-        au.desktop.buf.trim_before(a_min);
-        au.mic.buf.trim_before(a_min);
-        au.masks.retain(|m| m.1 > now - keep - 20_000_000);
+        ring.trim_before(now - keep);
+        let a_min_pts = now - keep - 20_000_000;
+        let a_min = frames_at(a_min_pts);
+        if let Some(aac) = live_aac.as_mut() {
+            aac.trim_before(a_min_pts);
+            let max_pcm_frames = (frames_at(now) - aac.next_frame()).max(LIVE_AAC_CHUNK as i64 * 4) as usize;
+            au.game_ch.buf.shrink_excess(max_pcm_frames);
+            au.desktop.buf.shrink_excess(max_pcm_frames);
+            au.mic.buf.shrink_excess(max_pcm_frames);
+        } else {
+            au.game_ch.buf.trim_before(a_min);
+            au.desktop.buf.trim_before(a_min);
+            au.mic.buf.trim_before(a_min);
+            if shrunk_keep {
+                let max_frames = frames_at(keep + 20_000_000).max(1) as usize;
+                au.game_ch.buf.shrink_excess(max_frames);
+                au.desktop.buf.shrink_excess(max_frames);
+                au.mic.buf.shrink_excess(max_frames);
+            }
+        }
+        if shrunk_keep {
+            ring.shrink_to_fit();
+            mem::reclaim_all();
+        }
+        au.masks.retain(|m| m.1 > a_min_pts);
 
         // Mientras haya cuadros esperando, se le vuelve a preguntar al encoder cada `FEED_EVERY` en vez de esperar al
         // cuadro siguiente: el de NVIDIA pide las imágenes de a una, un rato después de recibir la anterior (con la placa
@@ -629,10 +712,9 @@ fn session(
             if !waiting || left <= FEED_EVERY {
                 break;
             }
-            cap.check(enc.poll(&mut out))?;
-            packets.extend(out.drain(..));
+            cap.check(enc.poll_into(&mut ring))?;
             if let Some(c) = conv.as_mut() {
-                feed(&mut enc, c, &cap, frame_dur)?;
+                feed(&mut enc, c, &cap, frame_dur, &mut ring)?;
             }
         }
     }
@@ -674,29 +756,66 @@ fn create_black_bgra(device: &ID3D11Device, context: &ID3D11DeviceContext, w: u3
 }
 
 /// Le pasa al encoder, en orden, los cuadros que ya terminaron de convertirse, mientras pida más.
-fn feed(enc: &mut Encoder, conv: &mut Converter, cap: &Capture, frame_dur: i64) -> Result<()> {
+fn feed(enc: &mut Encoder, conv: &mut Converter, cap: &Capture, frame_dur: i64, ring: &mut VideoRing) -> Result<()> {
     while enc.pending_input > 0 {
         let Some((tex, pts)) = cap.check(conv.take())? else { break };
-        cap.check(enc.feed(&tex, pts, frame_dur))?;
+        cap.check(enc.feed_into(&tex, pts, frame_dur, ring))?;
     }
     Ok(())
 }
 
-/// Descarta GOPs completos que ya quedaron fuera de la ventana.
-fn trim_video(p: &mut VecDeque<Packet>, min_pts: i64) {
-    while p.front().is_some_and(|f| !f.key) {
-        p.pop_front();
-    }
-    while let Some(second) = p.iter().skip(1).position(|x| x.key).map(|i| i + 1) {
-        if p[second].pts > min_pts {
-            break;
+/// Drena bloques alineados de 1024 frames (~21.3 ms) desde los buffers PCM hacia AAC en vivo
+/// y recorta de inmediato el PCM crudo para mantener la RAM mínima (< 0.1 MB en vez de 35-48 MB).
+fn pump_live_aac(
+    cfg: &Config,
+    au: &mut AudioState,
+    aac: &mut mux::LiveAacRing,
+    now_hns: i64,
+    mix_f32: &mut [f32; LIVE_AAC_CHUNK * 2],
+    mix_pcm: &mut [i16; LIVE_AAC_CHUNK * 2],
+) -> Result<()> {
+    let chunk = LIVE_AAC_CHUNK as i64;
+    // Dejar un pequeño margen (40 ms) para permitir que los 3 canales WASAPI entreguen su paquete.
+    let safe_end = frames_at((now_hns - 400_000).max(0));
+    while aac.next_frame() + chunk <= safe_end {
+        let start = aac.next_frame();
+        mix_f32.fill(0.0);
+        if cfg.game_audio {
+            au.game_ch.buf.mix_into(mix_f32, start, cfg.game_volume as f32 / 100.0);
         }
-        p.drain(..second);
+        if cfg.mic_audio {
+            au.mic.buf.mix_into(mix_f32, start, cfg.mic_volume as f32 / 100.0);
+        }
+        if cfg.desktop_audio {
+            let masked = au.masks.iter().any(|&(a, b)| frames_at(b) > start && frames_at(a) < start + chunk);
+            if !masked {
+                au.desktop.buf.mix_into(mix_f32, start, cfg.desktop_volume as f32 / 100.0);
+            }
+        }
+        for (o, &x) in mix_pcm.iter_mut().zip(mix_f32.iter()) {
+            *o = x.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        }
+        aac.push_chunk(start, mix_pcm)?;
+        let trim_to = aac.next_frame();
+        au.game_ch.buf.trim_before(trim_to);
+        au.desktop.buf.trim_before(trim_to);
+        au.mic.buf.trim_before(trim_to);
     }
+    Ok(())
 }
 
 /// Arma el trabajo de guardado y lo lanza en otro hilo. Devuelve false si no había nada que guardar.
-fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &AudioState, now: i64, frame_dur: i64, notify: &Notify) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn save_clip(
+    cfg: &Config,
+    ring: &VideoRing,
+    enc: &Encoder,
+    au: &AudioState,
+    live_aac: Option<&mux::LiveAacRing>,
+    now: i64,
+    frame_dur: i64,
+    notify: &Notify,
+) -> bool {
     let keep = cfg.seconds as i64 * 10_000_000;
     let no_video = || tr!("todavía no hay video en el buffer", "there's no video in the buffer yet", "ainda não há vídeo no buffer");
     let fail = |m: &str| {
@@ -704,23 +823,29 @@ fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &Audio
         false
     };
     let Some(video_type) = enc.type_blob() else { return fail(no_video()) };
-    let min = now - keep;
-    let start = packets
-        .iter()
-        .rposition(|p| p.key && p.pts <= min)
-        .or_else(|| packets.iter().position(|p| p.key));
-    let Some(start) = start else { return fail(no_video()) };
-    let pk: Vec<Packet> = packets.iter().skip(start).cloned().collect();
-    let base = pk[0].pts;
-    let end = pk.last().map_or(base, |p| p.pts) + frame_dur;
+    let (video_data, video_meta) = ring.snapshot_from(now - keep);
+    if video_meta.is_empty() {
+        return fail(no_video());
+    }
+    let base = video_meta[0].pts;
+    let end = video_meta.last().map_or(base, |p| p.pts) + frame_dur;
     let secs = (end - base) as f64 / 10_000_000.0;
     log(&format!(
         "clip: {} cuadros en {secs:.1} s ({:.1} por segundo), {} fotogramas clave",
-        pk.len(),
-        pk.len() as f64 / secs,
-        pk.iter().filter(|p| p.key).count()
+        video_meta.len(),
+        video_meta.len() as f64 / secs,
+        video_meta.iter().filter(|p| p.key).count()
     ));
-    let audio = cfg.audio_on().then(|| {
+    let (aac_preencoded, audio) = if !cfg.audio_on() {
+        (None, None)
+    } else if let Some(aac) = live_aac {
+        let frames = aac.snapshot_from(base);
+        if !frames.offsets.is_empty() {
+            (Some(frames), None)
+        } else {
+            (None, None)
+        }
+    } else {
         let from = frames_at(base);
         let to = frames_at(end);
         let game = cfg.game_audio.then(|| (au.game_ch.buf.snapshot(from, to), cfg.game_volume as f32 / 100.0));
@@ -731,8 +856,8 @@ fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &Audio
         } else {
             Vec::new()
         };
-        mux::AudioMix { game, mic, desktop, from, to, masks }
-    });
+        (None, Some(mux::AudioMix { game, mic, desktop, from, to, masks }))
+    };
     if au.game.pid().is_none() {
         if cfg.game_audio {
             log("clip sin canal de juego: no se detectó ningún juego");
@@ -755,7 +880,7 @@ fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &Audio
         path = dir.join(format!("Blippy_{stamp}_{i}.mp4"));
         i += 1;
     }
-    let job = mux::Job { path, video_type, packets: pk, base, frame_dur, audio };
+    let job = mux::Job { path, video_type, video_data, video_meta, base, frame_dur, aac_preencoded, audio };
     let notify = notify.clone();
     std::thread::spawn(move || match mux::write(job) {
         Ok(p) => {

@@ -617,6 +617,12 @@ impl AudioBuf {
 
     pub fn push_at(&mut self, pos: i64, samples: Option<&[i16]>, frames: usize) {
         if self.data.is_empty() {
+            // Skip leading silence without allocating (saves RAM for silent mics before speech).
+            let silent = samples.is_none_or(|s| s.iter().all(|&x| x == 0));
+            if silent {
+                self.start = pos.saturating_add(frames as i64);
+                return;
+            }
             self.start = pos;
         }
         let end = self.end();
@@ -640,6 +646,21 @@ impl AudioBuf {
             let n = ((frame - self.start) as usize).min(self.data.len() / 2);
             self.data.drain(..n * 2);
             self.start += n as i64;
+        }
+    }
+
+    /// Empties the buffer and frees its backing heap allocation immediately.
+    pub fn clear_and_release(&mut self) {
+        self.start = 0;
+        self.data = VecDeque::new();
+    }
+
+    /// Shrinks excess doubled capacity when live audio fits within `max_frames`.
+    pub fn shrink_excess(&mut self, max_frames: usize) {
+        let max_samples = max_frames.saturating_mul(2);
+        let threshold = max_samples.saturating_mul(3) / 2;
+        if self.data.len() <= max_samples && self.data.capacity() > threshold {
+            self.data.shrink_to(max_samples);
         }
     }
 
@@ -716,5 +737,56 @@ mod tests {
         assert_eq!(buf.end(), end_before + 1);
         let last = buf.data.len();
         assert_eq!((buf.data[last - 2], buf.data[last - 1]), (7, 8));
+    }
+
+    #[test]
+    fn push_at_skips_leading_silence_without_allocating() {
+        let mut buf = AudioBuf::default();
+        buf.push_at(100, None, 480);
+        assert!(buf.data.is_empty());
+        assert_eq!(buf.data.capacity(), 0);
+        assert_eq!(buf.start, 580);
+        assert_eq!(buf.end(), 580);
+
+        let zeros = vec![0i16; 960];
+        buf.push_at(580, Some(&zeros), 480);
+        assert!(buf.data.is_empty());
+        assert_eq!(buf.data.capacity(), 0);
+        assert_eq!(buf.start, 1060);
+
+        // Non-zero packet anchors `start` at its position and stores samples.
+        buf.push_at(1060, Some(&[0, 1, 2, 3]), 2);
+        assert_eq!(buf.start, 1060);
+        assert_eq!(buf.end(), 1062);
+        assert_eq!(buf.data.len(), 4);
+
+        // Subsequent silence while non-empty is preserved for sync.
+        buf.push_at(1062, None, 2);
+        assert_eq!(buf.end(), 1064);
+        assert_eq!(buf.data.len(), 8);
+    }
+
+    #[test]
+    fn clear_and_release_and_shrink_excess() {
+        let mut buf = AudioBuf::default();
+        buf.data.reserve(1024);
+        buf.push_at(0, Some(&[1, 2, 3, 4]), 2);
+        assert!(buf.data.capacity() >= 1024);
+
+        // When live data <= max_samples and capacity > 1.5 * max_samples, shrink_to runs.
+        let before = buf.data.capacity();
+        buf.shrink_excess(16);
+        assert!(buf.data.capacity() < before);
+        assert_eq!(buf.data.len(), 4);
+
+        // No-op when live data exceeds max_frames.
+        let cap_now = buf.data.capacity();
+        buf.shrink_excess(1);
+        assert_eq!(buf.data.capacity(), cap_now);
+
+        buf.clear_and_release();
+        assert_eq!(buf.start, 0);
+        assert!(buf.data.is_empty());
+        assert_eq!(buf.data.capacity(), 0);
     }
 }
