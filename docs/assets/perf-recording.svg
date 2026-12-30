@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 356" width="920" height="356" role="img" aria-label="Active Recording 1080p60 and Binary Size: Clippy 0.5.1 vs Blippy">
+  <defs>
+    <linearGradient id="bg-rec" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#09090d"/>
+      <stop offset="55%" stop-color="#050508"/>
+      <stop offset="100%" stop-color="#0d0408"/>
+    </linearGradient>
+    <radialGradient id="glow-rec" cx="12%" cy="88%" r="48%">
+      <stop offset="0%" stop-color="#E11D48" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#E11D48" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bar-blood-rec" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#BE123C"/>
+      <stop offset="100%" stop-color="#FF2E54"/>
+    </linearGradient>
+    <linearGradient id="border-glass-rec" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#E11D48" stop-opacity="0.28"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Card frame -->
+  <rect x="0.75" y="0.75" width="918.5" height="354.5" rx="16" fill="url(#bg-rec)" stroke="url(#border-glass-rec)" stroke-width="1.5"/>
+  <rect x="1" y="1" width="918" height="354" rx="16" fill="url(#glow-rec)"/>
+
+  <!-- Header -->
+  <text x="36" y="44" fill="#F4F4F5" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="19" font-weight="700" letter-spacing="-0.2">Active Recording (1080p @ 60 fps · 30 Mbps) &amp; App Weight</text>
+  <text x="36" y="66" fill="#9A9AA4" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5">Direct NVENC (BGRA) + VFR on-change + 1-Thread WASAPI + zero-alloc Blood MP4 Muxer</text>
+
+  <!-- Legend -->
+  <rect x="652" y="34" width="12" height="12" rx="3" fill="#3F3F46"/>
+  <text x="670" y="44" fill="#A1A1AA" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12">Clippy 0.5.1</text>
+  <rect x="768" y="34" width="12" height="12" rx="3" fill="url(#bar-blood-rec)"/>
+  <text x="786" y="44" fill="#F4F4F5" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12" font-weight="600">Blippy</text>
+
+  <!-- Subtle divider -->
+  <line x1="36" y1="84" x2="884" y2="84" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+
+  <!-- Row 1: CPU Cycles/s (106.69M vs 70.64M) -->
+  <text x="36" y="118" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="13.5" font-weight="600">CPU Cycles / s</text>
+  <rect x="210" y="102" width="460" height="11" rx="5.5" fill="#52525B"/>
+  <text x="682" y="112" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="12">106.7M / s</text>
+  <rect x="210" y="119" width="460" height="11" rx="5.5" fill="#18181B"/>
+  <rect x="210" y="119" width="305" height="11" rx="5.5" fill="url(#bar-blood-rec)"/>
+  <text x="525" y="129" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="12" font-weight="700">70.6M / s</text>
+  <rect x="780" y="106" width="104" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="832" y="122" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-33.8%</text>
+
+  <!-- Row 2: Context Switches/s (872.7 vs 538.6) -->
+  <text x="36" y="178" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="13.5" font-weight="600">Context Switches / s</text>
+  <rect x="210" y="162" width="460" height="11" rx="5.5" fill="#52525B"/>
+  <text x="682" y="172" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="12">872.7 / s</text>
+  <rect x="210" y="179" width="460" height="11" rx="5.5" fill="#18181B"/>
+  <rect x="210" y="179" width="284" height="11" rx="5.5" fill="url(#bar-blood-rec)"/>
+  <text x="504" y="189" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="12" font-weight="700">538.6 / s</text>
+  <rect x="780" y="166" width="104" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="832" y="182" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-38.3%</text>
+
+  <!-- Row 3: Private RAM (212.08 vs 174.96 MB) -->
+  <text x="36" y="238" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="13.5" font-weight="600">Private RAM</text>
+  <rect x="210" y="222" width="460" height="11" rx="5.5" fill="#52525B"/>
+  <text x="682" y="232" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="12">212.1 MB</text>
+  <rect x="210" y="239" width="460" height="11" rx="5.5" fill="#18181B"/>
+  <rect x="210" y="239" width="380" height="11" rx="5.5" fill="url(#bar-blood-rec)"/>
+  <text x="600" y="249" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="12" font-weight="700">175.0 MB</text>
+  <rect x="780" y="226" width="104" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="832" y="242" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-17.5%</text>
+
+  <!-- Row 4: Release Binary (3.66 MB vs 2.56 MB exe) -->
+  <text x="36" y="298" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="13.5" font-weight="600">Release Exe Size</text>
+  <rect x="210" y="282" width="460" height="11" rx="5.5" fill="#52525B"/>
+  <text x="682" y="292" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="12">3.66 MB</text>
+  <rect x="210" y="299" width="460" height="11" rx="5.5" fill="#18181B"/>
+  <rect x="210" y="299" width="322" height="11" rx="5.5" fill="url(#bar-blood-rec)"/>
+  <text x="542" y="309" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="12" font-weight="700">2.56 MB (+105 KB dll)</text>
+  <rect x="780" y="286" width="104" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="832" y="302" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-30.2% exe</text>
+
+  <!-- Footer -->
+  <text x="36" y="338" fill="#71717A" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="11">Live RTX 2080 smoke tests saved 1080p60 MP4 clips in &lt; 1 s via blood mp4_mux. Automatic AMD / Intel / CPU fallback included.</text>
+</svg>
