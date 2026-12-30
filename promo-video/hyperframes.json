@@ -39,6 +39,11 @@
       "name": "organic-light-leak-overlay",
       "type": "hyperframes:block",
       "target": "compositions/organic-light-leak-overlay.html"
+    },
+    {
+      "name": "light-sweep-pass",
+      "type": "hyperframes:component",
+      "target": "compositions/components/light-sweep-pass.html"
     }
   ]
 }

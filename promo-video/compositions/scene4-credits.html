@@ -10,126 +10,98 @@
     #root {
       position: absolute;
       inset: 0;
-      background: #000000;
+      background: transparent;
       overflow: hidden;
       font-family: "Electrolize", sans-serif;
     }
-    .s4-layer {
+    .s4-stage {
       position: absolute;
       inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
-    .s4-crimson-flood {
+    .s4-rim-glow {
       position: absolute;
-      inset: 0;
-      background: #e11d48;
-      pointer-events: none;
-    }
-    .s4-oled-stage {
-      position: absolute;
-      inset: 0;
-      background: #000000;
-      clip-path: circle(0% at 50% 50%);
-    }
-    .s4-glow {
-      position: absolute;
-      left: 460px;
-      top: 140px;
-      width: 1000px;
-      height: 800px;
+      width: 960px;
+      height: 620px;
       border-radius: 50%;
       background: radial-gradient(
         ellipse,
         rgba(225, 29, 72, 0.24) 0%,
-        rgba(136, 19, 55, 0.06) 46%,
-        rgba(0, 0, 0, 0) 74%
+        rgba(136, 19, 55, 0.08) 44%,
+        rgba(3, 3, 5, 0) 74%
       );
       opacity: 0;
     }
-    .s4-center-stack {
+    .s4-glyph-svg {
       position: absolute;
-      inset: 0;
+      width: 780px;
+      height: 780px;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .s4-stack {
+      position: relative;
+      z-index: 4;
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: center;
     }
     .s4-logo-wrap {
       opacity: 0;
     }
     .s4-logo-img {
-      width: 640px;
+      width: 660px;
       height: auto;
       display: block;
     }
-    .s4-divider-track {
-      position: relative;
-      width: 580px;
+    .s4-divider {
+      width: 520px;
       height: 2px;
-      margin-top: 48px;
-      overflow: hidden;
-    }
-    .s4-divider-fill {
-      position: absolute;
-      inset: 0;
+      margin-top: 52px;
       background: linear-gradient(
         90deg,
-        rgba(225, 29, 72, 0) 0%,
-        #e11d48 28%,
-        #ffffff 50%,
-        #e11d48 72%,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, 0.35) 26%,
+        rgba(255, 255, 255, 0.92) 50%,
+        rgba(225, 29, 72, 0.45) 74%,
         rgba(225, 29, 72, 0) 100%
       );
       transform-origin: center center;
     }
-    .s4-credits-stack {
-      margin-top: 42px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 20px;
-      opacity: 0;
-    }
-    .s4-credit-line {
-      display: flex;
-      align-items: baseline;
-      gap: 18px;
+    .s4-powered {
+      margin-top: 44px;
       font-family: "Electrolize", sans-serif;
-      font-size: 38px;
-      letter-spacing: 0.1em;
-      color: #ffffff;
-    }
-    .s4-accent-blood {
-      color: #ff2e54;
-    }
-    .s4-repo-url {
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 22px;
-      letter-spacing: 0.08em;
-      color: #b4b4be;
-    }
-    .s4-sub-line {
-      display: flex;
-      align-items: baseline;
-      gap: 16px;
-      font-family: "Electrolize", sans-serif;
-      font-size: 28px;
+      font-size: 56px;
       letter-spacing: 0.12em;
-      color: #d4d4d8;
+      line-height: 1;
+      color: #ffffff;
+      text-shadow: 0 4px 28px rgba(255, 255, 255, 0.18);
+      opacity: 0;
+      white-space: nowrap;
+    }
+    .s4-blood {
+      color: #ff2e54;
+      text-shadow:
+        0 0 38px rgba(255, 46, 84, 0.72),
+        0 2px 18px rgba(225, 29, 72, 0.52);
     }
   </style>
 
   <div id="root" data-composition-id="scene4-credits" data-width="1920" data-height="1080">
-    <!-- Incoming crimson flood from Scene 3 iris seed -->
-    <div id="s4-bg-clip" class="clip s4-layer" data-start="0" data-duration="3.2" data-layout-ignore>
-      <div id="s4-crimson-flood" class="s4-crimson-flood"></div>
-      <div id="s4-oled-stage" class="s4-oled-stage">
-        <div id="s4-glow" class="s4-glow"></div>
-      </div>
-    </div>
+    <div id="s4-clip" class="clip s4-stage" data-start="0" data-duration="3.2">
+      <!-- Subtle crimson studio backlight -->
+      <div id="s4-rim-glow" class="s4-rim-glow"></div>
 
-    <!-- Centered End Card (held dead still >= 2.2s: 0.78s -> 3.20s = 2.42s, ZERO corner/footer chrome!) -->
-    <div id="s4-main-clip" class="clip s4-layer" data-start="0" data-duration="3.2">
-      <div class="s4-center-stack">
+      <!-- Ultra-subtle minimalist Nothing-style Glyph dot ring -->
+      <svg id="s4-glyph-svg" class="s4-glyph-svg" viewBox="0 0 780 780" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="390" cy="390" r="340" stroke="rgba(255,255,255,0.07)" stroke-width="1" />
+        <g id="s4-glyph-dots"></g>
+      </svg>
+
+      <!-- Clean minimal heroic end card: Official Logo + Glossy Hairline + BIG "Powered by Blood" ONLY -->
+      <div class="s4-stack">
         <div id="s4-logo-wrap" class="s4-logo-wrap">
           <img
             id="s4-logo-img"
@@ -138,58 +110,45 @@
             alt="Blippy"
           />
         </div>
-
-        <div class="s4-divider-track">
-          <div id="s4-divider-fill" class="s4-divider-fill"></div>
-        </div>
-
-        <div id="s4-credits-stack" class="s4-credits-stack">
-          <div class="s4-credit-line">
-            <span>Created by <span class="s4-accent-blood">Ian Estrada</span></span>
-            <span class="s4-repo-url">github.com/ianEstrada/blippy</span>
-          </div>
-          <div class="s4-sub-line">
-            <span>Powered by <span class="s4-accent-blood">Blood</span></span>
-            <span class="s4-repo-url">anomalyco/blood</span>
-          </div>
-        </div>
+        <div id="s4-divider" class="s4-divider"></div>
+        <div id="s4-powered" class="s4-powered">Powered by <span class="s4-blood">Blood</span></div>
       </div>
     </div>
   </div>
 
   <script>
     (function () {
+      const NS = "http://www.w3.org/2000/svg";
+      const dotsG = document.getElementById("s4-glyph-dots");
+      for (let i = 0; i < 60; i++) {
+        const ang = (i / 60) * Math.PI * 2;
+        const cx = (390 + Math.cos(ang) * 358).toFixed(1);
+        const cy = (390 + Math.sin(ang) * 358).toFixed(1);
+        const dot = document.createElementNS(NS, "circle");
+        dot.setAttribute("cx", cx);
+        dot.setAttribute("cy", cy);
+        dot.setAttribute("r", i % 5 === 0 ? "2.4" : "1.2");
+        dot.setAttribute("fill", i % 5 === 0 ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.08)");
+        dotsG.appendChild(dot);
+      }
+
       const tl = gsap.timeline({ paused: true });
 
-      // 1. Iris / colour-flood wipe opens onto pure OLED #000000
-      tl.fromTo(
-        "#s4-oled-stage",
-        { clipPath: "circle(0% at 50% 50%)" },
-        { clipPath: "circle(78% at 50% 50%)", duration: 0.44, ease: "power2.inOut" },
-        0.0
-      );
-      tl.to("#s4-crimson-flood", { opacity: 0, duration: 0.25, ease: "power2.out" }, 0.36);
-
-      // Subtle OLED crimson ambient halo settles once
-      tl.fromTo("#s4-glow", { opacity: 0, scale: 0.88 }, { opacity: 1, scale: 1.0, duration: 0.56, ease: "expo.out" }, 0.14);
-
-      // 2. Official Blippy horizontal logo locks dead still
+      // Smooth luxury studio settle — 100% dead still from 0.72s -> 3.20s (2.48s hold >= 2.2s!)
+      tl.fromTo("#s4-rim-glow", { opacity: 0, scale: 0.88 }, { opacity: 1, scale: 1.0, duration: 0.62, ease: "expo.out" }, 0.04);
+      tl.fromTo("#s4-glyph-svg", { opacity: 0, scale: 0.94 }, { opacity: 1, scale: 1.0, duration: 0.68, ease: "expo.out" }, 0.06);
       tl.fromTo(
         "#s4-logo-wrap",
-        { opacity: 0, scale: 1.06, filter: "blur(8px)" },
-        { opacity: 1, scale: 1.0, filter: "blur(0px)", duration: 0.42, ease: "expo.out" },
-        0.2
+        { opacity: 0, scale: 1.04, filter: "blur(10px)" },
+        { opacity: 1, scale: 1.0, filter: "blur(0px)", duration: 0.52, ease: "expo.out" },
+        0.12
       );
-
-      // 3. Razor divider expands cleanly
-      tl.fromTo("#s4-divider-fill", { scaleX: 0 }, { scaleX: 1, duration: 0.36, ease: "expo.out" }, 0.34);
-
-      // 4. Credits land crisply by t=0.74s -> dead still for 2.46s!
+      tl.fromTo("#s4-divider", { scaleX: 0 }, { scaleX: 1, duration: 0.44, ease: "expo.out" }, 0.24);
       tl.fromTo(
-        "#s4-credits-stack",
-        { opacity: 0, filter: "blur(6px)" },
-        { opacity: 1, filter: "blur(0px)", duration: 0.34, ease: "power4.out" },
-        0.4
+        "#s4-powered",
+        { opacity: 0, y: 12, filter: "blur(8px)" },
+        { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.46, ease: "expo.out" },
+        0.26
       );
 
       window.__timelines["scene4-credits"] = tl;
