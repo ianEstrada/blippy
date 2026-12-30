@@ -4,7 +4,7 @@ path = "src/lib.rs"
 
 [package]
 name = "blippy"
-version = "0.5.1"
+version = "0.0.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Lightweight instant replay recorder for Windows (100% GPU capture and encoding)"
@@ -60,7 +60,6 @@ features = [
 ]
 
 [build-dependencies]
-png = "0.17"
 embed-resource = "2"
 
 [profile.release]

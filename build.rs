@@ -2,25 +2,10 @@
 //! Un exe que dice qué es (producto, versión, que no pide administrador) es lo que esperan Windows y los
 //! antivirus; sin eso, el de Windows lo marcaba como troyano por cómo se veía.
 
-#[path = "src/ui_kit/icon_draw.rs"]
-mod icon_draw;
 
 use std::io::Write;
 
-fn png(size: u32) -> Vec<u8> {
-    let mut out = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut out, size, size);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut w = enc.write_header().unwrap();
-        w.write_image_data(&icon_draw::app_rgba(size)).unwrap();
-    }
-    out
-}
-
 fn main() {
-    println!("cargo:rerun-if-changed=src/ui_kit/icon_draw.rs");
     println!("cargo:rerun-if-changed=build.rs");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     // Usar el .ico del brand (Blippy) en vez de generarlo programáticamente.

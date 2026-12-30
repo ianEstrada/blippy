@@ -109,7 +109,7 @@ impl SettingsApp {
         let cfg = config::load();
         let watcher = Watcher::new(ctx.clone(), cfg.output_dir.clone(), true);
         // Logo embebido desde el brand asset.
-        let logo_img = image::load_from_memory(include_bytes!("../../docs/assets/brand/blippy-icon-dark.png")).unwrap();
+        let logo_img = image::load_from_memory(include_bytes!("../../assets/blippy-horizontal-dark.png")).unwrap();
         let logo_rgba = logo_img.to_rgba8();
         let logo_size = [logo_img.width() as usize, logo_img.height() as usize];
         let logo_color = egui::ColorImage::from_rgba_unmultiplied(logo_size, logo_rgba.as_raw());
