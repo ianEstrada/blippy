@@ -65,27 +65,36 @@
       );
       pointer-events: none;
     }
-    .s3-top-meta {
-      position: absolute;
-      top: 64px;
-      left: 96px;
-      right: 96px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 16px;
-      letter-spacing: 0.22em;
-      color: #a1a1aa;
-    }
-    .s3-meta-dot {
+    /* Integrated from HyperFrames registry component: rgb-glitch-text */
+    .s3-glitch-wrap {
+      position: relative;
       display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #e11d48;
-      margin-right: 12px;
-      vertical-align: middle;
+      height: 160px;
+      min-width: 780px;
+    }
+    .s3-glitch-wrap span,
+    .s3-glitch-wrap strong {
+      position: absolute;
+      left: 0;
+      top: 0;
+      font-family: "Electrolize", sans-serif;
+      font-size: 174px;
+      line-height: 0.9;
+      letter-spacing: 0.14em;
+      font-weight: 400;
+      white-space: nowrap;
+    }
+    .s3-glitch-wrap span:first-child {
+      color: #ef4444;
+      transform: translateX(var(--hf-glitch-red, 0px));
+    }
+    .s3-glitch-wrap span:nth-child(2) {
+      color: #22d3ee;
+      transform: translateX(var(--hf-glitch-blue, 0px));
+    }
+    .s3-glitch-wrap strong {
+      color: #ffffff;
+      text-shadow: 0 0 42px rgba(225, 29, 72, 0.45);
     }
 
     /* BEAT A (0.00-1.30s): Hero Slam Lockup */
@@ -378,7 +387,9 @@
                 </g>
               </svg>
               <div class="s3-title-col">
-                <div id="s3-title" class="s3-brand-title" data-var-text="brandName">BLIPPY</div>
+                <div class="s3-glitch-wrap" id="s3-blippy-glitch">
+                  <span data-var-text="brandName">BLIPPY</span><span data-var-text="brandName">BLIPPY</span><strong id="s3-title" data-var-text="brandName">BLIPPY</strong>
+                </div>
                 <div id="s3-underline" class="s3-underline-bar"></div>
                 <div id="s3-sub" class="s3-brand-sub">INSTANT REPLAY RECORDER · WINDOWS</div>
               </div>
@@ -388,7 +399,6 @@
           <!-- BEAT B: Asymmetric Stat Hit 1 (1.30-2.25s = global 8.90-9.85s) -->
           <div id="s3-beat-b" class="s3-beat" data-cs-z="0" style="opacity: 0">
             <div class="s3-stat-left">
-              <div class="s3-kicker">BENCHMARK V2 · GAMES ONLY</div>
               <div class="s3-giant-row">
                 <div class="s3-giant-num">3.5 MB</div>
                 <div class="s3-delta-slash"><span>−98% IDLE RAM</span></div>
@@ -411,7 +421,6 @@
           <!-- BEAT C: Asymmetric Stat Hit 2 (2.25-3.20s = global 9.85-10.80s) -->
           <div id="s3-beat-c" class="s3-beat" data-cs-z="0" style="opacity: 0">
             <div class="s3-split-right">
-              <div class="s3-kicker">RECORDING 1080P60 · BENCHMARK V2</div>
               <div class="s3-split-block">
                 <div class="s3-split-tag">
                   <div class="s3-split-head">CPU</div>
@@ -449,14 +458,6 @@
 
       <div id="s3-flash" class="s3-flash" data-layout-ignore></div>
       <div id="s3-iris-seed" class="s3-iris-seed" data-layout-ignore></div>
-    </div>
-
-    <!-- HUD Chrome -->
-    <div id="s3-hud-clip" class="clip s3-layer" data-start="0" data-duration="4.2">
-      <div id="s3-top-meta" class="s3-top-meta">
-        <span><span class="s3-meta-dot"></span>03 // BLIPPY UNLEASHED</span>
-        <span>BENCHMARK V2 · VERIFIED</span>
-      </div>
     </div>
   </div>
 
@@ -513,6 +514,7 @@
       tl.fromTo("#s3-shard-bottom", { y: 70, opacity: 0 }, { y: 0, opacity: 1, duration: 0.32, ease: "expo.out" }, 0.08);
       tl.fromTo("#s3-tri-1", { x: 26, opacity: 0 }, { x: 0, opacity: 1, duration: 0.24, ease: "power4.out" }, 0.14);
       tl.fromTo("#s3-tri-2", { x: 38, opacity: 0 }, { x: 0, opacity: 1, duration: 0.24, ease: "power4.out" }, 0.18);
+      tl.fromTo("#s3-blippy-glitch", { "--hf-glitch-red": "-16px", "--hf-glitch-blue": "16px" }, { "--hf-glitch-red": "0px", "--hf-glitch-blue": "0px", duration: 0.32, ease: "steps(6)" }, 0.04);
       tl.fromTo("#s3-underline", { scaleX: 0 }, { scaleX: 1, duration: 0.36, ease: "expo.out" }, 0.14);
       tl.fromTo("#s3-sub", { opacity: 0 }, { opacity: 1, duration: 0.24, ease: "power2.out" }, 0.22);
 
@@ -566,7 +568,6 @@
       tl.fromTo("#s3-d-slash", { scaleX: 0 }, { scaleX: 1, duration: 0.34, ease: "expo.out" }, 3.26);
 
       // Iris / colour-flood handoff at 4.02-4.20s into Scene 4
-      tl.to("#s3-top-meta", { opacity: 0, duration: 0.2 }, 3.94);
       tl.fromTo(
         "#s3-iris-seed",
         { scale: 0, opacity: 1 },

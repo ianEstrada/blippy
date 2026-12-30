@@ -112,71 +112,6 @@
       padding-left: 0.34em;
       color: #fdba74;
     }
-    .s1-top-meta {
-      position: absolute;
-      top: 64px;
-      left: 96px;
-      right: 96px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 16px;
-      letter-spacing: 0.22em;
-      color: #a1a1aa;
-      opacity: 0;
-    }
-    .s1-meta-dot {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #f97316;
-      margin-right: 12px;
-      vertical-align: middle;
-    }
-    .s1-label-wrap {
-      position: absolute;
-      left: 0;
-      right: 0;
-      top: 868px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
-    }
-    .s1-label-row {
-      display: flex;
-      align-items: center;
-      gap: 20px;
-      opacity: 0;
-    }
-    .s1-rule-l {
-      width: 68px;
-      height: 2px;
-      background: linear-gradient(90deg, rgba(249, 115, 22, 0), #f97316);
-    }
-    .s1-rule-r {
-      width: 68px;
-      height: 2px;
-      background: linear-gradient(90deg, #f97316, rgba(249, 115, 22, 0));
-    }
-    .s1-origin-label {
-      font-family: "Electrolize", sans-serif;
-      font-size: 30px;
-      letter-spacing: 0.28em;
-      color: #f4f4f5;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-    .s1-sub-tag {
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 17px;
-      letter-spacing: 0.26em;
-      color: #fb923c;
-      opacity: 0;
-      white-space: nowrap;
-    }
     .s1-flash {
       position: absolute;
       inset: 0;
@@ -361,22 +296,6 @@
       <div class="s1-vignette" data-layout-ignore></div>
       <div id="s1-flash" class="s1-flash" data-layout-ignore></div>
     </div>
-
-    <!-- HUD Chrome (static title-safe layer outside camera roll) -->
-    <div id="s1-hud-clip" class="clip s1-layer" data-start="0" data-duration="3.2">
-      <div id="s1-top-meta" class="s1-top-meta">
-        <span><span class="s1-meta-dot"></span>01 // ORIGIN</span>
-        <span>WINDOWS · X86-64</span>
-      </div>
-      <div class="s1-label-wrap">
-        <div id="s1-label-row" class="s1-label-row">
-          <span class="s1-rule-l"></span>
-          <span class="s1-origin-label" data-var-text="originLabel">CLIPPY · ORIGINAL ENGINE</span>
-          <span class="s1-rule-r"></span>
-        </div>
-        <div id="s1-sub-tag" class="s1-sub-tag">SANTIREMEDI / CLIPPY · GPL-3.0</div>
-      </div>
-    </div>
   </div>
 
   <script>
@@ -460,7 +379,6 @@
       tl.fromTo("#s1-grid", { opacity: 0 }, { opacity: 0.68, duration: 0.7, ease: "power2.out" }, 0.0);
       tl.fromTo("#s1-ember", { opacity: 0, scale: 0.7 }, { opacity: 0.62, scale: 1.0, duration: 0.8, ease: "power2.out" }, 0.05);
       tl.fromTo("#s1-rails", { opacity: 0 }, { opacity: 1, duration: 0.45, ease: "power2.out" }, 0.16);
-      tl.fromTo("#s1-top-meta", { opacity: 0, y: -12 }, { opacity: 0.92, y: 0, duration: 0.42, ease: "power3.out" }, 0.18);
 
       // Armored hatch entrance
       tl.fromTo(
@@ -510,11 +428,6 @@
       // Continuous counter-rotation of the Rust reactor rings
       tl.fromTo("#s1-ring-outer", { rotation: -20, svgOrigin: "960 540" }, { rotation: 62, svgOrigin: "960 540", duration: 1.62, ease: "none" }, 1.58);
       tl.fromTo("#s1-ring-mid", { rotation: 24, svgOrigin: "960 540" }, { rotation: -84, svgOrigin: "960 540", duration: 1.62, ease: "none" }, 1.58);
-
-      // Origin label lands dead still and clears cleanly for dolly zoom-through
-      tl.fromTo("#s1-label-row", { opacity: 0, y: 12, filter: "blur(6px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.38, ease: "power4.out" }, 0.44);
-      tl.fromTo("#s1-sub-tag", { opacity: 0 }, { opacity: 0.88, duration: 0.32, ease: "power2.out" }, 0.64);
-      tl.to("#s1-label-row, #s1-sub-tag, #s1-top-meta", { opacity: 0, filter: "blur(6px)", duration: 0.25, ease: "power2.in" }, 2.66);
 
       window.__timelines["scene1-origin"] = tl;
     })();

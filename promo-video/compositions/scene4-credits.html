@@ -18,7 +18,6 @@
       position: absolute;
       inset: 0;
     }
-    /* Crimson colour-flood iris wipe opening directly onto OLED #000000 */
     .s4-crimson-flood {
       position: absolute;
       inset: 0;
@@ -40,8 +39,8 @@
       border-radius: 50%;
       background: radial-gradient(
         ellipse,
-        rgba(225, 29, 72, 0.22) 0%,
-        rgba(136, 19, 55, 0.06) 44%,
+        rgba(225, 29, 72, 0.24) 0%,
+        rgba(136, 19, 55, 0.06) 46%,
         rgba(0, 0, 0, 0) 74%
       );
       opacity: 0;
@@ -53,19 +52,18 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding-bottom: 16px;
     }
     .s4-logo-wrap {
       opacity: 0;
     }
     .s4-logo-img {
-      width: 610px;
+      width: 640px;
       height: auto;
       display: block;
     }
     .s4-divider-track {
       position: relative;
-      width: 560px;
+      width: 580px;
       height: 2px;
       margin-top: 48px;
       overflow: hidden;
@@ -78,71 +76,45 @@
         rgba(225, 29, 72, 0) 0%,
         #e11d48 28%,
         #ffffff 50%,
-        #f97316 72%,
-        rgba(249, 115, 22, 0) 100%
+        #e11d48 72%,
+        rgba(225, 29, 72, 0) 100%
       );
       transform-origin: center center;
     }
-    .s4-tagline {
-      margin-top: 38px;
+    .s4-credits-stack {
+      margin-top: 42px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+      opacity: 0;
+    }
+    .s4-credit-line {
+      display: flex;
+      align-items: baseline;
+      gap: 18px;
       font-family: "Electrolize", sans-serif;
       font-size: 38px;
-      letter-spacing: 0.14em;
-      color: #f4f4f5;
-      text-align: center;
-      opacity: 0;
+      letter-spacing: 0.1em;
+      color: #ffffff;
     }
     .s4-accent-blood {
       color: #ff2e54;
     }
-    .s4-accent-rust {
-      color: #f97316;
-    }
-    .s4-sep {
-      color: #71717a;
-      margin: 0 16px;
-    }
-    .s4-credits-row {
-      margin-top: 28px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 28px;
+    .s4-repo-url {
       font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 23px;
+      font-size: 22px;
       letter-spacing: 0.08em;
-      color: #e4e4e7;
-      opacity: 0;
-    }
-    .s4-dot-blood {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #e11d48;
-      margin-right: 10px;
-      vertical-align: middle;
-    }
-    .s4-dot-rust {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #f97316;
-      margin-right: 10px;
-      vertical-align: middle;
-    }
-    .s4-footer {
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 72px;
-      text-align: center;
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 16px;
-      letter-spacing: 0.24em;
       color: #b4b4be;
-      opacity: 0;
+    }
+    .s4-sub-line {
+      display: flex;
+      align-items: baseline;
+      gap: 16px;
+      font-family: "Electrolize", sans-serif;
+      font-size: 28px;
+      letter-spacing: 0.12em;
+      color: #d4d4d8;
     }
   </style>
 
@@ -155,7 +127,7 @@
       </div>
     </div>
 
-    <!-- Centered End Card (held dead still >= 2.2s: 0.78s -> 3.20s = 2.42s!) -->
+    <!-- Centered End Card (held dead still >= 2.2s: 0.78s -> 3.20s = 2.42s, ZERO corner/footer chrome!) -->
     <div id="s4-main-clip" class="clip s4-layer" data-start="0" data-duration="3.2">
       <div class="s4-center-stack">
         <div id="s4-logo-wrap" class="s4-logo-wrap">
@@ -171,18 +143,17 @@
           <div id="s4-divider-fill" class="s4-divider-fill"></div>
         </div>
 
-        <div id="s4-tagline" class="s4-tagline">
-          Powered by <span class="s4-accent-blood">Blood</span><span class="s4-sep">·</span>Inspired by <span class="s4-accent-rust">Clippy</span>
-        </div>
-
-        <div id="s4-credits-row" class="s4-credits-row">
-          <span><span class="s4-dot-blood"></span>anomalyco/blood</span>
-          <span style="color: #52525b">·</span>
-          <span><span class="s4-dot-rust"></span>santiremedi/clippy</span>
+        <div id="s4-credits-stack" class="s4-credits-stack">
+          <div class="s4-credit-line">
+            <span>Created by <span class="s4-accent-blood">Ian Estrada</span></span>
+            <span class="s4-repo-url">github.com/ianEstrada/blippy</span>
+          </div>
+          <div class="s4-sub-line">
+            <span>Powered by <span class="s4-accent-blood">Blood</span></span>
+            <span class="s4-repo-url">anomalyco/blood</span>
+          </div>
         </div>
       </div>
-
-      <div id="s4-footer" class="s4-footer">GPL-3.0-OR-LATER · WINDOWS X86-64 · INSTANT REPLAY</div>
     </div>
   </div>
 
@@ -190,7 +161,7 @@
     (function () {
       const tl = gsap.timeline({ paused: true });
 
-      // 1. Iris / colour-flood wipe opens from center revealing pure OLED #000000
+      // 1. Iris / colour-flood wipe opens onto pure OLED #000000
       tl.fromTo(
         "#s4-oled-stage",
         { clipPath: "circle(0% at 50% 50%)" },
@@ -210,20 +181,17 @@
         0.2
       );
 
-      // 3. Razor crimson-to-rust divider expands cleanly
+      // 3. Razor divider expands cleanly
       tl.fromTo("#s4-divider-fill", { scaleX: 0 }, { scaleX: 1, duration: 0.36, ease: "expo.out" }, 0.34);
 
-      // 4. Tagline + repo credits + footer land cleanly by t=0.78s -> dead still for 2.42s!
+      // 4. Credits land crisply by t=0.74s -> dead still for 2.46s!
       tl.fromTo(
-        "#s4-tagline",
+        "#s4-credits-stack",
         { opacity: 0, filter: "blur(6px)" },
         { opacity: 1, filter: "blur(0px)", duration: 0.34, ease: "power4.out" },
         0.4
       );
-      tl.fromTo("#s4-credits-row", { opacity: 0 }, { opacity: 1, duration: 0.32, ease: "power2.out" }, 0.46);
-      tl.fromTo("#s4-footer", { opacity: 0 }, { opacity: 0.82, duration: 0.28, ease: "power2.out" }, 0.5);
 
-      // Zero motion from 0.78s to 3.20s (2.42s rock-solid dead-still end card!)
       window.__timelines["scene4-credits"] = tl;
     })();
   </script>

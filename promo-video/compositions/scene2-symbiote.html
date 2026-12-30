@@ -153,84 +153,39 @@
       padding-left: 0.28em;
       color: #fda4af;
     }
-    .s2-top-meta {
-      position: absolute;
-      top: 64px;
-      left: 96px;
-      right: 96px;
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 16px;
-      letter-spacing: 0.22em;
-      color: #a1a1aa;
-    }
-    .s2-meta-state {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .s2-meta-dot-orange {
+    /* Integrated from HyperFrames registry component: rgb-glitch-text */
+    .hf-catalog-rgb-glitch-text {
+      position: relative;
       display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #f97316;
-      margin-right: 12px;
-      vertical-align: middle;
-    }
-    .s2-meta-dot-blood {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #ff2e54;
-      margin-right: 12px;
-      vertical-align: middle;
-    }
-    .s2-label-wrap {
-      position: absolute;
-      left: 0;
-      right: 0;
-      top: 868px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
-    }
-    .s2-label-row {
-      display: flex;
-      align-items: center;
-      gap: 20px;
-      opacity: 0;
-    }
-    .s2-rule-blood-l {
-      width: 72px;
-      height: 2px;
-      background: linear-gradient(90deg, rgba(225, 29, 72, 0), #ff2e54);
-    }
-    .s2-rule-blood-r {
-      width: 72px;
-      height: 2px;
-      background: linear-gradient(90deg, #ff2e54, rgba(225, 29, 72, 0));
-    }
-    .s2-bottom-label {
+      color: var(--hf-glitch-ink, #ffffff);
       font-family: "Electrolize", sans-serif;
-      font-size: 30px;
-      letter-spacing: 0.28em;
-      color: #ffffff;
-      text-transform: uppercase;
-      white-space: nowrap;
+      font-size: 74px;
+      letter-spacing: 0.13em;
+      padding-left: 0.13em;
+      line-height: 1;
+      height: 76px;
+      min-width: 340px;
     }
-    .s2-sub-tag {
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 17px;
-      letter-spacing: 0.24em;
-      color: #ff6b8a;
-      opacity: 0;
-      white-space: nowrap;
+    .hf-catalog-rgb-glitch-text span,
+    .hf-catalog-rgb-glitch-text strong {
+      position: absolute;
+      inset: 0;
+      text-align: center;
+      font-weight: 400;
+    }
+    .hf-catalog-rgb-glitch-text span:first-child {
+      color: #ef4444;
+      transform: translateX(var(--hf-glitch-red, 0px));
+    }
+    .hf-catalog-rgb-glitch-text span:nth-child(2) {
+      color: #22d3ee;
+      transform: translateX(var(--hf-glitch-blue, 0px));
+    }
+    .hf-catalog-rgb-glitch-text strong {
+      color: #ffffff;
+      text-shadow:
+        0 0 32px rgba(255, 46, 84, 1),
+        0 0 78px rgba(225, 29, 72, 0.85);
     }
     .s2-flash {
       position: absolute;
@@ -370,7 +325,9 @@
                 <div class="s2-rust-sub">NATIVE CORE</div>
               </div>
               <div id="s2-word-blood" class="s2-core-word" style="opacity: 0">
-                <div class="s2-blood-text">BLOOD</div>
+                <div class="hf-catalog-rgb-glitch-text" id="s2-blood-glitch">
+                  <span>BLOOD</span><span>BLOOD</span><strong>BLOOD</strong>
+                </div>
                 <div class="s2-blood-sub">ZERO-ALLOC FFI</div>
               </div>
             </div>
@@ -420,28 +377,6 @@
 
       <div class="s2-vignette" data-layout-ignore></div>
       <div id="s2-flash" class="s2-flash" data-layout-ignore></div>
-    </div>
-
-    <!-- HUD Chrome -->
-    <div id="s2-hud-clip" class="clip s2-layer" data-start="0" data-duration="4.4">
-      <div class="s2-top-meta">
-        <div id="s2-meta-orange" class="s2-meta-state">
-          <span><span class="s2-meta-dot-orange"></span>01 // RUST CORE</span>
-          <span>CONTAINMENT BREACH</span>
-        </div>
-        <div id="s2-meta-blood" class="s2-meta-state" style="opacity: 0">
-          <span><span class="s2-meta-dot-blood"></span>02 // SYMBIOTE AWAKENING</span>
-          <span>ANOMALYCO / BLOOD · FFI</span>
-        </div>
-      </div>
-      <div class="s2-label-wrap">
-        <div id="s2-label-row" class="s2-label-row">
-          <span class="s2-rule-blood-l"></span>
-          <span class="s2-bottom-label">SYMBIOTE METAMORPHOSIS</span>
-          <span class="s2-rule-blood-r"></span>
-        </div>
-        <div id="s2-sub-tag" class="s2-sub-tag">RUST CAPTURE · BLOOD PURE MP4 MUX</div>
-      </div>
     </div>
   </div>
 
@@ -609,18 +544,14 @@
       tl.to("#s2-ring-outer-orange, #s2-ring-mid-orange, #s2-oct-orange", { opacity: 0, duration: 0.85, ease: "power2.inOut" }, 1.45);
       tl.to("#s2-ring-outer-blood, #s2-ring-mid-blood, #s2-oct-blood", { opacity: 1, duration: 0.85, ease: "power2.inOut" }, 1.45);
 
-      tl.to("#s2-meta-orange", { opacity: 0, duration: 0.35 }, 1.45);
-      tl.to("#s2-meta-blood", { opacity: 0.96, duration: 0.42 }, 1.62);
-
-      // Wordmark mutation: RUST -> BLOOD (locks dead still once landed!)
+      // Wordmark mutation: RUST -> BLOOD with registry rgb-glitch-text burst (locks dead still once landed!)
       tl.to("#s2-word-rust", { opacity: 0, scale: 1.28, filter: "blur(10px)", duration: 0.32, ease: "power2.in" }, 1.42);
       tl.fromTo("#s2-word-blood", { opacity: 0, scale: 1.32, filter: "blur(10px)" }, { opacity: 1, scale: 1.0, filter: "blur(0px)", duration: 0.42, ease: "expo.out" }, 1.56);
-
-      tl.fromTo("#s2-label-row", { opacity: 0, y: 12, filter: "blur(6px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.42, ease: "power4.out" }, 1.9);
-      tl.fromTo("#s2-sub-tag", { opacity: 0 }, { opacity: 0.92, duration: 0.35, ease: "power2.out" }, 2.1);
+      // Seek-safe RGB glitch offset pulses on mutation impact & symbiote peak
+      tl.fromTo("#s2-blood-glitch", { "--hf-glitch-red": "-14px", "--hf-glitch-blue": "14px" }, { "--hf-glitch-red": "0px", "--hf-glitch-blue": "0px", duration: 0.36, ease: "steps(6)" }, 1.54);
+      tl.fromTo("#s2-blood-glitch", { "--hf-glitch-red": "-10px", "--hf-glitch-blue": "10px" }, { "--hf-glitch-red": "0px", "--hf-glitch-blue": "0px", duration: 0.24, ease: "steps(4)", immediateRender: false }, 2.86);
 
       // Singularity implosion -> Scene 3 slam
-      tl.to("#s2-label-row, #s2-sub-tag, #s2-meta-blood", { opacity: 0, filter: "blur(6px)", duration: 0.25, ease: "power2.in" }, 3.68);
       tl.to("#s2-tendrils-outer", { scale: 0.14, opacity: 0, svgOrigin: "960 540", duration: 0.48, ease: "power3.in" }, 3.74);
       tl.to("#s2-core-group, #s2-word-blood", { scale: 0.22, opacity: 0, svgOrigin: "960 540", duration: 0.46, ease: "power3.in" }, 3.76);
       tl.fromTo("#s2-singularity", { scale: 0.1, opacity: 0, rotation: 0, svgOrigin: "960 540" }, { scale: 1.45, opacity: 1, rotation: 45, svgOrigin: "960 540", duration: 0.42, ease: "power3.in" }, 3.96);

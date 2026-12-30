@@ -1,0 +1,123 @@
+<!-- hyperframes-registry-item: organic-light-leak-overlay (adapted for scene transitions) -->
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: transparent;
+      pointer-events: none;
+    }
+    #hf-light-leak {
+      position: absolute;
+      inset: -16%;
+      opacity: 0;
+      overflow: hidden;
+      pointer-events: none;
+      mix-blend-mode: screen;
+    }
+    #hf-light-leak .hf-leak-layer {
+      position: absolute;
+      inset: -20%;
+      will-change: opacity, transform;
+    }
+    #hf-light-leak .hf-leak-amber {
+      background:
+        radial-gradient(ellipse 46% 96% at 8% 60%, rgb(255 186 120 / 68%), transparent 46%),
+        radial-gradient(ellipse 64% 110% at 22% 52%, rgb(249 115 22 / 52%), transparent 66%);
+      filter: blur(2.6vmin);
+    }
+    #hf-light-leak .hf-leak-red {
+      background: radial-gradient(
+        ellipse 56% 102% at 84% 36%,
+        rgb(225 29 72 / 78%),
+        rgb(255 46 84 / 38%) 46%,
+        transparent 74%
+      );
+      filter: blur(3.4vmin);
+    }
+    #hf-light-leak .hf-leak-gold {
+      background: linear-gradient(
+        104deg,
+        transparent 24%,
+        rgb(249 115 22 / 26%) 40%,
+        rgb(255 241 215 / 58%) 51%,
+        rgb(225 29 72 / 32%) 62%,
+        transparent 78%
+      );
+      filter: blur(2vmin);
+    }
+  </style>
+
+  <div id="root" data-composition-id="organic-light-leak-overlay" data-width="1920" data-height="1080" data-layout-ignore>
+    <div id="oll-clip" class="clip" data-start="0" data-duration="15" style="position: absolute; inset: 0" data-layout-ignore>
+      <div id="hf-light-leak" aria-hidden="true">
+        <div id="oll-amber" class="hf-leak-layer hf-leak-amber"></div>
+        <div id="oll-red" class="hf-leak-layer hf-leak-red"></div>
+        <div id="oll-gold" class="hf-leak-layer hf-leak-gold"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const leak = document.getElementById("hf-light-leak");
+      const amber = document.getElementById("oll-amber");
+      const red = document.getElementById("oll-red");
+      const gold = document.getElementById("oll-gold");
+
+      // Sweeps timed precisely across transitions; completely zero during dead-still Scene 4 hold (12.6–15.0s)
+      const SWEEPS = [
+        { t: 0.0, dur: 2.3, op: 0.42, amberOp: 0.85, redOp: 0.15, dir: 1 },
+        { t: 2.75, dur: 1.7, op: 0.68, amberOp: 0.72, redOp: 0.75, dir: -1 },
+        { t: 6.75, dur: 1.65, op: 0.78, amberOp: 0.22, redOp: 0.96, dir: 1 },
+        { t: 11.2, dur: 1.38, op: 0.62, amberOp: 0.28, redOp: 0.88, dir: -1 },
+      ];
+
+      function evalLeak(t) {
+        let maxOp = 0,
+          aOp = 0,
+          rOp = 0,
+          ax = 0,
+          rx = 0,
+          gx = 0;
+        for (let i = 0; i < SWEEPS.length; i++) {
+          const sw = SWEEPS[i];
+          const dt = t - sw.t;
+          if (dt >= 0 && dt < sw.dur) {
+            const p = dt / sw.dur;
+            const env = Math.sin(p * Math.PI);
+            const cur = sw.op * Math.pow(env, 1.35);
+            if (cur > maxOp) {
+              maxOp = cur;
+              aOp = sw.amberOp;
+              rOp = sw.redOp;
+              ax = (-24 + p * 48) * sw.dir;
+              rx = (24 - p * 48) * sw.dir;
+              gx = (-34 + p * 68) * sw.dir;
+            }
+          }
+        }
+        gsap.set(leak, { opacity: maxOp });
+        gsap.set(amber, { opacity: aOp, xPercent: ax, scale: 1.02 });
+        gsap.set(red, { opacity: rOp, xPercent: rx, scale: 1.04 });
+        gsap.set(gold, { opacity: maxOp > 0 ? 0.68 : 0, xPercent: gx, rotation: -5 });
+      }
+
+      const tl = gsap.timeline({ paused: true });
+      const driver = { t: 0 };
+      Object.defineProperty(driver, "time", {
+        get: () => driver.t,
+        set: (next) => {
+          driver.t = next;
+          evalLeak(next);
+        },
+      });
+      evalLeak(0);
+      tl.to(driver, { time: 15, duration: 15, ease: "none" }, 0);
+      window.__timelines["organic-light-leak-overlay"] = tl;
+    })();
+  </script>
+</template>
