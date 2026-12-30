@@ -102,6 +102,45 @@ fn clamp_i16(v: i32) -> i32 {
     v.clamp(i16::MIN as i32, i16::MAX as i32)
 }
 
+/// Evaluates one candidate scalefactor across a 20-sample slice with early exit.
+#[inline(always)]
+fn eval_slice(
+    base_lms: Lms,
+    pcm: &[i16],
+    base_frame: usize,
+    c: usize,
+    sf: usize,
+    best_rank: u64,
+) -> Option<(u64, u64, Lms)> {
+    let mut cur_lms = base_lms;
+    let mut slice = (sf as u64) << 60;
+    let mut cur_rank = 0u64;
+
+    for s in 0..QOA_SLICE_LEN {
+        let sample = pcm[(base_frame + s) * 2 + c] as i32;
+        let predicted = cur_lms.predict();
+        let residual = sample - predicted;
+        let scaled = qoa_div(residual, sf);
+        let clamped = scaled.clamp(-8, 8);
+        let quantized = QUANT_TAB[(clamped + 8) as usize] as usize;
+        let dequantized = DEQUANT_TAB[sf][quantized];
+        let reconstructed = clamp_i16(predicted + dequantized);
+
+        let wp = cur_lms.weight_penalty();
+        let err = (sample - reconstructed) as i64;
+        let err_sq = (err * err) as u64;
+        cur_rank = cur_rank.saturating_add(err_sq).saturating_add(wp.saturating_mul(wp));
+        if cur_rank >= best_rank {
+            return None;
+        }
+
+        cur_lms.update(reconstructed, dequantized);
+        slice |= (quantized as u64) << ((QOA_SLICE_LEN - 1 - s) * 3);
+    }
+
+    Some((cur_rank, slice, cur_lms))
+}
+
 /// Encodes exactly `QOA_CHUNK_FRAMES` interleaved stereo samples into `QOA_CHUNK_BYTES`.
 fn encode_stereo_chunk(
     lms: &mut [Lms; 2],
@@ -124,47 +163,47 @@ fn encode_stereo_chunk(
         }
     }
 
+    const TRANSIENT_RANK: u64 = 20 * 300 * 300;
+    const COARSE_SFS: [usize; 5] = [5, 8, 11, 14, 15];
+
     for slice_idx in 0..QOA_SLICES_PER_CHUNK {
         let base_frame = slice_idx * QOA_SLICE_LEN;
         for c in 0..2 {
+            let p = prev_sf[c];
             let mut best_rank = u64::MAX;
             let mut best_slice = 0u64;
             let mut best_lms = lms[c];
-            let mut best_sf = prev_sf[c];
+            let mut best_sf = p;
+            let mut tested_mask = 0u16;
 
-            for sfi in 0..16 {
-                let sf = (sfi + prev_sf[c]) & 15;
-                let mut cur_lms = lms[c];
-                let mut slice = (sf as u64) << 60;
-                let mut cur_rank = 0u64;
-
-                for s in 0..QOA_SLICE_LEN {
-                    let sample = pcm[(base_frame + s) * 2 + c] as i32;
-                    let predicted = cur_lms.predict();
-                    let residual = sample - predicted;
-                    let scaled = qoa_div(residual, sf);
-                    let clamped = scaled.clamp(-8, 8);
-                    let quantized = QUANT_TAB[(clamped + 8) as usize] as usize;
-                    let dequantized = DEQUANT_TAB[sf][quantized];
-                    let reconstructed = clamp_i16(predicted + dequantized);
-
-                    let wp = cur_lms.weight_penalty();
-                    let err = (sample - reconstructed) as i64;
-                    let err_sq = (err * err) as u64;
-                    cur_rank = cur_rank.saturating_add(err_sq).saturating_add(wp.saturating_mul(wp));
-                    if cur_rank >= best_rank {
-                        break;
-                    }
-
-                    cur_lms.update(reconstructed, dequantized);
-                    slice |= (quantized as u64) << ((QOA_SLICE_LEN - 1 - s) * 3);
+            // Search up to 5 closest candidates around `prev_sf` first so `best_rank` tightens fast.
+            for &delta in &[0isize, 1, -1, 2, -2] {
+                let sf_i = p as isize + delta;
+                if !(0..16).contains(&sf_i) {
+                    continue;
                 }
-
-                if cur_rank < best_rank {
-                    best_rank = cur_rank;
+                let sf = sf_i as usize;
+                tested_mask |= 1u16 << sf;
+                if let Some((rank, slice, next_lms)) = eval_slice(lms[c], pcm, base_frame, c, sf, best_rank) {
+                    best_rank = rank;
                     best_slice = slice;
-                    best_lms = cur_lms;
+                    best_lms = next_lms;
                     best_sf = sf;
+                }
+            }
+
+            // Transient safety valve: on sudden jumps (e.g. silence -> gunshot), probe coarse higher scales.
+            if best_rank > TRANSIENT_RANK {
+                for &sf in &COARSE_SFS {
+                    if tested_mask & (1u16 << sf) != 0 {
+                        continue;
+                    }
+                    if let Some((rank, slice, next_lms)) = eval_slice(lms[c], pcm, base_frame, c, sf, best_rank) {
+                        best_rank = rank;
+                        best_slice = slice;
+                        best_lms = next_lms;
+                        best_sf = sf;
+                    }
                 }
             }
 
@@ -384,5 +423,34 @@ mod tests {
         ring.clear_and_release();
         assert!(ring.snapshot_from(0).meta.is_empty());
         assert_eq!(ring.ring.capacity(), 0);
+    }
+
+    #[test]
+    fn round_trip_silence_to_loud_transient_high_snr() {
+        let mut lms = [Lms::default(); 2];
+        let mut prev_sf = [0usize; 2];
+        let mut input = [0i16; QOA_CHUNK_FRAMES * 2];
+        // First 200 frames silence, then sudden loud 24,000-amplitude stereo tone (continuous phase onset).
+        for i in 200..QOA_CHUNK_FRAMES {
+            let t = (i - 200) as f64 / 48_000.0;
+            input[i * 2] = (24_000.0 * (2.0 * std::f64::consts::PI * 520.0 * t).sin()) as i16;
+            input[i * 2 + 1] = (24_000.0 * (2.0 * std::f64::consts::PI * 780.0 * t).sin()) as i16;
+        }
+        let mut encoded = [0u8; QOA_CHUNK_BYTES];
+        encode_stereo_chunk(&mut lms, &mut prev_sf, &input, &mut encoded);
+
+        let mut decoded = [0i16; QOA_CHUNK_FRAMES * 2];
+        decode_stereo_chunk(&encoded, &mut decoded);
+
+        let mut sig_pow = 0.0f64;
+        let mut err_pow = 0.0f64;
+        for (&orig, &rec) in input[200 * 2..].iter().zip(decoded[200 * 2..].iter()) {
+            let o = orig as f64;
+            let e = o - rec as f64;
+            sig_pow += o * o;
+            err_pow += e * e;
+        }
+        let snr_db = 10.0 * (sig_pow / err_pow.max(1e-12)).log10();
+        assert!(snr_db > 40.0, "expected transient QOA SNR > 40 dB, got {snr_db:.2} dB");
     }
 }
