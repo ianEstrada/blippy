@@ -23,28 +23,12 @@ fn main() {
     println!("cargo:rerun-if-changed=src/ui_kit/icon_draw.rs");
     println!("cargo:rerun-if-changed=build.rs");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let sizes = [16u32, 20, 24, 32, 40, 48, 64, 128, 256];
-    let images: Vec<Vec<u8>> = sizes.iter().map(|&s| png(s)).collect();
-
-    // Archivo .ico con imágenes PNG (formato aceptado desde Windows Vista).
-    let mut ico = Vec::new();
-    ico.extend_from_slice(&[0, 0, 1, 0]);
-    ico.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
-    let mut offset = 6 + 16 * sizes.len() as u32;
-    for (s, img) in sizes.iter().zip(&images) {
-        let b = if *s >= 256 { 0 } else { *s as u8 };
-        ico.extend_from_slice(&[b, b, 0, 0]);
-        ico.extend_from_slice(&1u16.to_le_bytes());
-        ico.extend_from_slice(&32u16.to_le_bytes());
-        ico.extend_from_slice(&(img.len() as u32).to_le_bytes());
-        ico.extend_from_slice(&offset.to_le_bytes());
-        offset += img.len() as u32;
-    }
-    for img in &images {
-        ico.extend_from_slice(img);
-    }
-    let ico_path = out.join("clippy.ico");
-    std::fs::write(&ico_path, ico).unwrap();
+    // Usar el .ico del brand (Blippy) en vez de generarlo programáticamente.
+    let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let brand_ico = manifest_dir.join("assets").join("blippy.ico");
+    let ico_path = out.join("blippy.ico");
+    std::fs::copy(&brand_ico, &ico_path).unwrap();
+    println!("cargo:rerun-if-changed=assets/blippy.ico");
 
     let manifest_path = out.join("clippy.manifest");
     std::fs::write(&manifest_path, MANIFEST).unwrap();
@@ -77,12 +61,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "ProductName", "Clippy"
-      VALUE "FileDescription", "Clippy"
+      VALUE "ProductName", "Blippy"
+      VALUE "FileDescription", "Blippy"
       VALUE "FileVersion", "{version}"
       VALUE "ProductVersion", "{version}"
-      VALUE "InternalName", "clippy"
-      VALUE "OriginalFilename", "Clippy.exe"
+      VALUE "InternalName", "blippy"
+      VALUE "OriginalFilename", "Blippy.exe"
       VALUE "LegalCopyright", "Clippy contributors, {license}"
     END
   END
@@ -99,7 +83,7 @@ END
 /// DPI por monitor desde que arranca, lo mismo que ya pedían la bandeja y las ventanas al iniciar.
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="Clippy" version="1.0.0.0" processorArchitecture="amd64"/>
+  <assemblyIdentity type="win32" name="Blippy" version="1.0.0.0" processorArchitecture="amd64"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

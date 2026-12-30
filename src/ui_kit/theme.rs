@@ -148,6 +148,7 @@ pub fn setup_style(ctx: &egui::Context) {
     let v = &mut style.visuals;
     *v = egui::Visuals::dark();
     v.panel_fill = BG;
+    v.hyperlink_color = BRAND_CRIMSON;
     v.window_fill = CARD;
     v.window_stroke = Stroke::new(1.0_f32, LINE);
     v.extreme_bg_color = CONTROL;

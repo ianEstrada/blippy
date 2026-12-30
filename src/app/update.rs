@@ -230,12 +230,12 @@ pub fn download(url: &str) -> Result<PathBuf> {
 /// Lanza el .exe descargado para que reemplace al actual (este proceso tiene que cerrarse después).
 pub fn start_install(downloaded: &Path) -> Result<()> {
     let target = std::env::current_exe()?;
-    Mode::ApplyUpdate(target).spawn(downloaded)?;
+    Mode::ApplyUpdate(downloaded.to_path_buf(), target).spawn(downloaded)?;
     Ok(())
 }
 
 /// Corre desde el .exe descargado: espera a que Blippy se cierre, lo reemplaza y lo vuelve a abrir.
-pub fn apply(target: &Path) -> i32 {
+pub fn apply(source: &Path, target: &Path) -> i32 {
     // Esperar a que se cierren la grabadora y la ventana principal: si la ventana sigue cerrándose
     // cuando arranca la versión nueva, esta cree que ya hay una abierta y no se abre.
     for _ in 0..100 {
@@ -244,7 +244,8 @@ pub fn apply(target: &Path) -> i32 {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let Ok(me) = std::env::current_exe() else {
+    let me = source.to_path_buf();
+    if !me.exists() {
         log("actualizar: no se encontró el programa descargado");
         return 1;
     };
