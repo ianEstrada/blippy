@@ -122,7 +122,6 @@ dependencies = [
  "anyhow",
  "eframe",
  "embed-resource",
- "image",
  "rfd",
  "serde",
  "serde_json",

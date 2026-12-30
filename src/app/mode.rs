@@ -25,14 +25,14 @@ pub enum Mode {
     /// Editor de clips, opcionalmente con un archivo ya cargado.
     Editor(Option<PathBuf>),
     /// Corre desde el .exe descargado: reemplaza al instalado en esa ruta.
-    ApplyUpdate(PathBuf, PathBuf),
+    ApplyUpdate(PathBuf),
 }
 
 impl Mode {
     pub fn parse(args: &[String]) -> Mode {
         let after = |flag: &str| args.iter().position(|a| a == flag).map(|i| args.get(i + 1).map(PathBuf::from));
         if let Some(target) = after(APPLY_UPDATE) {
-            Mode::ApplyUpdate(std::env::current_exe().unwrap_or_default(), target.unwrap_or_default())
+            Mode::ApplyUpdate(target.unwrap_or_default())
         } else if args.iter().any(|a| a == SETTINGS) {
             Mode::Settings
         } else if let Some(file) = after(EDITOR) {
@@ -48,7 +48,7 @@ impl Mode {
             Mode::Tray { .. } => "grabadora",
             Mode::Settings => "ajustes",
             Mode::Editor(_) => "editor",
-            Mode::ApplyUpdate(_, _) => "actualizador",
+            Mode::ApplyUpdate(_) => "actualizador",
         }
     }
 
@@ -59,7 +59,7 @@ impl Mode {
             Mode::Settings => vec![SETTINGS.into()],
             Mode::Editor(None) => vec![EDITOR.into()],
             Mode::Editor(Some(f)) => vec![EDITOR.into(), f.into()],
-            Mode::ApplyUpdate(s, t) => vec![APPLY_UPDATE.into(), s.into(), t.into()],
+            Mode::ApplyUpdate(t) => vec![APPLY_UPDATE.into(), t.into()],
         }
     }
 

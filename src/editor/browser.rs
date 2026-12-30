@@ -193,20 +193,11 @@ fn asset_card(ui: &mut egui::Ui, rect: Rect, a: &Asset, info: Option<&library::I
     }
     ui.set_opacity(opacity);
     let title = &a.title;
-    let resp = resp.on_hover_ui(|ui| {
-        if let Some(i) = info {
-            if let Some(t) = i.cover.clone() {
-                ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(280.0, 157.5)));
-                ui.add_space(4.0);
-            }
-        }
-        ui.label(RichText::new(title).strong());
-        ui.label(RichText::new(trf!(
-            "Arrastralo a una carpeta o a la línea de tiempo; doble clic va al final de la línea",
-            "Drag it to a folder or to the timeline; double-click adds at the end",
-            "Arraste-o para uma pasta ou para a linha do tempo; clique duplo vai para o fim"
-        )).size(11.0).color(MUTED));
-    });
+    let resp = resp.on_hover_text(trf!(
+        "{title}\nArrastralo a una carpeta o a la línea de tiempo; con doble clic va al final de la línea",
+        "{title}\nDrag it to a folder or to the timeline; double-click to add it at the end of the timeline",
+        "{title}\nArraste-o para uma pasta ou para a linha do tempo; com clique duplo vai para o fim da linha"
+    ));
     (resp, add)
 }
 
@@ -328,11 +319,9 @@ impl EditorApp {
                 } else {
                     tr!("Vista en mosaico (4 columnas)", "Tile view (4 columns)", "Vista em mosaico (4 colunas)")
                 };
-                let tile_label = if self.browser.tile_mode { "2" } else { "4" };
                 if icon_only_button(ui, Glyph::Film, Kind::Ghost, tile_tip).clicked() {
                     self.browser.tile_mode = !self.browser.tile_mode;
                 }
-                let _ = tile_label;
                 if self.browser.dir.is_none() {
                     let r = icon_only_button(ui, Glyph::NewFolder, Kind::Ghost, new_folder());
                     if r.clicked() {

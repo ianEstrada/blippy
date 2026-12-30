@@ -54,7 +54,7 @@ impl Recorder {
     pub fn start(cfg: Config, notify: Notify) -> Self {
         let (tx, rx) = mpsc::channel();
         let handle = std::thread::Builder::new()
-            .name("clippy-rec".into())
+            .name("blippy-rec".into())
             .spawn(move || thread_main(cfg, rx, notify))
             .ok();
         Self { tx, handle }

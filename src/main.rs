@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
@@ -27,7 +26,7 @@ fn main() {
     // Aplica el idioma elegido antes de abrir cualquier ventana (sus títulos ya van traducidos).
     config::load();
     match mode {
-        Mode::ApplyUpdate(src, target) => std::process::exit(app::update::apply(&src, &target)),
+        Mode::ApplyUpdate(target) => std::process::exit(app::update::apply(&target)),
         Mode::Settings => settings::run(),
         Mode::Editor(file) => editor::run(file),
         Mode::Tray { background } => app::tray::run(background),
