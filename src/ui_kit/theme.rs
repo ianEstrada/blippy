@@ -124,8 +124,15 @@ pub fn bold() -> FontFamily {
 }
 
 pub fn setup_style(ctx: &egui::Context) {
-    // Solo fuentes de Windows: las que trae egui pesaban 1,4 MB en el exe.
+    // Fuente principal embebida (Electrolize, Google Fonts OFL); las fuentes de Windows quedan detrás como respaldo
+    // para acentos, símbolos, emojis y alfabetos CJK/no latinos.
     let mut fonts = egui::FontDefinitions::empty();
+    let electrolize = include_bytes!("../../assets/Electrolize-Regular.ttf");
+    fonts.font_data.insert(
+        "electrolize".into(),
+        egui::FontData::from_static(electrolize).tweak(egui::FontTweak { y_offset_factor: 0.0, ..Default::default() }),
+    );
+    let primary = Some("electrolize".to_string());
     let mut add = |file: &str, tweak: egui::FontTweak| {
         let data = windows_font(file)?;
         fonts.font_data.insert(file.into(), egui::FontData::from_static(data).tweak(tweak));
@@ -134,14 +141,15 @@ pub fn setup_style(ctx: &egui::Context) {
     // Arial, solo si no se puede leer Segoe UI: sin ninguna fuente, egui no dibuja texto.
     let main = add("segoeui.ttf", segoe_tweak()).or_else(|| add("arial.ttf", egui::FontTweak::default()));
     let bold = add("seguisb.ttf", segoe_tweak());
-    // Para nombres de clips, carpetas, juegos y micrófonos con lo que Segoe UI no tiene: emojis y símbolos, chino y
-    // japonés, coreano, tailandés y alfabetos de la India.
+    // Para nombres de clips, carpetas, juegos y micrófonos con lo que Electrolize y Segoe UI no tienen: emojis y
+    // símbolos, chino y japonés, coreano, tailandés y alfabetos de la India.
     let rest = ["seguisym.ttf", "msyh.ttc", "malgun.ttf", "LeelawUI.ttf", "Nirmala.ttc"].map(|f| add(f, egui::FontTweak::default()));
-    let regular: Vec<String> = main.into_iter().chain(rest.into_iter().flatten()).collect();
+    let fallback: Vec<String> = main.into_iter().chain(rest.into_iter().flatten()).collect();
+    let regular: Vec<String> = primary.clone().into_iter().chain(fallback.iter().cloned()).collect();
     fonts.families.insert(FontFamily::Proportional, regular.clone());
     // egui pide la monoespaciada aunque Blippy no la use.
-    fonts.families.insert(FontFamily::Monospace, regular.clone());
-    fonts.families.insert(self::bold(), bold.into_iter().chain(regular).collect());
+    fonts.families.insert(FontFamily::Monospace, regular);
+    fonts.families.insert(self::bold(), primary.into_iter().chain(bold).chain(fallback).collect());
     ctx.set_fonts(fonts);
 
     let mut style = (*ctx.style()).clone();
@@ -178,11 +186,11 @@ pub fn setup_style(ctx: &egui::Context) {
     }
     style.spacing.slider_width = 160.0;
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
-    style.spacing.interact_size.y = 30.0;
+    style.spacing.interact_size.y = 32.0;
     style.spacing.scroll.floating = true;
-    style.text_styles.insert(TextStyle::Body, FontId::proportional(14.5));
+    style.text_styles.insert(TextStyle::Body, FontId::proportional(15.0));
     style.text_styles.insert(TextStyle::Button, button_font());
-    style.text_styles.insert(TextStyle::Small, FontId::proportional(12.0));
+    style.text_styles.insert(TextStyle::Small, FontId::proportional(12.5));
     ctx.set_style(style);
     // Ctrl+más/menos/0 son atajos del editor (zoom de la línea de tiempo): que egui no agrande toda la interfaz.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -556,10 +564,11 @@ const SEG_INSET: f32 = 3.0;
 const SEG_ROUND: f32 = 8.0;
 /// Aire mínimo a los costados del texto de cada opción (sumando los dos lados).
 const SEG_PAD: f32 = 16.0;
-/// Pastilla de la opción elegida (blanca con el texto negro, como siempre se marcó lo elegido), fondo de una opción
+/// Pastilla de la opción elegida (superficie carmesí oscura con borde fino y texto blanco), fondo de una opción
 /// mientras se aprieta y raya entre dos que no están elegidas.
-const SEG_THUMB: Color32 = WHITE;
-const SEG_THUMB_TEXT: Color32 = BLACK;
+const SEG_THUMB: Color32 = Color32::from_rgb(0x28, 0x09, 0x11);
+const SEG_THUMB_STROKE: Color32 = BRAND_CRIMSON;
+const SEG_THUMB_TEXT: Color32 = WHITE;
 const SEG_PRESSED: Color32 = Color32::from_rgb(44, 44, 44);
 const SEG_DIVIDER: Color32 = Color32::from_rgb(56, 56, 56);
 /// Alto de la raya entre opciones.
@@ -629,7 +638,16 @@ pub fn seg<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, opts: &[(T, &str)]
     let thumb_round = SEG_ROUND - SEG_INSET;
     if let Some(t) = thumb {
         let depth = sel.map_or(0.0, |i| pressed[i]);
-        paint_pressed(ui, t.center(), depth, PRESS_DEPTH, vec![Shape::rect_filled(t, thumb_round, SEG_THUMB)]);
+        paint_pressed(
+            ui,
+            t.center(),
+            depth,
+            PRESS_DEPTH,
+            vec![
+                Shape::rect_filled(t, thumb_round, SEG_THUMB),
+                Shape::rect_stroke(t.shrink(0.5), thumb_round, Stroke::new(1.0_f32, SEG_THUMB_STROKE)),
+            ],
+        );
     }
     for (i, ((_, label), cell)) in opts.iter().zip(&cells).enumerate() {
         let galley = ui.painter().layout_no_wrap(label.to_string(), button_font(), Color32::PLACEHOLDER);
@@ -705,7 +723,7 @@ pub fn dropdown<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, opts: &[(T, &
 pub fn section(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     caption(ui, title);
     card(ui, add);
-    ui.add_space(14.0);
+    ui.add_space(16.0);
 }
 
 pub fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
@@ -713,7 +731,7 @@ pub fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         .fill(CARD)
         .stroke(Stroke::new(1.0_f32, LINE))
         .rounding(10.0)
-        .inner_margin(Margin::symmetric(18.0, 14.0))
+        .inner_margin(Margin::symmetric(20.0, 16.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 10.0;
@@ -784,9 +802,9 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     let time = if external || reduced_motion() { 0.0 } else { T_TOGGLE };
     let t = ui.ctx().animate_bool_with_time_and_easing(resp.id, *on, time, ease_in_out);
     let r = rect.height() / 2.0;
-    ui.painter().rect_filled(rect, r, mix(CONTROL_HOVER, WHITE, t));
+    ui.painter().rect_filled(rect, r, mix(CONTROL_HOVER, BRAND_CRIMSON, t));
     let x = egui::lerp((rect.left() + r)..=(rect.right() - r), t);
-    ui.painter().circle_filled(egui::pos2(x, rect.center().y), r - 4.0, mix(MUTED, BLACK, t));
+    ui.painter().circle_filled(egui::pos2(x, rect.center().y), r - 4.0, mix(MUTED, WHITE, t));
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -1010,21 +1028,21 @@ fn close_button(ui: &mut egui::Ui) -> egui::Response {
 /// Ítem de navegación lateral (texto a la izquierda, resaltado si está activo).
 pub fn nav_item(ui: &mut egui::Ui, text: &str, active: bool) -> egui::Response {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 38.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 40.0), Sense::click());
     let fill = if active {
-        CONTROL_HOVER
-    } else if resp.hovered() {
         CONTROL
+    } else if resp.hovered() {
+        Color32::from_rgb(0x10, 0x10, 0x10)
     } else {
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(rect, 7.0, fill);
     if active {
-        let bar = egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 9.0), egui::vec2(3.0, rect.height() - 18.0));
-        ui.painter().rect_filled(bar, 1.5, WHITE);
+        let bar = egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 9.0), egui::vec2(2.5, rect.height() - 18.0));
+        ui.painter().rect_filled(bar, 1.25, BRAND_CRIMSON);
     }
     let color = if active { TEXT } else { MUTED };
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(14.5), color);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(15.0), color);
     let pos = egui::pos2(rect.left() + 16.0, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(ui.painter().round_pos_to_pixels(pos), galley, color);
     resp.on_hover_cursor(CursorIcon::PointingHand)

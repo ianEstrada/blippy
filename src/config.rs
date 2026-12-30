@@ -236,13 +236,13 @@ impl Config {
     }
 
     /// RAM aproximada mientras graba (MB), como la muestra el Administrador de tareas: la app en sí
-    /// (unos 40 MB), el audio en crudo y el video. El encoder casi nunca llega al bitrate elegido
-    /// (solo con mucho movimiento), así que se cuenta una décima parte: da un número realista, no el máximo.
+    /// (unos 25 MB tras la optimización de captura y codificación directa en GPU), el audio en crudo
+    /// y el video ajustado por VFR (`bitrate_mbps * seconds / 100`), redondeado hacia arriba de a 10 MB.
     pub fn typical_ram_mb(&self) -> u32 {
         let channels = self.game_audio as u32 + self.desktop_audio as u32 + self.mic_audio as u32;
         let audio = channels * self.seconds * (AUDIO_BYTES_PER_SEC / 1000) as u32 / 1000;
-        let video = self.bitrate_mbps * self.seconds / 80;
-        (40 + audio + video).div_ceil(10) * 10
+        let video = self.bitrate_mbps * self.seconds / 100;
+        (25 + audio + video).div_ceil(10) * 10
     }
 
     /// Duración máxima del clip en esta PC con la calidad elegida (múltiplo de 5 s): aunque el video
@@ -320,4 +320,44 @@ fn default_output_dir() -> PathBuf {
         .unwrap_or_default()
         .join("Videos")
         .join("Blippy")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typical_ram_mb_default_30s() {
+        let cfg = Config::default();
+        // base 25 + audio (2 * 30 * 192 / 1000 = 11) + video (30 * 30 / 100 = 9) = 45 -> 50 MB
+        assert_eq!(cfg.typical_ram_mb(), 50);
+    }
+
+    #[test]
+    fn typical_ram_mb_60s_high_bitrate_all_audio() {
+        let cfg = Config {
+            seconds: 60,
+            bitrate_mbps: 60,
+            game_audio: true,
+            desktop_audio: true,
+            mic_audio: true,
+            ..Config::default()
+        };
+        // base 25 + audio (3 * 60 * 192 / 1000 = 34) + video (60 * 60 / 100 = 36) = 95 -> 100 MB
+        assert_eq!(cfg.typical_ram_mb(), 100);
+    }
+
+    #[test]
+    fn typical_ram_mb_no_audio() {
+        let cfg = Config {
+            seconds: 30,
+            bitrate_mbps: 30,
+            game_audio: false,
+            desktop_audio: false,
+            mic_audio: false,
+            ..Config::default()
+        };
+        // base 25 + audio 0 + video (30 * 30 / 100 = 9) = 34 -> 40 MB
+        assert_eq!(cfg.typical_ram_mb(), 40);
+    }
 }

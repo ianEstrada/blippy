@@ -60,8 +60,9 @@ impl SettingsApp {
                     } else {
                         (tr!("En pausa", "Paused", "Pausado"), MUTED)
                     };
+                    let dot_col = if error.is_none() && self.cfg.enabled { BRAND_CRIMSON } else { col };
                     let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), 4.0, col);
+                    ui.painter().circle_filled(r.center(), 4.0, dot_col);
                     ui.label(RichText::new(txt).family(bold()).color(col));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         toggle(ui, &mut self.cfg.enabled).on_hover_text(if self.cfg.enabled { tr!("Pausar", "Pause", "Pausar") } else { tr!("Reanudar", "Resume", "Retomar") });
@@ -441,17 +442,26 @@ impl SettingsApp {
             }
             divider(ui);
             row(ui, tr!("Memoria", "Memory", "Memória"), LABEL_W, |ui| {
-                let ram = fmt_bytes(self.cfg.typical_ram_mb() as f64 * 1e6);
-                let txt = trf!("Unos {ram} de RAM mientras graba", "About {ram} of RAM while recording", "Cerca de {ram} de RAM enquanto grava");
+                let ram_mb = self.cfg.typical_ram_mb();
+                let txt = if self.cfg.capture_mode == CaptureMode::GamesOnly {
+                    trf!(
+                        "~15 MB en espera · unos {ram_mb} MB jugando",
+                        "~15 MB idle · about {ram_mb} MB in game",
+                        "~15 MB em espera · cerca de {ram_mb} MB jogando"
+                    )
+                } else {
+                    let ram = fmt_bytes(ram_mb as f64 * 1e6);
+                    trf!("Unos {ram} de RAM mientras graba", "About {ram} of RAM while recording", "Cerca de {ram} de RAM enquanto grava")
+                };
                 ui.add(egui::Label::new(RichText::new(txt).family(bold()).color(TEXT)).wrap());
             });
             hint(
                 ui,
                 LABEL_W + 8.0,
                 tr!(
-                    "Aproximado, como lo muestra el Administrador de tareas. Sube un poco con más segundos, más calidad o mucho movimiento en pantalla.",
-                    "Approximate, as Task Manager shows it. It goes up a bit with more seconds, higher quality or lots of motion on screen.",
-                    "Aproximado, como o Gerenciador de Tarefas mostra. Sobe um pouco com mais segundos, mais qualidade ou muito movimento na tela."
+                    "Aproximado, como lo muestra el Administrador de tareas, con captura VFR y codificación directa en GPU. Sube un poco con más segundos, más calidad o mucho movimiento en pantalla.",
+                    "Approximate, as Task Manager shows it, using VFR capture and direct GPU encoding. It goes up a bit with more seconds, higher quality or lots of motion on screen.",
+                    "Aproximado, como o Gerenciador de Tarefas mostra, com captura VFR e codificação direta na GPU. Sobe um pouco com mais segundos, mais qualidade ou muito movimento na tela."
                 ),
             );
             divider(ui);
