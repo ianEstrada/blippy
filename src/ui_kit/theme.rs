@@ -158,6 +158,9 @@ pub fn setup_style(ctx: &egui::Context) {
     v.selection.bg_fill = SELECTION;
     v.selection.stroke = Stroke::new(1.0_f32, TEXT);
     v.slider_trailing_fill = true;
+    v.code_bg_color = CONTROL;
+    v.warn_fg_color = BRAND_CRIMSON_HOVER;
+    v.error_fg_color = BRAND_CRIMSON;
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
     for (w, fill) in [

@@ -230,7 +230,10 @@ pub fn download(url: &str) -> Result<PathBuf> {
 /// Lanza el .exe descargado para que reemplace al actual (este proceso tiene que cerrarse después).
 pub fn start_install(downloaded: &Path) -> Result<()> {
     let target = std::env::current_exe()?;
-    Mode::ApplyUpdate(downloaded.to_path_buf(), target).spawn(downloaded)?;
+    // Copiar la descarga junto al .exe actual para que no se pierda en la carpeta temporal.
+    let stable = target.with_file_name("Blippy-update.exe");
+    std::fs::copy(downloaded, &stable)?;
+    Mode::ApplyUpdate(stable.clone(), target).spawn(&stable)?;
     Ok(())
 }
 
