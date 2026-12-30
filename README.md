@@ -22,7 +22,7 @@
 
 <div align="center">
 
-[![Watch Blippy 60fps Launch Film](docs/assets/promo-poster.png)](https://github.com/ianEstrada/blippy/blob/main/docs/assets/blippy-promo.mp4)
+[![Watch Blippy 60fps Launch Film](docs/assets/promo-poster.png)](https://ianestrada.github.io/blippy/watch.html)
 
 </div>
 
