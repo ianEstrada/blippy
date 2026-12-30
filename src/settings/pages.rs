@@ -119,10 +119,12 @@ impl SettingsApp {
     /// Lo de arriba de la barra lateral: logo, estado de la grabación y secciones.
     fn nav_top(&mut self, ui: &mut egui::Ui) {
         if let Some(tex) = &self.logo {
-            let w = ui.available_width();
+            let w = ui.available_width() * 0.85;
             let aspect = tex.aspect_ratio().max(0.1);
             let size = egui::vec2(w, w / aspect);
-            ui.image(egui::load::SizedTexture::new(tex.id(), size));
+            ui.vertical_centered(|ui| {
+                ui.image(egui::load::SizedTexture::new(tex.id(), size));
+            });
         } else {
             ui.horizontal(|ui| {
                 app_mark(ui, 28.0);

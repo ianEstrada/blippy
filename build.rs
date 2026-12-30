@@ -127,6 +127,7 @@ fn target_profile_dir(out: &std::path::Path) -> Option<&std::path::Path> {
 }
 
 fn build_blood_mp4_mux(manifest_dir: &std::path::Path, out: &std::path::Path) {
+    println!("cargo:rustc-check-cfg=cfg(has_embedded_blood_mux)");
     println!("cargo:rerun-if-changed=blood/mp4_mux/mp4_mux.blood");
     println!("cargo:rerun-if-changed=blood/mp4_mux/package.blood");
 
@@ -160,6 +161,7 @@ fn build_blood_mp4_mux(manifest_dir: &std::path::Path, out: &std::path::Path) {
 
     match status {
         Ok(s) if s.success() && dll_out.is_file() => {
+            println!("cargo:rustc-cfg=has_embedded_blood_mux");
             println!("cargo:rustc-env=BLIPPY_MP4_MUX_DLL={}", dll_out.display());
             if let Some(profile_dir) = target_profile_dir(out) {
                 let dst = profile_dir.join("blippy_mp4_mux.dll");

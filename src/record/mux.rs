@@ -110,15 +110,56 @@ impl Drop for ThreadGuard {
     }
 }
 
+#[cfg(has_embedded_blood_mux)]
+const EMBEDDED_BLOOD_MUX_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/blippy_mp4_mux.dll"));
+
+#[cfg(has_embedded_blood_mux)]
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+#[cfg(has_embedded_blood_mux)]
+fn extract_embedded_mux() -> Option<PathBuf> {
+    let dir = crate::log::app_dir().join("bin");
+    std::fs::create_dir_all(&dir).ok()?;
+    let hash = fnv1a_64(EMBEDDED_BLOOD_MUX_DLL);
+    let target = dir.join(format!("blippy_mp4_mux-{hash:016x}.dll"));
+    if std::fs::metadata(&target).is_ok_and(|m| m.len() == EMBEDDED_BLOOD_MUX_DLL.len() as u64) {
+        return Some(target);
+    }
+    let tmp = dir.join(format!("blippy_mp4_mux-{hash:016x}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, EMBEDDED_BLOOD_MUX_DLL).ok()?;
+    if std::fs::rename(&tmp, &target).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        if std::fs::metadata(&target).is_ok_and(|m| m.len() == EMBEDDED_BLOOD_MUX_DLL.len() as u64) {
+            return Some(target);
+        }
+        return None;
+    }
+    Some(target)
+}
+
 static BLOOD_MUX: OnceLock<Option<BloodMux>> = OnceLock::new();
 
 impl BloodMux {
     fn get() -> Option<&'static BloodMux> {
         BLOOD_MUX
             .get_or_init(|| {
-                let exe = std::env::current_exe().ok()?;
-                let path = exe.parent()?.join("blippy_mp4_mux.dll");
-                unsafe { Self::load_from(&path) }
+                if let Some(side) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("blippy_mp4_mux.dll"))) {
+                    if let Some(m) = unsafe { Self::load_from(&side) } {
+                        return Some(m);
+                    }
+                }
+                #[cfg(has_embedded_blood_mux)]
+                if let Some(extracted) = extract_embedded_mux() {
+                    return unsafe { Self::load_from(&extracted) };
+                }
+                None
             })
             .as_ref()
     }
