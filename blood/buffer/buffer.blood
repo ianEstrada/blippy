@@ -16,6 +16,7 @@ pub const MAX_MBPS: u64 = 150
 
 /// Tamaño del buffer en MB dado la RAM libre, calidad y duración.
 /// El buffer no debe pasar de 1/4 de la RAM libre.
+@inline(always)
 pub fn buffer_size_mb(ram_free_mb: u64, quality_mbps: u64, seconds: u64, audio_channels: u64) -> u64 {
     let per_sec_bytes = quality_mbps * 125000 + audio_channels * AUDIO_BYTES_PER_SEC
     let total_bytes = per_sec_bytes * seconds
@@ -25,6 +26,7 @@ pub fn buffer_size_mb(ram_free_mb: u64, quality_mbps: u64, seconds: u64, audio_c
 }
 
 /// Duración máxima adaptativa del clip según RAM libre.
+@inline(always)
 pub fn adaptive_seconds(ram_free_mb: u64, quality_mbps: u64, audio_channels: u64) -> u64 {
     let q = if quality_mbps < MIN_MBPS { MIN_MBPS } else if quality_mbps > MAX_MBPS { MAX_MBPS } else { quality_mbps }
     let per_sec = q * 125000 + audio_channels * AUDIO_BYTES_PER_SEC
@@ -36,6 +38,7 @@ pub fn adaptive_seconds(ram_free_mb: u64, quality_mbps: u64, audio_channels: u64
 }
 
 /// Porcentaje de frames dropeados (0..1).
+@inline(always)
 pub fn drop_rate(dropped: u64, total: u64) -> f64 {
     if total == 0 {
         return 0.0
@@ -44,6 +47,7 @@ pub fn drop_rate(dropped: u64, total: u64) -> f64 {
 }
 
 /// ¿Hay backpressure? (buffer lleno al 90%+)
+@inline(always)
 pub fn has_backpressure(buffer_used: u64, buffer_capacity: u64) -> bool {
     if buffer_capacity == 0 {
         return true
@@ -62,6 +66,7 @@ pub fn frames_to_drop(buffer_used: u64, buffer_capacity: u64, frame_size: u64) -
 }
 
 /// Calidad efectiva: si la RAM es baja, reduce el bitrate.
+@inline(always)
 pub fn effective_bitrate(ram_free_mb: u64, requested_mbps: u64) -> u64 {
     if ram_free_mb < 512 {
         // menos de 512MB libre: reducir a la mitad
@@ -77,6 +82,7 @@ pub fn effective_bitrate(ram_free_mb: u64, requested_mbps: u64) -> u64 {
 }
 
 /// Métrica de salud del buffer: 0 (crítico) a 100 (óptimo).
+@inline(always)
 pub fn buffer_health(buffer_used: u64, buffer_capacity: u64, drop_rate_val: f64) -> u64 {
     if buffer_capacity == 0 {
         return 0

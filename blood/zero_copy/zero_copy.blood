@@ -1,11 +1,13 @@
 namespace clippy_zero_copy
 
 /// Stride alineado a 16 bytes (requisito de NV12/D3D11).
+@inline(always)
 pub fn nv12_stride(width: u64) -> u64 {
     (width + 15) / 16 * 16
 }
 
 /// Tamaño del buffer NV12: plano Y (stride × height) + plano UV (stride × height/2).
+@inline(always)
 pub fn nv12_size(width: u64, height: u64) -> u64 {
     let stride = nv12_stride(width)
     let y_plane = stride * height
@@ -14,6 +16,7 @@ pub fn nv12_size(width: u64, height: u64) -> u64 {
 }
 
 /// Bytes por frame BGRA (4 bytes por píxel).
+@inline(always)
 pub fn frame_bytes_bgra(width: u64, height: u64) -> u64 {
     width * height * 4
 }
@@ -45,6 +48,7 @@ pub fn gpu_memory_per_frame(width: u64, height: u64) -> u64 {
 }
 
 /// Ahorro de memoria por frame con zero-copy (porcentaje).
+@inline(always)
 pub fn memory_savings_pct(width: u64, height: u64) -> u64 {
     let cpu = cpu_memory_per_frame(width, height)
     let gpu = gpu_memory_per_frame(width, height)

@@ -65,6 +65,7 @@ pub fn default_config() -> Config {
 }
 
 /// Normaliza valores fuera de rango (equivalente a Config::sanitize de Rust).
+@inline(always)
 pub fn sanitize_fps(fps: u32) -> u32 {
     if fps == 30 || fps == 60 || fps == 120 {
         fps
@@ -73,14 +74,17 @@ pub fn sanitize_fps(fps: u32) -> u32 {
     }
 }
 
+@inline(always)
 pub fn sanitize_bitrate(b: u32) -> u32 {
     if b < 5 { 5 } else if b > 150 { 150 } else { b }
 }
 
+@inline(always)
 pub fn sanitize_volume(v: u32, max: u32) -> u32 {
     if v > max { max } else { v }
 }
 
+@inline(always)
 pub fn sanitize_resolution(r: u32) -> u32 {
     if r == 0 || r == 720 || r == 1080 || r == 1440 {
         r
@@ -90,26 +94,31 @@ pub fn sanitize_resolution(r: u32) -> u32 {
 }
 
 /// Valida que el vk sea válido (0 = sin asignar, o 1..=0xFE).
+@inline(always)
 pub fn sanitize_vk(vk: u32) -> u32 {
     if vk == 0 || vk <= 0xFE { vk } else { 0 }
 }
 
 /// Mascara de mods a 3 bits.
+@inline(always)
 pub fn sanitize_mods(m: u32) -> u32 {
     m & 0x7
 }
 
 /// El cursor va solo con "Toda la pantalla".
+@inline(always)
 pub fn cursor_on(cursor: bool, capture_mode: str) -> bool {
     cursor && capture_mode == "pantalla"
 }
 
 /// Audio activo si al menos un canal está prendido.
+@inline(always)
 pub fn audio_on(game: bool, desktop: bool, mic: bool) -> bool {
     game || desktop || mic
 }
 
 /// Codec de idioma válido.
+@inline(always)
 pub fn is_valid_language(lang: str) -> bool {
     lang == "auto" || lang == "es" || lang == "en" || lang == "pt"
 }

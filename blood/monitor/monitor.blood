@@ -1,6 +1,7 @@
 namespace clippy_monitor
 
 /// Selecciona el monitor a grabar por prioridad: juego > activo > primario.
+@inline(always)
 pub fn select_monitor(game: u64, active: u64, primary: u64, has_game: bool, has_active: bool) -> u64 {
     if has_game {
         return game
@@ -12,6 +13,7 @@ pub fn select_monitor(game: u64, active: u64, primary: u64, has_game: bool, has_
 }
 
 /// Verifica si un monitor sigue disponible.
+@inline(always)
 pub fn monitor_available(monitor_id: u64, available: Vec<u64>) -> bool {
     let i: u64 = 0
     while i < available.len() {
@@ -24,6 +26,7 @@ pub fn monitor_available(monitor_id: u64, available: Vec<u64>) -> bool {
 }
 
 /// Fallback: si el monitor del juego desapareció, usar primario o el primero disponible.
+@inline(always)
 pub fn fallback_monitor(game_monitor: u64, available: Vec<u64>, primary: u64) -> u64 {
     if monitor_available(game_monitor, available.clone()) {
         return game_monitor
@@ -38,6 +41,7 @@ pub fn fallback_monitor(game_monitor: u64, available: Vec<u64>, primary: u64) ->
 }
 
 /// Ajusta una resolución al monitor: no superar las dimensiones del monitor.
+@inline(always)
 pub fn fit_to_monitor(req_w: u64, req_h: u64, mon_w: u64, mon_h: u64) -> (u64, u64) {
     if req_w == 0 || req_h == 0 {
         return (mon_w, mon_h)

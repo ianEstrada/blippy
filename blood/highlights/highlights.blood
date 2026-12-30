@@ -1,6 +1,8 @@
 namespace clippy_highlights
 
 /// RMS (volumen medio) de un buffer PCM (i64 samples), normalizado 0..1.
+@inline(always)
+@overflow(wrap)
 pub fn audio_rms(samples: Vec<i64>) -> f64 {
     if samples.len() == 0 {
         return 0.0
@@ -17,6 +19,8 @@ pub fn audio_rms(samples: Vec<i64>) -> f64 {
 }
 
 /// Pico (máximo absoluto) de un buffer PCM, normalizado 0..1.
+@inline(always)
+@overflow(wrap)
 pub fn audio_peak(samples: Vec<i64>) -> f64 {
     if samples.len() == 0 {
         return 0.0
@@ -33,6 +37,8 @@ pub fn audio_peak(samples: Vec<i64>) -> f64 {
 }
 
 /// Porcentaje de píxeles que cambiaron entre dos frames (0..1).
+@inline(always)
+@overflow(wrap)
 pub fn scene_diff(prev: Vec<u8>, curr: Vec<u8>, threshold: u8) -> f64 {
     if prev.len() == 0 || prev.len() != curr.len() {
         return 0.0
@@ -50,6 +56,8 @@ pub fn scene_diff(prev: Vec<u8>, curr: Vec<u8>, threshold: u8) -> f64 {
 }
 
 /// Score de interés (0-100).
+@inline(always)
+@overflow(wrap)
 pub fn highlight_score(audio_rms: f64, audio_peak: f64, scene_change: f64, game_detected: bool) -> u64 {
     let score: u64 = 0
     if audio_peak > 0.8 {
@@ -75,6 +83,7 @@ pub fn highlight_score(audio_rms: f64, audio_peak: f64, scene_change: f64, game_
 
 pub const HIGHLIGHT_THRESHOLD: u64 = 60
 
+@inline(always)
 pub fn is_highlight(score: u64) -> bool {
     score >= HIGHLIGHT_THRESHOLD
 }
@@ -210,4 +219,67 @@ test "highlight_score low" {
 test "highlight threshold" {
     assert is_highlight(60)
     assert !is_highlight(59)
+}
+/// SIMD-optimized scene_diff: procesa 32 bytes a la vez.
+pub fn scene_diff_simd(prev: [u8], curr: [u8], threshold: u8) -> f64 {
+    if prev.len() == 0 || prev.len() != curr.len() {
+        return 0.0
+    }
+    let n = prev.len()
+    let changed: u64 = 0
+    let i: u64 = 0
+    // Process 32 bytes at a time
+    while i + 32 <= n {
+        let vp = std.simd.u8x32.load(prev, i)
+        let vc = std.simd.u8x32.load(curr, i)
+        // diff = vp - vc (wrapping)
+        let diff = std.simd.u8x32.wrapping_sub(vp, vc)
+        // reverse diff = vc - vp (wrapping)
+        let rdiff = std.simd.u8x32.wrapping_sub(vc, vp)
+        // mask1: vp > vc && diff > threshold
+        let gt_mask = vp > vc
+        let diff_gt = diff > std.simd.u8x32.splat(threshold)
+        let mask1 = gt_mask & diff_gt
+        // mask2: vc > vp && rdiff > threshold
+        let lt_mask = vc > vp
+        let rdiff_gt = rdiff > std.simd.u8x32.splat(threshold)
+        let mask2 = lt_mask & rdiff_gt
+        let changed_mask = mask1 | mask2
+        let bits = std.simd.boolx32.bitmask(changed_mask)
+        // popcount
+        let pop: u64 = 0
+        let b: u32 = bits
+        while b != 0 {
+            pop = pop + (b & 1).to_u64()
+            b = b >> 1
+        }
+        changed = changed + pop
+        i = i + 32
+    }
+    // Tail: process remaining bytes
+    while i < n {
+        let d = if prev[i] > curr[i] { (prev[i] - curr[i]).to_u64() } else { (curr[i] - prev[i]).to_u64() }
+        if d > threshold.to_u64() {
+            changed = changed + 1
+        }
+        i = i + 1
+    }
+    changed.to_f64() / n.to_f64()
+}
+
+pub fn bench_scene_diff_simd(mut b: std.perf.Bencher) -> u64 {
+    let a: Vec<u8> = Vec.new<u8>()
+    let bb: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 10000 {
+        a.push(128)
+        bb.push(130)
+        i = i + 1
+    }
+    let acc: u64 = 0
+    while b.step() {
+        let r = scene_diff_simd(a, bb, 10)
+        acc = acc.wrapping_add((r * 1000.0).to_u64())
+    }
+    acc
 }

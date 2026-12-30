@@ -7,16 +7,19 @@ pub const RATE: i64 = 48000
 pub const FRAME_BYTES: u64 = 4
 
 /// Muestras de audio que entran en `t` (100 ns).
+@inline(always)
 pub fn frames_at(t: i64) -> i64 {
     t * RATE / 10000000
 }
 
 /// Tiempo (100 ns) que duran `frames` muestras de audio.
+@inline(always)
 pub fn time_of(frames: i64) -> i64 {
     frames * 10000000 / RATE
 }
 
 /// Roundtrip: frames_at(time_of(x)) should be close to x.
+@inline(always)
 pub fn roundtrip(frames: i64) -> i64 {
     frames_at(time_of(frames))
 }

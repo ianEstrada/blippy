@@ -143,7 +143,8 @@ Para una comparación 1:1 del sanitize completo, Rust debería benchear `sanitiz
 | Función | median ns/iter | p95 ns/iter | peak RSS |
 |---------|---------------|-------------|----------|
 | `bench_audio_rms` (1000 samples) | 736.3 | 782.0 | 3.3 MiB |
-| `bench_scene_diff` (10000 px) | 1704.3 | 1810.7 | 3.3 MiB |
+| `bench_scene_diff` (10000 px, scalar) | 1683.5 | 1688.9 | 3.3 MiB |
+| `bench_scene_diff_simd` (10000 px, SIMD u8x32) | 271.9 | 272.8 | 3.2 MiB |
 | `bench_highlight_score` | 0.42 | 0.46 | 3.1 MiB |
 
 ### Análisis

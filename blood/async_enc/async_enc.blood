@@ -1,6 +1,7 @@
 namespace clippy_async_enc
 
 /// Tasa de descarte del encoder asíncrono (0..1).
+@inline(always)
 pub fn encoder_drop_rate(queued: u64, dropped: u64) -> f64 {
     if queued + dropped == 0 {
         return 0.0
@@ -9,6 +10,7 @@ pub fn encoder_drop_rate(queued: u64, dropped: u64) -> f64 {
 }
 
 /// ¿El encoder está saturado? (tasa de descarte > 5%)
+@inline(always)
 pub fn encoder_saturated(queued: u64, dropped: u64) -> bool {
     encoder_drop_rate(queued, dropped) > 0.05
 }
@@ -23,6 +25,7 @@ pub fn effective_queue_cap(base_cap: u64, ram_free_mb: u64) -> u64 {
 }
 
 /// Score de salud del encoder (0-100).
+@inline(always)
 pub fn encoder_health(queued: u64, dropped: u64, queue_cap: u64) -> u64 {
     let dr = encoder_drop_rate(queued, dropped)
     let drop_score = ((1.0 - dr) * 100.0).to_u64()

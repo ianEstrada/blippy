@@ -2,6 +2,7 @@ namespace clippy_game
 
 /// Verifica si un nombre (sin .exe, en minúsculas) está en la lista de no-juegos.
 /// Optimizado: sin allocación de Vec, comparación directa.
+@inline(always)
 pub fn is_not_game(name: str) -> bool {
     name == "chrome" || name == "msedge" || name == "firefox" || name == "opera" ||
     name == "brave" || name == "vivaldi" || name == "vlc" || name == "mpc-hc" ||
@@ -15,11 +16,13 @@ pub fn is_not_game(name: str) -> bool {
 }
 
 /// Verifica si un nombre es un juego (no está en la lista de no-juegos).
+@inline(always)
 pub fn is_game(name: str) -> bool {
     !is_not_game(name)
 }
 
 /// Una ventana es fullscreen si su rect coincide con el monitor (dentro de tolerancia).
+@inline(always)
 pub fn is_fullscreen(wx: i64, wy: i64, ww: i64, wh: i64, mx: i64, my: i64, mw: i64, mh: i64, tol: i64) -> bool {
     let dx = if wx > mx { wx - mx } else { mx - wx }
     let dy = if wy > my { wy - my } else { my - wy }
@@ -29,16 +32,19 @@ pub fn is_fullscreen(wx: i64, wy: i64, ww: i64, wh: i64, mx: i64, my: i64, mw: i
 }
 
 /// Una ventana es borderless si no tiene bordes visibles (rect == monitor exacto).
+@inline(always)
 pub fn is_borderless(wx: i64, wy: i64, ww: i64, wh: i64, mx: i64, my: i64, mw: i64, mh: i64) -> bool {
     wx == mx && wy == my && ww == mw && wh == mh
 }
 
 /// Normaliza un nombre de proceso a minúsculas.
+@inline(always)
 pub fn to_lower(s: str) -> str {
     s.ascii_lower_str()
 }
 
 /// Verifica si un nombre de proceso (con o sin .exe) es un juego.
+@inline(always)
 pub fn is_game_process(name: str) -> bool {
     let lower = to_lower(name)
     let base = if lower.ends_with(".exe") {
