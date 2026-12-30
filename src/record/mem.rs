@@ -41,8 +41,6 @@ pub fn set_eco_qos(enable: bool) {
 }
 
 /// Hints the DXGI driver to trim temporary GPU memory owned by `device`.
-// Wired in Wave 2.
-#[allow(dead_code)]
 pub fn trim_dxgi(device: &ID3D11Device) {
     if let Ok(dxgi) = device.cast::<IDXGIDevice3>() {
         unsafe {
@@ -51,8 +49,7 @@ pub fn trim_dxgi(device: &ID3D11Device) {
     }
 }
 
-/// Reclaims freed heap pages and trims the process working set.
+/// Trims unreferenced pages from the process working set.
 pub fn reclaim_all() {
-    // `mimalloc` 0.1 does not expose `mi_collect`; rely on its default eager purge.
     trim_working_set();
 }
