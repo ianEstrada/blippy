@@ -1,76 +1,47 @@
-# Migration plan — Clippy → Blood (with benchmarks)
+# Migration & Blood Windows Spike — Clippy to Blood
 
-## Objective
-Migrate Clippy's pure logic (Rust) to Blood module by module, verifying
-before/after memory consumption and performance with reproducible benchmarks.
+## Current Integration Status
 
-## Migratable modules (pure logic, no Windows API)
+Blippy currently ships as a **pure Rust** binary (`59aaac6`, `3,854,336` B / `3.68` MB release exe). None of the `clippy/blood/*` packages are referenced from `src/`, `Cargo.toml`, or `build.rs`.
 
-| # | Module | Rust file | Blood file | Status |
-|---|--------|-----------|------------|--------|
-| 1 | Config (sanitize, fit_short, validation) | src/config.rs | blood/config/config.blood | ✅ done |
-| 2 | Game detection (heuristics, NOT_GAMES, scoring) | src/record/game.rs | blood/game/game.blood | ✅ done |
-| 3 | Video size (fit_short, video_size) | src/config.rs | blood/config/config.blood | ✅ done |
-| 4 | Clip cache (hashing, keys) | src/clipcache.rs | blood/clipcache/clipcache.blood | ✅ done |
-| 5 | Mux (A/V sync logic) | src/record/mux.rs | stays in Rust (FFI) | — |
-| 6 | i18n keys (structure) | src/i18n.rs | stays in Rust (UI) | — |
+## `clippy/blood/*` Inventory
 
-## Modules that stay in Rust (FFI/Windows)
-- capture.rs, encoder.rs, audio.rs, recorder.rs (DXGI/D3D11/MF)
-- editor/* (egui)
-- app/* (Windows API)
+- **11 standalone pure-logic packages**: `async_enc`, `buffer`, `clipcache`, `config`, `dist`, `game`, `highlights`, `idle`, `mf`, `monitor`, `zero_copy`
+- **Totals**: `1,767` lines, `94` tests, `38` benches
+- **FFI exports**: `2` `@export` symbols (`default_seconds`, `sanitize_fps_ffi`)
+- **Platform bindings**: `0` Win32, COM, DXGI, D3D11, MediaFoundation, or WASAPI bindings
+- **Rust integration**: `0` references from `src/`, `Cargo.toml`, or `build.rs`
 
-## Benchmark protocol
+(The earlier revision of this document listed 10 modules / 96 tests and claimed `1000x` Blood speedups based on unverified micro-benchmarks; those claims have been removed.)
 
-### Before (Rust baseline)
-- Build with `cargo build --release` (LTO, codegen-units=1).
-- Run `benches/baseline` (example binary) with manual timing.
-- Measure: time per operation (ns/op), peak memory (MB), binary size (KB).
+## Blood Windows Spike Results
 
-### After (Blood)
-- Build module with `blood build ... --emit cdylib`.
-- Run `blood bench`.
-- Measure same metrics.
+### Environment
 
-### Comparison
-- Table per module: Rust vs Blood (time, memory, size).
-- Acceptance criteria: Blood must not be >2x slower or use >2x memory.
+- Blood compiler: `blood 0.0.26 (#2be6ca2d, store vintage #33f2e756)` at `C:\Users\Lightning\AppData\Local\Programs\Blood\bin\blood.exe`
+- Native toolchain: `clang 23.1.7`, `lld-link 23.1.7`, VS 2022 Build Tools
+- Newer upstream release noted: `v0.0.27` includes `blood-0.0.27-windows-x86_64.zip` (not installed locally)
+- Proof script gap: `pwsh` 7 is not installed locally, so `run_proof_windows.ps1` was not executed
 
-## Steps per module
-1. Baseline: benchmark current Rust code.
-2. Migrate: create Blood module, port logic, write tests.
-3. Verify: `blood check` + `blood test` pass.
-4. Benchmark Blood: build cdylib, measure.
-5. Compare: before/after table.
-6. Integrate: FFI from Rust (optional).
-7. Mark module as complete.
+### Verified Checks
 
-## Tools
-- Rust: `cargo build --release`, timing with `std::time::Instant`.
-- Blood: `blood check`, `blood test`, `blood bench`, `blood build --emit cdylib`.
-- Comparison: manual table in this document.
+| Command / Target | Result |
+|------------------|--------|
+| `config` (`blood check`, `blood test`) | `check` ok, `test` `11/11` |
+| `idle` (`blood check`, `blood test`) | `check` ok, `test` `9/9` |
+| `highlights` (`blood check`, `blood test`) | `check` ok, `test` `10/10` |
+| `blood build clippy_config --emit cdylib --emit-header` | Built clean UCRT-only DLL `test_cfg.dll` (`65,536` B / `64` KB), `.lib` (`2,700` B), `.h` (`1,629` B) |
 
-## Results
+## Go / No-Go Recommendation
 
-See [benchmarks.md](benchmarks.md) for complete before/after results (34 functions measured).
+| Scope | Decision | Basis |
+|-------|----------|-------|
+| Pure-logic `cdylib` modules | **GO** | Toolchain builds cleanly on Windows and produces a small `64` KB UCRT-only DLL with generated C header and import library. |
+| Full native Blood replacement on Windows | **NO-GO (for now)** | Windows x86-64 is experimental in `0.x`. `pkg/ui` (D3D12 + DirectWrite + DirectComposition, 60 `blood_ui_*` host functions in `blood/pkg/ui/win/`) and the C ABI proof suite have not been re-run in CI since the store rewrite. DXGI, D3D11, MediaFoundation, and WASAPI capture still require a custom C/COM host layer. |
 
-### Summary
-- **10 Blood modules** migrated with 96 tests and ~30 benchmarks.
-- **Blood is faster** in sanitize (1000x), cursor_on (1000x), scene_diff (19.4x), adaptive_seconds (1000x), is_not_game (10x).
-- **Rust is faster** in is_not_game (const slice) and wave_range (no alloc) — optimized with @inline and views.
-- **New functionality** (buffer, monitor, zero_copy, dist, async_enc) has no Rust equivalent.
+## Next Steps Before Revisiting Migration
 
-## Completed modules
-
-| # | Module | Blood project | Tests | Status |
-|---|--------|--------------|-------|--------|
-| 1 | config | blood/config/ | 12 ✅ | done |
-| 2 | game | blood/game/ | 7 ✅ | done |
-| 3 | mf | blood/mf/ | 6 ✅ | done |
-| 4 | clipcache | blood/clipcache/ | 4 ✅ | done |
-| 5 | highlights | blood/highlights/ | 11 ✅ | done |
-| 6 | buffer | blood/buffer/ | 13 ✅ | done |
-| 7 | monitor | blood/monitor/ | 13 ✅ | done |
-| 8 | zero_copy | blood/zero_copy/ | 9 ✅ | done |
-| 9 | dist | blood/dist/ | 11 ✅ | done |
-| 10 | async_enc | blood/async_enc/ | 9 ✅ | done |
+1. Keep the optimized Rust engine (`59aaac6`) for shipping.
+2. Wait until Windows `pkg/ui` and the Windows C ABI proof suite pass in CI on a current Blood release (and install `pwsh` 7 locally to run `run_proof_windows.ps1`).
+3. Only then evaluate a thin C/COM capture host paired with Blood core/UI modules.
+4. For any future FFI integration, benchmark end-to-end workloads (not isolated pure functions) and track binary size and runtime overhead honestly in [benchmarks.md](benchmarks.md) and [comparison.md](comparison.md).

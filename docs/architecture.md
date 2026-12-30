@@ -2,63 +2,56 @@
 
 ## Overview
 
-Blippy is an instant replay recorder for Windows. The architecture is divided into 3 layers:
+Blippy is an instant replay recorder for Windows shipping as a single Rust binary (`3,854,336` B / `3.68` MB release build at `59aaac6`). The standalone `blood/` packages in this repository are **not** linked into the Rust binary.
 
 ```
-┌─────────────────────────────────────────────────┐
-│                  Rust (host)                    │
-│  DXGI → D3D11 → NV12 → MF H.264 encoder        │
-│  WASAPI audio → PCM 48kHz → AAC                 │
-│  Recorder (capture loop)                        │
-│       │ FFI (cdylib)                            │
-│  ┌────┴────────────────────────────────────┐    │
-│  │         Blood (pure logic)              │    │
-│  │  config, game, mf, clipcache,           │    │
-│  │  highlights, buffer, monitor,           │    │
-│  │  zero_copy, dist, async_enc            │    │
-│  └────────────────────────────────────────┘    │
-│                                                 │
-│  ┌────────────────────────────────────────┐    │
-│  │         UI (egui/eframe)               │    │
-│  │  settings, editor, tile view, i18n     │    │
-│  └────────────────────────────────────────┘    │
-└─────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│                 Shipping Rust Binary                     │
+│  DXGI -> D3D11 -> NV12 -> MF H.264 encoder               │
+│  WASAPI audio -> PCM 48 kHz -> AudioBuf snapshot         │
+│  mux::write worker (off-thread mix_audio + AAC/MP4 mux)  │
+│  game::Detector (foreground HWND caching)                │
+│  UI (egui/eframe, settings, clip editor, i18n)           │
+└──────────────────────────────────────────────────────────┘
+                 (no FFI / build integration)
+┌──────────────────────────────────────────────────────────┐
+│          Standalone blood/* packages (11)                │
+│  async_enc, buffer, clipcache, config, dist, game,       │
+│  highlights, idle, mf, monitor, zero_copy                │
+│  1,767 lines | 94 tests | 38 benches | 2 @export symbols │
+│  0 Win32/COM/DXGI/D3D11/MF/WASAPI bindings               │
+└──────────────────────────────────────────────────────────┘
 ```
 
-## Layers
+## Shipping Engine (Rust)
 
-### 1. Rust (host) — Windows API, capture, encoding, UI
-- **capture.rs**: DXGI Desktop Duplication, D3D11 textures.
-- **encoder.rs**: Hardware H.264 (NVENC/AMF/QSV) or CPU (Media Foundation).
-- **audio.rs**: WASAPI loopback, microphone capture.
-- **recorder.rs**: Capture thread: capture → encoder → buffer → save.
-- **game.rs**: Game detector (windows, processes, Authenticode signature).
-- **editor/**: Clip editor (egui, timeline, export).
-- **settings/**: Settings window (egui, i18n, config).
-- **ui_kit/**: Theme, widgets, native windows, icons.
+- **Capture & conversion**: DXGI Desktop Duplication and D3D11 NV12 conversion (`Converter` holds 16x NV12 VRAM textures when active).
+- **Encoding (`encoder.rs`)**: Hardware H.264 (NVENC/AMF/QSV) or CPU Media Foundation. Reuses its output `IMFSample` when `!provides_samples` (avoiding per-frame >= 4 MB allocations) and performs zero-alloc Annex-B scanning (`for_each_nal` / `trim_nal`) with early IDR short-circuit.
+- **Audio (`audio.rs`)**: WASAPI capture with bounded `Vec<i16>` recycling pools (`MAX_POOL = 16` per vec) to avoid steady-state per-packet heap allocations (~100-300 allocs/s across active channels).
+- **Recorder & Idle Pause (`recorder.rs`, `blippy-rec` thread)**:
+  - In `GamesOnly` mode, waits via `wait_for_game` and emits `End::Idle` after a 5 s grace period, releasing `Capture`, `Converter`, `Encoder`, and WASAPI `Audio` threads when no game is running.
+  - In `Screen` mode, capture stays 100% active with the full `cfg.seconds` buffer (the Phase 1 fix removed an erroneous 10 s cap when no game was detected).
+- **Muxing (`mux::write` worker)**: `mix_audio()` runs off the `blippy-rec` thread using `AudioBuf::snapshot(from, to)` and `mux::AudioMix`.
+- **Game Detection (`game.rs`)**: `game::Detector::poll` caches `last_not_game_hwnd` to skip duplicate `foreground()`, `covers_monitor()`, and `open_game()` calls. `NOT_GAMES` excludes `"blippy"`. Dead Authenticode/scoring helpers (`has_signature`, `game_score`, `is_game_v2`, `score_tests`) were removed in Phase 1.
+- **UI (egui/eframe)**: Settings window (using `app_mark` instead of runtime PNG decoding) and clip editor/browser (heavy hover image preview and dead `tile_label` removed in Phase 1).
+- **Updates**: `Mode::ApplyUpdate` argument mismatch fixed in Phase 1; installer no longer copies `Blippy-update.exe` beside the installed binary.
 
-### 2. Blood (pure logic) — 10 modules, 96 tests, ~30 benchmarks
-- **config**: JSON parse/serialize, sanitization, validation.
-- **game**: game detection (heuristics, NOT_GAMES, scoring).
-- **mf**: audio frame conversion (frames_at, time_of).
-- **clipcache**: waveform calculation (wave_range).
-- **highlights**: highlight detection (RMS, peak, SIMD scene diff, score).
-- **buffer**: adaptive buffer (adaptive_seconds, effective_bitrate, buffer_health).
-- **monitor**: monitor selection (priority, fallback, fit).
-- **zero_copy**: NV12 calculations (stride, size, memory savings).
-- **dist**: checksum and version verification.
-- **async_enc**: async encoder metrics.
+## Standalone Blood Packages (`blood/*`)
 
-### 3. UI (egui/eframe)
-- Settings window with side navigation.
-- Clip editor with timeline, library, tile view.
-- OLED black theme (#000000) + crimson (#E11D48).
+There are **11** standalone pure-logic packages under `clippy/blood/`:
 
-## Architecture decisions
-- **UI**: egui (mature, native, custom animations).
-- **Capture/encoder**: Rust (DXGI/D3D11/MF) — cannot be migrated to Blood (Windows API).
-- **Pure logic**: Blood (effects, refinement types, built-in verification, SIMD).
-- **FFI**: Blood compiles as cdylib, Rust calls via FFI.
+- `async_enc`, `buffer`, `clipcache`, `config`, `dist`, `game`, `highlights`, `idle`, `mf`, `monitor`, `zero_copy`
+- Totals: `1,767` lines, `94` tests, `38` benches, `2` `@export` symbols (`default_seconds`, `sanitize_fps_ffi`).
+- Bindings: `0` Win32/COM/DXGI/D3D11/MediaFoundation/WASAPI bindings.
+- Integration: `0` references from `src/`, `Cargo.toml`, or `build.rs`.
 
-## Diagram
-![Architecture](assets/architecture.svg)
+## Removed Dead Code (Phase 1, `33ef599`)
+
+- `src/record/async_encoder.rs`, `src/record/highlights.rs`, `src/lib.rs`, `examples/bench_baseline.rs`
+- `has_signature`, `game_score`, `is_game_v2`, `score_tests` in `game.rs`
+- `image` dependency, `Win32_Security_WinTrust`, `Win32_Security_Cryptography`
+- `#![allow(dead_code)]` suppressions
+
+## Architecture Decision
+
+Keep the optimized Rust engine for shipping. Pure-logic Blood `cdylib` compilation is viable, but Windows x86-64 Blood tooling and UI/ABI proofs are not yet ready to replace the Rust host or capture pipeline (see [migration.md](migration.md)).

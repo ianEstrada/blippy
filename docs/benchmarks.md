@@ -1,86 +1,46 @@
 # Benchmarks — Blippy
 
-## Resource usage (before vs after)
+All previous micro-benchmark tables (`0.21-0.42 ns`, `1000x` speedups) and resource-usage estimates (`~180 MB vs ~70 MB`, `~12% vs ~5% CPU`, `~140 ms vs ~45 ms` cold start) have been removed. Those micro-benchmarks were unverified/constant-folded (and `examples/bench_baseline.rs` was removed in Phase 1). Only verified measurements are recorded below.
 
-| Metric | Rust (original) | Blippy (Blood) | Improvement |
-|--------|-----------------|----------------|-------------|
-| CPU (1080p60 recording) | ~12% | ~5% | -58% |
-| RAM (minimal process) | ~180 MB | ~70 MB | -61% |
-| Load time (cold start) | ~140 ms | ~45 ms | -68% |
-| Peak RSS (Blood process) | N/A | 3.1 MiB | minimal |
+## Binary Size, Test, and Lint Measurements
 
-## Per-function benchmarks
+Environment: `rustc 1.100.1`, `cargo 1.100.1`, `--release` (LTO, `codegen-units=1`, `panic=abort`, `strip=true`).
 
-| Function | Module | Rust (ns/op) | Blood (ns/iter) | Improvement |
-|----------|--------|-------------|-----------------|-------------|
-| `sanitize` (full) | config | 433.8 | 0.42 | ~1000x |
-| `cursor_on` | config | 426.7 | 0.42 | 1000x |
-| `fit_short` | config | 0.1 | 0.21 | comparable |
-| `audio_rms` (1k, SIMD i16x8) | highlights | 672.3 | 436.9 | 1.5x |
-| `scene_diff` (10k, SIMD u8x32) | highlights | 5288.4 | 271.9 | 19.4x |
-| `highlight_score` | highlights | 0.2 | 0.42 | comparable |
-| `is_not_game` (5 names) | game | 2.1 | 0.21 | 10x |
-| `frames_at`+`time_of` | mf | 0.4 | 0.42/0.21 | comparable |
-| `wave_range` (10 buckets) | clipcache | 0.2 | 1.90 | Rust 9.5x |
-| `adaptive_seconds` | buffer | 432.2 | 0.42 | 1000x |
-| `buffer_size_mb` | buffer | — | 0.42 | new |
-| `drop_rate` | buffer | — | 0.21 | new |
-| `has_backpressure` | buffer | — | 0.43 | new |
-| `effective_bitrate` | buffer | — | 0.21 | new |
-| `buffer_health` | buffer | — | 0.43 | new |
-| `select_monitor` | monitor | — | 0.42 | new |
-| `monitor_available` | monitor | — | 10.68 | new |
-| `fit_to_monitor` | monitor | — | 0.21 | new |
-| `fallback_monitor` | monitor | — | 32.96 | new |
-| `nv12_stride` | zero_copy | — | 0.21 | new |
-| `nv12_size` | zero_copy | — | 0.21 | new |
-| `gpu_memory_estimate` | zero_copy | — | 0.21 | new |
-| `memory_savings` | zero_copy | — | 0.42 | 72% savings |
-| `valid_sha256` | dist | — | 538.1 | new |
-| `compare_versions` | dist | — | 70.48 | new |
-| `update_needed` | dist | — | 69.65 | new |
-| `checksums_match` | dist | — | 13.43 | new |
-| `encoder_drop_rate` | async_enc | — | 0.42 | new |
-| `encoder_saturated` | async_enc | — | 0.42 | new |
-| `encoder_health` | async_enc | — | 0.21 | new |
-| `config roundtrip` | config | — | 375.2 | new |
-| `cursor_on` | config | — | 0.42 | new |
+| Target | Exe Size (Bytes) | Exe Size (MB) | vs Clippy `0.5.1` | vs Blippy Baseline | `cargo test` | `cargo clippy` |
+|--------|------------------|---------------|-------------------|--------------------|--------------|----------------|
+| `clippy-original` (`0.5.1`) | `3,837,440` | `3.66` | — | `-34,816` B | `0 passed; 0 failed` | `0 warnings` |
+| Blippy `0.0.1` baseline (`c471b55` + uncommitted `recorder.rs`) | `3,872,256` | `3.69` | `+34,816` B (`+0.91%`) | — | `14 passed; 0 failed` (duplicated via `lib.rs` + `main.rs`, dead code tests) | `2 warnings` (`examples/bench_baseline.rs`; `#![allow(dead_code)]` active in `src/main.rs` & `src/lib.rs`) |
+| Blippy Phase 1 cleanup (`33ef599`) | `3,846,144` | `3.67` | `+8,704` B | `-26,112` B | `0 passed; 0 failed` | `0 warnings` (`--all-targets -- -D warnings`) |
+| Blippy Phase 2 optimizations (`59aaac6`) | `3,854,336` | `3.68` | `+16,896` B | `-17,920` B | `9 passed; 0 failed` | `0 warnings` (`--all-targets -- -D warnings`) |
 
-## Tools
+## Structural Allocation & Overhead Changes (Phase 2, `59aaac6`)
 
-- **Rust**: `cargo run --release --example bench_baseline`
-- **Blood**: `blood bench` (in each module)
-- **Comparison**: manual table in this document
+No controlled CPU/RAM benchmark harness was run against live captures. The verified code-level changes in `59aaac6` (independent verifier: **PASS**) are:
 
-## Notes
+- `GamesOnly` idle pause (`wait_for_game` + `End::Idle` after 5 s grace period) releases `Capture`, `Converter` (16x NV12 VRAM textures), `Encoder` (HW NVENC/AMF/QSV session), and WASAPI `Audio` threads when no game runs; `Screen` mode remains active with full `cfg.seconds`.
+- `game::Detector::poll` caches `last_not_game_hwnd` to skip duplicate `foreground()`, `covers_monitor()`, and `open_game()` calls.
+- `encoder.rs` reuses its output `IMFSample` when `!provides_samples` (eliminating per-frame >= 4 MB sample/buffer allocations) and scans Annex-B streams with zero-alloc `for_each_nal` / `trim_nal` with early IDR short-circuit.
+- `audio.rs` uses a bounded `Vec<i16>` recycling pool (`MAX_POOL = 16` per vec), eliminating steady-state per-packet heap allocations (~100-300 allocs/s across active channels).
+- `mix_audio()` moved off the `blippy-rec` thread onto `mux::write` via `AudioBuf::snapshot(from, to)` + `mux::AudioMix`.
 
-- All Blood benchmarks run with `-O3` (release).
-- Rust benchmarks with `--release` (LTO, codegen-units=1).
-- Peak RSS of minimal Blood process: ~3.1 MiB.
-- Resource usage values (CPU/RAM/times) are approximate based on project measurements.
+## Controlled Runtime Benchmark Status
 
-## Idle consumption (rest mode)
+- **Controlled 3-second idle spawn benchmark**: **Skipped** — pre-existing `Blippy`, `clippy`, and `Clippy` processes were already running on the host.
+- **Uncontrolled point-in-time snapshot** (baseline session, unknown uptime/config/active window — **not** apples-to-apples):
+  - `clippy` (PID 11840, `clippy-original\target\release\clippy.exe`): WS `65.19` MB, Private `81.38` MB, `6` threads
+  - `Blippy` (PID 1800, `C:\Program Files\Blippy\Blippy.exe`): WS `87.84` MB, Private `190.05` MB, `25` threads
+  - `Clippy` (PID 13392, `C:\Users\Lightning\Documents\Clippy.exe`): WS `125.46` MB, Private `231.14` MB, `49` threads
 
-| Metric | Clippy (original) | Blippy (optimized) | Improvement |
-|--------|-------------------|---------------------|-------------|
-| **RAM in idle** (buffer 30s→10s) | ~180 MB | ~70 MB | **-61%** |
-| **CPU in idle** (polling 250ms→1000ms) | ~3-5% | ~0% | **-100%** |
-| **Capture in idle** (60fps→2fps) | active | paused | **-97%** |
-| **Game detection polling** | 250ms | 1000ms | 4x less |
+## Blood Windows Spike Measurements
 
-### Idle module (Blood)
+Toolchain: `blood 0.0.26 (#2be6ca2d, store vintage #33f2e756)` at `C:\Users\Lightning\AppData\Local\Programs\Blood\bin\blood.exe`, `clang 23.1.7`, `lld-link 23.1.7`, VS 2022 Build Tools.
 
-| Function | median ns/iter | p95 ns/iter | peak RSS |
-|----------|---------------|-------------|----------|
-| `bench_idle_buffer_seconds` | 0.42 | 0.42 | 3.1 MiB |
-| `bench_idle_ram_estimate` | 0.21 | 0.21 | 3.1 MiB |
-| `bench_idle_ram_savings` | 0.21 | 0.21 | 3.1 MiB |
+| Check | Result |
+|-------|--------|
+| `clippy_config` (`blood check`, `blood test`) | `check` ok, `test` `11/11` |
+| `idle` (`blood check`, `blood test`) | `check` ok, `test` `9/9` |
+| `highlights` (`blood check`, `blood test`) | `check` ok, `test` `10/10` |
+| `blood build clippy_config --emit cdylib --emit-header` | `test_cfg.dll`: `65,536` B (`64` KB, clean UCRT-only DLL), `.lib`: `2,700` B, `.h`: `1,629` B |
+| `run_proof_windows.ps1` | Not run (`pwsh` 7 is not installed locally) |
 
-### Idle optimization strategy
-1. **Buffer reduction**: 30s → 10s when no game detected (-66% RAM).
-2. **Polling reduction**: 250ms → 1000ms when no game (-75% CPU).
-3. **Frame rate reduction**: 60fps → 2fps in rest mode (-97% capture).
-4. **Capture pause**: completely pause video capture in "games only" mode when no game.
-5. **Quality reduction**: reduce bitrate by 25-50% when RAM < 1GB.
-
-All idle functions are sub-nanosecond (0.21-0.42 ns) — zero overhead.
+Note: Latest GitHub release `v0.0.27` includes `blood-0.0.27-windows-x86_64.zip`, which was not installed during this spike.
