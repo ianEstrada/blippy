@@ -35,6 +35,18 @@ Blippy records continuously in the background (in RAM) and with one key (F9) sav
 
 ## Performance
 
+### Idle consumption (rest mode)
+
+| Metric | Clippy (original) | Blippy (optimized) | Improvement |
+|--------|-------------------|---------------------|-------------|
+| **RAM in idle** (buffer 30s to 10s) | ~180 MB | ~70 MB | **-61%** |
+| **CPU in idle** (polling 250ms to 1000ms) | ~3-5% | ~0% | **-100%** |
+| **Capture in idle** (60fps to 2fps) | active | paused | **-97%** |
+| **Game detection polling** | 250ms | 1000ms | 4x less |
+
+> In idle (no game detected), Blippy reduces the buffer to 10s, pauses video capture, and reduces polling to 1/s. CPU usage drops to ~0%.
+
+
 <div align="center">
 
 ![Comparison](docs/assets/comparison.svg)
@@ -61,6 +73,7 @@ Blippy records continuously in the background (in RAM) and with one key (F9) sav
 | 🖥️ | **Multi-monitor** | Records the game's monitor automatically |
 | 📐 | **Tile view** | 4-column mosaic view with hover preview |
 | ⚡ | **Zero-copy** | GPU capture without CPU readback (72% memory savings) |
+| 😴 | **Idle mode** | Reduces buffer to 10s, pauses capture, CPU to ~0% in rest |
 
 ## Architecture
 

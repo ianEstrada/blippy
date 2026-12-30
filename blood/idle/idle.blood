@@ -1,0 +1,128 @@
+namespace clippy_idle
+
+/// Segundos de buffer en reposo (sin juego detectado): reducir a 10s para ahorrar RAM.
+pub const IDLE_BUFFER_SECONDS: u64 = 10
+
+/// Segundos de buffer con juego detectado: usar el valor configurado.
+pub fn idle_buffer_seconds(normal_seconds: u64, game_detected: bool) -> u64 {
+    if game_detected {
+        normal_seconds
+    } else {
+        if normal_seconds < IDLE_BUFFER_SECONDS { normal_seconds } else { IDLE_BUFFER_SECONDS }
+    }
+}
+
+/// Intervalo de polling del detector de juegos (ms): 250ms con juego, 1000ms sin juego.
+pub fn idle_poll_interval_ms(game_detected: bool) -> u64 {
+    if game_detected { 250 } else { 1000 }
+}
+
+/// Estimación de RAM en reposo (MB) dado el buffer y la calidad.
+pub fn idle_ram_estimate(buffer_seconds: u64, quality_mbps: u64, audio_channels: u64) -> u64 {
+    let per_sec = quality_mbps * 125000 + audio_channels * 192000
+    let total = per_sec * buffer_seconds
+    (total + 1048575) / 1048576 + 10  // +10 MB overhead de la app
+}
+
+/// Ahorro de RAM en reposo vs activo (porcentaje).
+pub fn idle_ram_savings_pct(active_seconds: u64, idle_seconds: u64, quality_mbps: u64, audio_channels: u64) -> u64 {
+    let active = idle_ram_estimate(active_seconds, quality_mbps, audio_channels)
+    let idle = idle_ram_estimate(idle_seconds, quality_mbps, audio_channels)
+    if active == 0 { return 0 }
+    (active - idle) * 100 / active
+}
+
+/// CPU target en reposo: 0% (sleep completo entre polls).
+pub fn idle_cpu_target(game_detected: bool) -> u64 {
+    if game_detected { 5 } else { 0 }
+}
+
+/// ¿Se debe pausar la captura de video en reposo?
+pub fn should_pause_capture(game_detected: bool, capture_mode: str) -> bool {
+    // Solo pausar si el modo es "juegos" y no hay juego.
+    capture_mode == "juegos" && !game_detected
+}
+
+/// Duración del sleep entre frames cuando no hay juego (ms).
+pub fn idle_frame_interval_ms(game_detected: bool, fps: u64) -> u64 {
+    if game_detected {
+        1000 / fps
+    } else {
+        500  // 2 fps en reposo (solo para detectar cambios)
+    }
+}
+
+// --- Benchmarks ---
+
+pub fn bench_idle_buffer_seconds(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = idle_buffer_seconds(30, false)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+pub fn bench_idle_ram_estimate(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = idle_ram_estimate(10, 30, 3)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+pub fn bench_idle_ram_savings(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let r = idle_ram_savings_pct(30, 10, 30, 3)
+        acc = acc.wrapping_add(r)
+    }
+    acc
+}
+
+// --- Tests ---
+
+test "idle buffer with game" {
+    assert idle_buffer_seconds(30, true) == 30
+}
+
+test "idle buffer without game" {
+    assert idle_buffer_seconds(30, false) == 10
+}
+
+test "idle buffer min" {
+    assert idle_buffer_seconds(5, false) == 5
+}
+
+test "idle poll interval" {
+    assert idle_poll_interval_ms(true) == 250
+    assert idle_poll_interval_ms(false) == 1000
+}
+
+test "idle ram estimate" {
+    let r = idle_ram_estimate(10, 30, 3)
+    assert r > 0
+    assert r < 60
+}
+
+test "idle ram savings" {
+    let r = idle_ram_savings_pct(30, 10, 30, 3)
+    assert r > 60
+}
+
+test "idle cpu target" {
+    assert idle_cpu_target(true) == 5
+    assert idle_cpu_target(false) == 0
+}
+
+test "should pause capture" {
+    assert should_pause_capture(false, "juegos") == true
+    assert should_pause_capture(true, "juegos") == false
+    assert should_pause_capture(false, "pantalla") == false
+}
+
+test "idle frame interval" {
+    assert idle_frame_interval_ms(true, 60) == 16
+    assert idle_frame_interval_ms(false, 60) == 500
+}

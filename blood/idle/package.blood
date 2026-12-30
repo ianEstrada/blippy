@@ -1,0 +1,5 @@
+Package {
+    name: "clippy_idle"
+    version: "0.1.0"
+    entry: "clippy_idle.main"
+}
