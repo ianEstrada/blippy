@@ -1,6 +1,10 @@
 <div align="center">
 
-![Blippy Hero](docs/assets/hero.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/blippy-horizontal-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/blippy-horizontal-light.svg">
+  <img alt="Blippy" src="docs/assets/brand/blippy-horizontal-dark.svg" width="400">
+</picture>
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-E11D48.svg?style=flat-square)](LICENSE)
 [![Blood](https://img.shields.io/badge/Language-Blood-E11D48.svg?style=flat-square)](https://blood-lang.org)
