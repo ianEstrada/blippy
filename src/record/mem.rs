@@ -1,15 +1,10 @@
-//! Win32 memory trimming, EcoQoS power throttling, and DXGI GPU cache trim helpers.
+//! Win32 memory trimming and DXGI GPU cache trim helpers.
 
-use core::ffi::c_void;
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice3;
 use windows::Win32::System::Memory::{SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS};
-use windows::Win32::System::Threading::{
-    GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation,
-    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-    PROCESS_POWER_THROTTLING_STATE,
-};
+use windows::Win32::System::Threading::GetCurrentProcess;
 
 /// Asks Windows to trim unreferenced pages from the process working set.
 pub fn trim_working_set() {
@@ -19,23 +14,6 @@ pub fn trim_working_set() {
             usize::MAX,
             usize::MAX,
             SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
-        );
-    }
-}
-
-/// Enables or disables Windows EcoQoS (execution speed power throttling) for this process.
-pub fn set_eco_qos(enable: bool) {
-    let state = PROCESS_POWER_THROTTLING_STATE {
-        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        StateMask: if enable { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
-    };
-    unsafe {
-        let _ = SetProcessInformation(
-            GetCurrentProcess(),
-            ProcessPowerThrottling,
-            &state as *const _ as *const c_void,
-            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
         );
     }
 }

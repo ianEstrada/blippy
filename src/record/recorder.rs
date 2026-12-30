@@ -119,7 +119,7 @@ const RETRY: Duration = Duration::from_secs(3);
 const IDLE_GRACE: i64 = 50_000_000;
 
 /// Cada cuánto se vuelve a buscar un juego mientras la grabadora está en espera.
-const IDLE_POLL: Duration = Duration::from_millis(500);
+const IDLE_POLL: Duration = Duration::from_millis(1500);
 
 fn should_idle(mode: CaptureMode, has_game: bool, no_game_elapsed: i64, grace: i64) -> bool {
     mode == CaptureMode::GamesOnly && !has_game && no_game_elapsed >= grace
@@ -138,14 +138,9 @@ fn wait_for_game(cfg: &mut Config, rx: &Receiver<Cmd>, notify: &Notify) -> bool 
         return true;
     }
     log("en espera: no hay juego detectado (modo \"Solo juegos\")");
-    mem::set_eco_qos(true);
-    mem::reclaim_all();
     while cfg.capture_mode == CaptureMode::GamesOnly && detector.pid().is_none() {
         match rx.recv_timeout(IDLE_POLL) {
-            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                mem::set_eco_qos(false);
-                return false;
-            }
+            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return false,
             Ok(Cmd::Update(c)) => *cfg = c,
             Ok(Cmd::Save) => notify(Event::SaveFailed(
                 tr!(
@@ -160,7 +155,6 @@ fn wait_for_game(cfg: &mut Config, rx: &Receiver<Cmd>, notify: &Notify) -> bool 
             }
         }
     }
-    mem::set_eco_qos(false);
     true
 }
 
@@ -399,6 +393,7 @@ fn session(
         size = align16(size);
     }
     // COM refs held for BGRA direct mode and Converter MUST outlive `enc` so `nvenc_destroy` unregisters them first.
+    let mut direct_tex_keepalive: Vec<ID3D11Texture2D> = Vec::new();
     let mut direct_tex: Option<ID3D11Texture2D> = None;
     let mut direct_black: Option<ID3D11Texture2D> = None;
     let mut conv: Option<Converter> = None;
@@ -482,7 +477,6 @@ fn session(
                             au.masks.push((now, now + sound::SAVED_LEN + SOUND_LATENCY));
                         }
                         cap.trim_gpu();
-                        mem::reclaim_all();
                     }
                 }
                 Ok(Cmd::Update(c)) => {
@@ -580,10 +574,16 @@ fn session(
                     return Ok(End::RestartNv12(cap.monitor()));
                 }
                 if direct_tex.as_ref().is_some_and(|t| t.as_raw() != f.tex.as_raw()) {
-                    log("cambió la textura de captura en NVENC directo (BGRA): se reinicia la sesión");
-                    return Ok(End::Restart(cap.monitor()));
-                }
-                if direct_tex.is_none() {
+                    if !direct_tex_keepalive.iter().any(|t| t.as_raw() == f.tex.as_raw()) {
+                        if direct_tex_keepalive.len() >= 4 {
+                            log("cambió la textura de captura en NVENC directo (BGRA): se reinicia la sesión");
+                            return Ok(End::Restart(cap.monitor()));
+                        }
+                        direct_tex_keepalive.push(f.tex.clone());
+                    }
+                    direct_tex = Some(f.tex.clone());
+                } else if direct_tex.is_none() {
+                    direct_tex_keepalive.push(f.tex.clone());
                     direct_tex = Some(f.tex.clone());
                 }
             } else if !conv.as_ref().is_some_and(|c| c.is_for(f)) {
@@ -777,25 +777,35 @@ fn pump_live_aac(
     let chunk = LIVE_AAC_CHUNK as i64;
     // Dejar un pequeño margen (40 ms) para permitir que los 3 canales WASAPI entreguen su paquete.
     let safe_end = frames_at((now_hns - 400_000).max(0));
+    // Batch 4 chunks (~85 ms) per drain to cut MFT bursts by 4x (< 32 KB PCM).
+    if safe_end - aac.next_frame() < chunk * 4 {
+        return Ok(());
+    }
     while aac.next_frame() + chunk <= safe_end {
         let start = aac.next_frame();
-        mix_f32.fill(0.0);
-        if cfg.game_audio {
-            au.game_ch.buf.mix_into(mix_f32, start, cfg.game_volume as f32 / 100.0);
-        }
-        if cfg.mic_audio {
-            au.mic.buf.mix_into(mix_f32, start, cfg.mic_volume as f32 / 100.0);
-        }
-        if cfg.desktop_audio {
-            let masked = au.masks.iter().any(|&(a, b)| frames_at(b) > start && frames_at(a) < start + chunk);
-            if !masked {
+        let has_game = cfg.game_audio && au.game_ch.buf.has_audio_in(start, LIVE_AAC_CHUNK);
+        let has_mic = cfg.mic_audio && au.mic.buf.has_audio_in(start, LIVE_AAC_CHUNK);
+        let desktop_masked = cfg.desktop_audio
+            && au.masks.iter().any(|&(a, b)| frames_at(b) > start && frames_at(a) < start + chunk);
+        let has_desktop = cfg.desktop_audio && !desktop_masked && au.desktop.buf.has_audio_in(start, LIVE_AAC_CHUNK);
+        if !has_game && !has_mic && !has_desktop {
+            aac.push_silence(start)?;
+        } else {
+            mix_f32.fill(0.0);
+            if has_game {
+                au.game_ch.buf.mix_into(mix_f32, start, cfg.game_volume as f32 / 100.0);
+            }
+            if has_mic {
+                au.mic.buf.mix_into(mix_f32, start, cfg.mic_volume as f32 / 100.0);
+            }
+            if has_desktop {
                 au.desktop.buf.mix_into(mix_f32, start, cfg.desktop_volume as f32 / 100.0);
             }
+            for (o, &x) in mix_pcm.iter_mut().zip(mix_f32.iter()) {
+                *o = x.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+            }
+            aac.push_chunk(start, mix_pcm)?;
         }
-        for (o, &x) in mix_pcm.iter_mut().zip(mix_f32.iter()) {
-            *o = x.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-        }
-        aac.push_chunk(start, mix_pcm)?;
         let trim_to = aac.next_frame();
         au.game_ch.buf.trim_before(trim_to);
         au.desktop.buf.trim_before(trim_to);

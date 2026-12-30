@@ -235,17 +235,14 @@ unsafe fn hub_thread(rx: mpsc::Receiver<HubCmd>, wake_event: HANDLE) {
         let mut i = 0;
         while i < channels.len() {
             let ch = &mut channels[i];
-            {
+            let r = ch.client.read(&mut got, &mut ch.pool);
+            let failed = {
                 let mut read = ch.shared.read.lock().unwrap();
                 for buf in read.free.drain(..) {
                     if ch.pool.len() < MAX_POOL {
                         ch.pool.push(buf);
                     }
                 }
-            }
-            let r = ch.client.read(&mut got, &mut ch.pool);
-            let failed = {
-                let mut read = ch.shared.read.lock().unwrap();
                 if read.packets.is_empty() {
                     std::mem::swap(&mut read.packets, &mut got);
                 } else {
@@ -358,6 +355,11 @@ impl Audio {
     pub fn poll(&mut self, buf: &mut AudioBuf, t0: i64) -> Result<()> {
         let err = {
             let mut read = self.shared.read.lock().unwrap();
+            for v in self.free.drain(..) {
+                if read.free.len() < MAX_POOL {
+                    read.free.push(v);
+                }
+            }
             std::mem::swap(&mut self.scratch, &mut read.packets);
             read.error.take()
         };
@@ -368,14 +370,6 @@ impl Audio {
                 if self.free.len() < MAX_POOL {
                     stereo.clear();
                     self.free.push(stereo);
-                }
-            }
-        }
-        if !self.free.is_empty() {
-            let mut read = self.shared.read.lock().unwrap();
-            for v in self.free.drain(..) {
-                if read.free.len() < MAX_POOL {
-                    read.free.push(v);
                 }
             }
         }
@@ -603,6 +597,9 @@ pub fn current_default_id() -> String {
     unsafe { default_device().map(|d| device_id(&d)).unwrap_or_default() }
 }
 
+/// Maximum silence gap filled with zeros on QPC jump (5 s at 48 kHz).
+const MAX_GAP_FRAMES: i64 = RATE * 5;
+
 /// Buffer circular de PCM estéreo intercalado. `start` = índice de frame (desde t0) de data[0].
 #[derive(Default)]
 pub struct AudioBuf {
@@ -613,6 +610,11 @@ pub struct AudioBuf {
 impl AudioBuf {
     pub fn end(&self) -> i64 {
         self.start + (self.data.len() / 2) as i64
+    }
+
+    #[inline]
+    pub fn has_audio_in(&self, from: i64, frames: usize) -> bool {
+        !self.data.is_empty() && from < self.end() && from + frames as i64 > self.start
     }
 
     pub fn push_at(&mut self, pos: i64, samples: Option<&[i16]>, frames: usize) {
@@ -628,9 +630,15 @@ impl AudioBuf {
         let end = self.end();
         let mut skip = 0usize;
         if pos > end + RATE / 100 {
-            // Hueco (no sonaba nada): rellenar con silencio para mantener la sincronía.
-            let gap = (pos - end) as usize;
-            self.data.extend(std::iter::repeat_n(0, gap * 2));
+            let gap = pos - end;
+            if gap > MAX_GAP_FRAMES {
+                // Huge QPC jump (sleep/resume or long silence): reset window instead of allocating gigabytes of zeros.
+                self.data.clear();
+                self.start = pos;
+            } else {
+                // Hueco (no sonaba nada): rellenar con silencio para mantener la sincronía.
+                self.data.extend(std::iter::repeat_n(0, gap as usize * 2));
+            }
         } else if pos < end - RATE / 50 {
             // Vamos adelantados: descartar la parte superpuesta.
             skip = ((end - pos) as usize).min(frames);
@@ -788,5 +796,26 @@ mod tests {
         assert_eq!(buf.start, 0);
         assert!(buf.data.is_empty());
         assert_eq!(buf.data.capacity(), 0);
+    }
+
+    #[test]
+    fn push_at_huge_gap_resets_without_allocating_zeros() {
+        let mut buf = AudioBuf::default();
+        assert!(!buf.has_audio_in(0, 1024));
+        buf.push_at(100, Some(&[1, 2, 3, 4]), 2);
+        assert!(buf.has_audio_in(100, 1));
+        assert!(buf.has_audio_in(90, 11));
+        assert!(!buf.has_audio_in(102, 10));
+        assert!(!buf.has_audio_in(0, 100));
+
+        // 30-minute QPC jump (> MAX_GAP_FRAMES) must reset start cleanly without allocating huge silence.
+        let jump_pos = buf.end() + RATE * 60 * 30;
+        buf.push_at(jump_pos, Some(&[9, -9]), 1);
+        assert_eq!(buf.start, jump_pos);
+        assert_eq!(buf.end(), jump_pos + 1);
+        assert_eq!(buf.data.len(), 2);
+        assert_eq!((buf.data[0], buf.data[1]), (9, -9));
+        assert!(!buf.has_audio_in(100, 1024));
+        assert!(buf.has_audio_in(jump_pos, 1024));
     }
 }

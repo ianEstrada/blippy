@@ -75,8 +75,14 @@ impl VideoRing {
             None => {
                 let needed = self.live_bytes.checked_add(len).expect("VideoRing size overflow");
                 assert!(needed <= u32::MAX as usize, "VideoRing exceeds u32 offset limit");
-                let doubled = self.buf.len().saturating_mul(2).min(u32::MAX as usize);
-                let new_cap = doubled.max(needed);
+                let cap = self.buf.len();
+                let new_cap = if needed <= cap {
+                    // Re-linearizing alone reclaims wrap fragmentation with zero growth.
+                    cap
+                } else {
+                    let grown = cap.saturating_add((cap / 4).max(65_536)).min(u32::MAX as usize);
+                    grown.max(needed)
+                };
                 self.relinearize(new_cap);
                 self.head
             }
@@ -493,5 +499,30 @@ mod tests {
         assert_eq!(meta_all.len(), 4);
         assert_eq!(slice(&buf_all, &meta_all[0]), b"");
         assert_eq!(slice(&buf_all, &meta_all[2]), big.as_slice());
+    }
+
+    #[test]
+    fn wrap_fragmentation_relinearizes_without_growing() {
+        let mut ring = VideoRing::new(16);
+        ring.push(&[1u8; 6], 0, true);  // [0..6)
+        ring.push(&[2u8; 4], 10, true); // [6..10)
+        // Drop first GOP -> tail is 6, free spans are [0..6) (6 B) and [10..16) (6 B) = 12 B total.
+        ring.trim_before(10);
+        assert_eq!(ring.byte_len(), 4);
+        assert_eq!(ring.capacity(), 16);
+
+        // A 10-byte packet fits in total free bytes (4 + 10 = 14 <= 16), but not in either span.
+        // Re-linearizing packs [2; 4] at [0..4) and places [3; 10] at [4..14) without growing.
+        ring.push(&[3u8; 10], 20, false);
+        assert_eq!(ring.capacity(), 16);
+        assert_eq!(ring.byte_len(), 14);
+        let (buf, meta) = ring.snapshot_from(0);
+        assert_eq!(
+            collect_all(&buf, &meta),
+            vec![
+                (10, true, vec![2u8; 4]),
+                (20, false, vec![3u8; 10]),
+            ]
+        );
     }
 }

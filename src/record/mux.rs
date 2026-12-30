@@ -204,16 +204,23 @@ pub struct AacFrames {
 pub struct LiveAacRing {
     mft: IMFTransform,
     provides: bool,
+    in_sample: IMFSample,
+    in_buf: IMFMediaBuffer,
     out_sample: Option<IMFSample>,
     ring: VideoRing,
     next_frame: i64,
     /// Cola de timestamps (en 100 ns) enviados y aún no entregados por el MFT.
     pending_pts: VecDeque<i64>,
+    /// Paquete AAC-LC silencioso pre-codificado una sola vez (evita usar el MFT en silencio sostenido).
+    silent_packet: Vec<u8>,
+    /// Cantidad consecutiva de bloques de silencio enviados desde el último bloque con audio.
+    silent_streak: u8,
 }
 
 impl LiveAacRing {
     pub fn new() -> Result<Self> {
         unsafe {
+            const CHUNK_BYTES: u32 = 1024 * FRAME_BYTES as u32;
             let mft: IMFTransform = CoCreateInstance(&CLSID_AAC_MFT_ENCODER, None, CLSCTX_INPROC_SERVER)?;
             let in_type = mf::pcm_type()?;
             mft.SetInputType(0, &in_type, 0)?;
@@ -226,6 +233,9 @@ impl LiveAacRing {
             let provides = info.dwFlags
                 & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32)
                 != 0;
+            let in_buf = MFCreateMemoryBuffer(CHUNK_BYTES)?;
+            let in_sample = MFCreateSample()?;
+            in_sample.AddBuffer(&in_buf)?;
             let out_buf_size = info.cbSize.max(4096);
             let out_sample = if provides {
                 None
@@ -236,13 +246,26 @@ impl LiveAacRing {
             };
             let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
             let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+            let silent_packet = encode_aac_frames(&[0i16; 1024 * 2])
+                .ok()
+                .and_then(|f| {
+                    f.offsets
+                        .first()
+                        .zip(f.lengths.first())
+                        .map(|(&o, &l)| f.data[o as usize..(o + l) as usize].to_vec())
+                })
+                .unwrap_or_default();
             Ok(Self {
                 mft,
                 provides,
+                in_sample,
+                in_buf,
                 out_sample,
                 ring: VideoRing::new(0),
                 next_frame: 0,
                 pending_pts: VecDeque::new(),
+                silent_packet,
+                silent_streak: 0,
             })
         }
     }
@@ -252,30 +275,54 @@ impl LiveAacRing {
         self.next_frame
     }
 
+    unsafe fn feed_pcm(&mut self, start_frame: i64, pcm: &[i16]) -> Result<()> {
+        const CHUNK: usize = 1024;
+        const CHUNK_BYTES: usize = CHUNK * FRAME_BYTES;
+        let t = time_of(start_frame);
+        let d = time_of(start_frame + CHUNK as i64) - t;
+        let mut p = std::ptr::null_mut();
+        self.in_buf.Lock(&mut p, None, None)?;
+        std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, p, CHUNK_BYTES);
+        self.in_buf.Unlock()?;
+        self.in_buf.SetCurrentLength(CHUNK_BYTES as u32)?;
+        self.in_sample.SetSampleTime(t)?;
+        self.in_sample.SetSampleDuration(d)?;
+        match self.mft.ProcessInput(0, &self.in_sample, 0) {
+            Ok(()) => {}
+            Err(e) if e.code() == MF_E_NOTACCEPTING => {
+                self.drain()?;
+                self.mft.ProcessInput(0, &self.in_sample, 0)?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+        self.pending_pts.push_back(t);
+        self.next_frame = start_frame + CHUNK as i64;
+        self.drain()?;
+        Ok(())
+    }
+
     /// Codifica exactamente un bloque de 1024 frames estéreo (`pcm.len() == 2048`).
     pub fn push_chunk(&mut self, start_frame: i64, pcm: &[i16]) -> Result<()> {
         const CHUNK: usize = 1024;
         if pcm.len() != CHUNK * 2 {
             return Ok(());
         }
-        unsafe {
-            let bytes = std::slice::from_raw_parts(pcm.as_ptr() as *const u8, CHUNK * FRAME_BYTES);
-            let t = time_of(start_frame);
-            let d = time_of(start_frame + CHUNK as i64) - t;
-            let sample = mf::sample(bytes, t, d)?;
-            match self.mft.ProcessInput(0, &sample, 0) {
-                Ok(()) => {}
-                Err(e) if e.code() == MF_E_NOTACCEPTING => {
-                    self.drain()?;
-                    self.mft.ProcessInput(0, &sample, 0)?;
-                }
-                Err(e) => return Err(e.into()),
-            }
-            self.pending_pts.push_back(t);
-            self.next_frame = start_frame + CHUNK as i64;
-            self.drain()?;
+        self.silent_streak = 0;
+        unsafe { self.feed_pcm(start_frame, pcm) }
+    }
+
+    /// Inserta un bloque silencioso de 1024 frames; tras vaciar el filtro MDCT (3 bloques),
+    /// reutiliza el paquete AAC pre-codificado sin invocar al MFT.
+    pub fn push_silence(&mut self, start_frame: i64) -> Result<()> {
+        const CHUNK: i64 = 1024;
+        if !self.silent_packet.is_empty() && self.silent_streak >= 3 {
+            self.ring.push(&self.silent_packet, time_of(start_frame), true);
+            self.next_frame = start_frame + CHUNK;
+            return Ok(());
         }
-        Ok(())
+        self.silent_streak = self.silent_streak.saturating_add(1);
+        static ZEROS: [i16; 1024 * 2] = [0i16; 1024 * 2];
+        unsafe { self.feed_pcm(start_frame, &ZEROS) }
     }
 
     unsafe fn drain(&mut self) -> Result<()> {
@@ -304,15 +351,23 @@ impl LiveAacRing {
             match r {
                 Ok(()) => {
                     if let Some(s) = sample {
-                        let bytes = mf::sample_bytes(&s)?;
                         let pts = self
                             .pending_pts
                             .pop_front()
                             .or_else(|| s.GetSampleTime().ok())
                             .unwrap_or(time_of(self.next_frame));
-                        if !bytes.is_empty() {
-                            self.ring.push(&bytes, pts, true);
+                        let b = if s.GetBufferCount().unwrap_or(0) == 1 {
+                            s.GetBufferByIndex(0)?
+                        } else {
+                            s.ConvertToContiguousBuffer()?
+                        };
+                        let mut p = std::ptr::null_mut();
+                        let mut len = 0u32;
+                        b.Lock(&mut p, None, Some(&mut len))?;
+                        if len > 0 && !p.is_null() {
+                            self.ring.push(std::slice::from_raw_parts(p, len as usize), pts, true);
                         }
+                        let _ = b.Unlock();
                     }
                 }
                 Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
@@ -334,24 +389,32 @@ impl LiveAacRing {
         let chunk_hns = time_of(1024).max(1);
         let gap_chunks = ((first.pts - from_pts).max(0) / chunk_hns) as usize;
         // If audio started mid-session after video `base`, prepend silent AAC-LC frames to keep exact A/V sync.
-        let silence = (gap_chunks > 0)
-            .then(|| {
-                let _mf = Mf::init();
-                encode_aac_frames(&[0i16; 1024 * 2]).ok()
-            })
-            .flatten()
-            .and_then(|f| {
-                f.offsets
-                    .first()
-                    .zip(f.lengths.first())
-                    .map(|(&o, &l)| f.data[o as usize..(o + l) as usize].to_vec())
-            });
+        let owned_silence;
+        let silence: Option<&[u8]> = if gap_chunks > 0 {
+            if !self.silent_packet.is_empty() {
+                Some(&self.silent_packet)
+            } else {
+                owned_silence = {
+                    let _mf = Mf::init();
+                    encode_aac_frames(&[0i16; 1024 * 2]).ok()
+                }
+                .and_then(|f| {
+                    f.offsets
+                        .first()
+                        .zip(f.lengths.first())
+                        .map(|(&o, &l)| f.data[o as usize..(o + l) as usize].to_vec())
+                });
+                owned_silence.as_deref()
+            }
+        } else {
+            None
+        };
         let pad = if silence.is_some() { gap_chunks } else { 0 };
-        let pad_bytes = silence.as_ref().map_or(0, |s| s.len() * pad);
+        let pad_bytes = silence.map_or(0, |s| s.len() * pad);
         let mut data = Vec::with_capacity(pad_bytes + raw_data.len());
         let mut offsets = Vec::with_capacity(pad + meta.len());
         let mut lengths = Vec::with_capacity(pad + meta.len());
-        if let Some(s) = silence.as_ref() {
+        if let Some(s) = silence {
             for _ in 0..pad {
                 offsets.push(data.len() as u64);
                 lengths.push(s.len() as u64);
@@ -369,11 +432,13 @@ impl LiveAacRing {
 
     pub fn reset_cursor(&mut self, next_frame: i64) {
         self.next_frame = next_frame;
+        self.silent_streak = 0;
     }
 
     pub fn clear_and_release(&mut self) {
         self.ring.clear_and_release();
         self.pending_pts.clear();
+        self.silent_streak = 0;
     }
 }
 
@@ -1245,5 +1310,36 @@ mod tests {
                 std::str::from_utf8(box_name).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn live_aac_ring_reuses_sample_and_silence_fast_path() {
+        use super::{LiveAacRing, Mf};
+        let _mf = Mf::init();
+        let mut ring = LiveAacRing::new().expect("LiveAacRing::new failed");
+        assert!(!ring.silent_packet.is_empty(), "expected pre-encoded silent AAC packet");
+
+        // Push 6 alternating active tone chunks (reuses in_sample + in_buf every time).
+        let mut tone = [0i16; 1024 * 2];
+        for i in 0..1024 {
+            let v = if (i / 16) % 2 == 0 { 4000i16 } else { -4000i16 };
+            tone[i * 2] = v;
+            tone[i * 2 + 1] = -v;
+        }
+        let mut frame = 0i64;
+        for _ in 0..6 {
+            ring.push_chunk(frame, &tone).expect("push_chunk failed");
+            frame += 1024;
+        }
+        // Push 8 silent chunks: first 3 flush MDCT via MFT, next 5 use silent_packet fast-path.
+        for _ in 0..8 {
+            ring.push_silence(frame).expect("push_silence failed");
+            frame += 1024;
+        }
+        assert!(ring.silent_streak >= 3);
+        let snap = ring.snapshot_from(0);
+        assert!(snap.offsets.len() >= 10, "expected >=10 AAC frames, got {}", snap.offsets.len());
+        assert_eq!(snap.offsets.len(), snap.lengths.len());
+        assert!(snap.lengths.iter().all(|&l| l > 0));
     }
 }
