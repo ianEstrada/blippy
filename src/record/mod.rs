@@ -10,6 +10,7 @@ pub mod game;
 mod hdr;
 pub mod mem;
 mod mux;
+pub mod qoa;
 pub mod ring;
 mod screen;
 pub mod recorder;

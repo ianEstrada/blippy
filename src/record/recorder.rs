@@ -25,6 +25,7 @@ use super::clock::{now_100ns, Timer};
 use super::convert::Converter;
 use super::encoder::{Device, Encoder};
 use super::mem;
+use super::qoa::{self, QoaRing};
 use super::ring::VideoRing;
 use super::{game, mux};
 use crate::i18n::tr;
@@ -334,8 +335,8 @@ const AIM_EVERY: i64 = 2_500_000;
 /// Cada cuánto se verifica el estado de fuentes de audio si no cambió juego ni config (300 ms).
 const AU_SYNC_EVERY: i64 = 3_000_000;
 
-/// Tamaño del bloque AAC en frames estéreo (~21.3 ms a 48 kHz).
-const LIVE_AAC_CHUNK: usize = 1024;
+/// Tamaño del bloque QOA en frames estéreo (51 * 20 = 1020 frames ≈ 21.25 ms a 48 kHz).
+const LIVE_QOA_CHUNK: usize = qoa::QOA_CHUNK_FRAMES;
 
 /// Cuánto después de empezar a convertir un monitor se controla la imagen para el log (100 ns).
 const PROBE_AFTER: i64 = 20_000_000;
@@ -438,19 +439,9 @@ fn session(
     // Cuándo controlar la imagen del monitor actual (una vez por cada `Converter`).
     let mut probe_at: Option<i64> = None;
     au.sync(cfg, 0);
-    let mut live_aac: Option<mux::LiveAacRing> = if cfg.audio_on() {
-        match mux::LiveAacRing::new() {
-            Ok(a) => Some(a),
-            Err(e) => {
-                log(&format!("AAC en vivo no disponible ({e}): se usa buffer PCM compacto"));
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let mut live_pcm = [0i16; LIVE_AAC_CHUNK * 2];
-    let mut live_f32 = [0f32; LIVE_AAC_CHUNK * 2];
+    let mut live_qoa: Option<QoaRing> = cfg.audio_on().then(QoaRing::new);
+    let mut live_pcm = [0i16; LIVE_QOA_CHUNK * 2];
+    let mut live_f32 = [0f32; LIVE_QOA_CHUNK * 2];
     let mut next_frame = 0i64;
     let mut last_encoded_pts = -VFR_HEARTBEAT;
     let mut prev_visible: Option<bool> = None;
@@ -471,7 +462,7 @@ fn session(
                 Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => return Ok(End::Stop),
                 Ok(Cmd::Save) => {
                     let now = now_100ns() - t0;
-                    if save_clip(cfg, &ring, &enc, &au, live_aac.as_ref(), now, frame_dur, notify) {
+                    if save_clip(cfg, &ring, &enc, &au, live_qoa.as_ref(), now, frame_dur, notify) {
                         if cfg.sound_on_save {
                             sound::play_saved();
                             au.masks.push((now, now + sound::SAVED_LEN + SOUND_LATENCY));
@@ -485,15 +476,14 @@ fn session(
                     cap.set_cursor(cfg.cursor_on());
                     need_au_sync = true;
                     if !cfg.audio_on() {
-                        if let Some(a) = live_aac.as_mut() {
-                            a.clear_and_release();
+                        if let Some(q) = live_qoa.as_mut() {
+                            q.clear_and_release();
                         }
-                        live_aac = None;
-                    } else if !audio_was_on && live_aac.is_none() {
-                        live_aac = mux::LiveAacRing::new().ok();
-                        if let Some(a) = live_aac.as_mut() {
-                            a.reset_cursor(frames_at(now_100ns() - t0));
-                        }
+                        live_qoa = None;
+                    } else if !audio_was_on && live_qoa.is_none() {
+                        let mut q = QoaRing::new();
+                        q.reset_cursor(frames_at(now_100ns() - t0));
+                        live_qoa = Some(q);
                     }
                 }
                 Err(TryRecvError::Empty) => break,
@@ -515,8 +505,8 @@ fn session(
             let since = *no_game_since.get_or_insert(now);
             if should_idle(cfg.capture_mode, has_game, now - since, IDLE_GRACE) {
                 ring.clear_and_release();
-                if let Some(a) = live_aac.as_mut() {
-                    a.clear_and_release();
+                if let Some(q) = live_qoa.as_mut() {
+                    q.clear_and_release();
                 }
                 au.game_ch.buf.clear_and_release();
                 au.desktop.buf.clear_and_release();
@@ -598,11 +588,8 @@ fn session(
         au.game_ch.poll(t0);
         au.desktop.poll(t0);
         au.mic.poll(t0);
-        if let Some(aac) = live_aac.as_mut() {
-            if let Err(e) = pump_live_aac(cfg, &mut au, aac, now, &mut live_f32, &mut live_pcm) {
-                log(&format!("error en AAC en vivo ({e}): se cambia a buffer PCM compacto"));
-                live_aac = None;
-            }
+        if let Some(qoa_ring) = live_qoa.as_mut() {
+            pump_live_qoa(cfg, &mut au, qoa_ring, now, &mut live_f32, &mut live_pcm);
         }
 
         cap.check(enc.poll_into(&mut ring))?;
@@ -677,9 +664,9 @@ fn session(
         ring.trim_before(now - keep);
         let a_min_pts = now - keep - 20_000_000;
         let a_min = frames_at(a_min_pts);
-        if let Some(aac) = live_aac.as_mut() {
-            aac.trim_before(a_min_pts);
-            let max_pcm_frames = (frames_at(now) - aac.next_frame()).max(LIVE_AAC_CHUNK as i64 * 4) as usize;
+        if let Some(qoa_ring) = live_qoa.as_mut() {
+            qoa_ring.trim_before(a_min_pts);
+            let max_pcm_frames = (frames_at(now) - qoa_ring.next_frame()).max(LIVE_QOA_CHUNK as i64 * 4) as usize;
             au.game_ch.buf.shrink_excess(max_pcm_frames);
             au.desktop.buf.shrink_excess(max_pcm_frames);
             au.mic.buf.shrink_excess(max_pcm_frames);
@@ -764,32 +751,32 @@ fn feed(enc: &mut Encoder, conv: &mut Converter, cap: &Capture, frame_dur: i64, 
     Ok(())
 }
 
-/// Drena bloques alineados de 1024 frames (~21.3 ms) desde los buffers PCM hacia AAC en vivo
-/// y recorta de inmediato el PCM crudo para mantener la RAM mínima (< 0.1 MB en vez de 35-48 MB).
-fn pump_live_aac(
+/// Drena bloques alineados de 1020 frames (~21.25 ms) desde los buffers PCM hacia QOA en Rust puro
+/// (0 COM / 0 DLLs / ~2.39 MB por 60 s) y recorta de inmediato el PCM crudo.
+fn pump_live_qoa(
     cfg: &Config,
     au: &mut AudioState,
-    aac: &mut mux::LiveAacRing,
+    qoa_ring: &mut QoaRing,
     now_hns: i64,
-    mix_f32: &mut [f32; LIVE_AAC_CHUNK * 2],
-    mix_pcm: &mut [i16; LIVE_AAC_CHUNK * 2],
-) -> Result<()> {
-    let chunk = LIVE_AAC_CHUNK as i64;
+    mix_f32: &mut [f32; LIVE_QOA_CHUNK * 2],
+    mix_pcm: &mut [i16; LIVE_QOA_CHUNK * 2],
+) {
+    let chunk = LIVE_QOA_CHUNK as i64;
     // Dejar un pequeño margen (40 ms) para permitir que los 3 canales WASAPI entreguen su paquete.
     let safe_end = frames_at((now_hns - 400_000).max(0));
-    // Batch 4 chunks (~85 ms) per drain to cut MFT bursts by 4x (< 32 KB PCM).
-    if safe_end - aac.next_frame() < chunk * 4 {
-        return Ok(());
+    // Batch 4 chunks (~85 ms) per pass (< 32 KB PCM).
+    if safe_end - qoa_ring.next_frame() < chunk * 4 {
+        return;
     }
-    while aac.next_frame() + chunk <= safe_end {
-        let start = aac.next_frame();
-        let has_game = cfg.game_audio && au.game_ch.buf.has_audio_in(start, LIVE_AAC_CHUNK);
-        let has_mic = cfg.mic_audio && au.mic.buf.has_audio_in(start, LIVE_AAC_CHUNK);
+    while qoa_ring.next_frame() + chunk <= safe_end {
+        let start = qoa_ring.next_frame();
+        let has_game = cfg.game_audio && au.game_ch.buf.has_audio_in(start, LIVE_QOA_CHUNK);
+        let has_mic = cfg.mic_audio && au.mic.buf.has_audio_in(start, LIVE_QOA_CHUNK);
         let desktop_masked = cfg.desktop_audio
             && au.masks.iter().any(|&(a, b)| frames_at(b) > start && frames_at(a) < start + chunk);
-        let has_desktop = cfg.desktop_audio && !desktop_masked && au.desktop.buf.has_audio_in(start, LIVE_AAC_CHUNK);
+        let has_desktop = cfg.desktop_audio && !desktop_masked && au.desktop.buf.has_audio_in(start, LIVE_QOA_CHUNK);
         if !has_game && !has_mic && !has_desktop {
-            aac.push_silence(start)?;
+            qoa_ring.push_silence(start);
         } else {
             mix_f32.fill(0.0);
             if has_game {
@@ -804,14 +791,13 @@ fn pump_live_aac(
             for (o, &x) in mix_pcm.iter_mut().zip(mix_f32.iter()) {
                 *o = x.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
             }
-            aac.push_chunk(start, mix_pcm)?;
+            qoa_ring.push_chunk(start, mix_pcm);
         }
-        let trim_to = aac.next_frame();
+        let trim_to = qoa_ring.next_frame();
         au.game_ch.buf.trim_before(trim_to);
         au.desktop.buf.trim_before(trim_to);
         au.mic.buf.trim_before(trim_to);
     }
-    Ok(())
 }
 
 /// Arma el trabajo de guardado y lo lanza en otro hilo. Devuelve false si no había nada que guardar.
@@ -821,7 +807,7 @@ fn save_clip(
     ring: &VideoRing,
     enc: &Encoder,
     au: &AudioState,
-    live_aac: Option<&mux::LiveAacRing>,
+    live_qoa: Option<&QoaRing>,
     now: i64,
     frame_dur: i64,
     notify: &Notify,
@@ -846,12 +832,12 @@ fn save_clip(
         video_meta.len() as f64 / secs,
         video_meta.iter().filter(|p| p.key).count()
     ));
-    let (aac_preencoded, audio) = if !cfg.audio_on() {
+    let (qoa_audio, audio) = if !cfg.audio_on() {
         (None, None)
-    } else if let Some(aac) = live_aac {
-        let frames = aac.snapshot_from(base);
-        if !frames.offsets.is_empty() {
-            (Some(frames), None)
+    } else if let Some(qoa_ring) = live_qoa {
+        let snap = qoa_ring.snapshot_from(base);
+        if !snap.meta.is_empty() {
+            (Some(snap), None)
         } else {
             (None, None)
         }
@@ -890,7 +876,7 @@ fn save_clip(
         path = dir.join(format!("Blippy_{stamp}_{i}.mp4"));
         i += 1;
     }
-    let job = mux::Job { path, video_type, video_data, video_meta, base, frame_dur, aac_preencoded, audio };
+    let job = mux::Job { path, video_type, video_data, video_meta, base, frame_dur, qoa_audio, audio };
     let notify = notify.clone();
     std::thread::spawn(move || match mux::write(job) {
         Ok(p) => {

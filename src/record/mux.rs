@@ -2,7 +2,6 @@
 //! con fallback automático al Sink Writer de Media Foundation.
 //! El video se copia tal cual (sin recodificar); el audio PCM se comprime a AAC.
 
-use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -14,7 +13,8 @@ use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 use super::audio::AudioBuf;
-use super::ring::{self, PacketMeta, VideoRing};
+use super::qoa::{self, QoaSnapshot, QOA_CHUNK_FRAMES};
+use super::ring::{self, PacketMeta};
 use crate::mf::{self, frames_at, time_of, Mf, FRAME_BYTES};
 
 /// Standard Media Foundation CLSID for the AAC encoder MFT (`CLSID_AACMFTEncoder`).
@@ -199,259 +199,187 @@ pub struct AacFrames {
     pub lengths: Vec<u64>,
 }
 
-/// Codificador AAC-LC en vivo: comprime audio mezclado de 1024 frames (~21.3 ms) al vuelo
-/// dentro de un `VideoRing` compacto (~1.44 MB para 60 s en vez de 35-48 MB de PCM).
-pub struct LiveAacRing {
-    mft: IMFTransform,
-    provides: bool,
-    in_sample: IMFSample,
-    in_buf: IMFMediaBuffer,
-    out_sample: Option<IMFSample>,
-    ring: VideoRing,
-    next_frame: i64,
-    /// Cola de timestamps (en 100 ns) enviados y aún no entregados por el MFT.
-    pending_pts: VecDeque<i64>,
-    /// Paquete AAC-LC silencioso pre-codificado una sola vez (evita usar el MFT en silencio sostenido).
-    silent_packet: Vec<u8>,
-    /// Cantidad consecutiva de bloques de silencio enviados desde el último bloque con audio.
-    silent_streak: u8,
-}
+/// RAII wrapper that shuts down the AAC MFT cleanly when streaming save finishes.
+struct MftGuard(IMFTransform);
 
-impl LiveAacRing {
-    pub fn new() -> Result<Self> {
-        unsafe {
-            const CHUNK_BYTES: u32 = 1024 * FRAME_BYTES as u32;
-            let mft: IMFTransform = CoCreateInstance(&CLSID_AAC_MFT_ENCODER, None, CLSCTX_INPROC_SERVER)?;
-            let in_type = mf::pcm_type()?;
-            mft.SetInputType(0, &in_type, 0)?;
-
-            let out_type = mf::aac_type()?;
-            out_type.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
-            mft.SetOutputType(0, &out_type, 0)?;
-
-            let info = mft.GetOutputStreamInfo(0)?;
-            let provides = info.dwFlags
-                & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32)
-                != 0;
-            let in_buf = MFCreateMemoryBuffer(CHUNK_BYTES)?;
-            let in_sample = MFCreateSample()?;
-            in_sample.AddBuffer(&in_buf)?;
-            let out_buf_size = info.cbSize.max(4096);
-            let out_sample = if provides {
-                None
-            } else {
-                let s = MFCreateSample()?;
-                s.AddBuffer(&MFCreateMemoryBuffer(out_buf_size)?)?;
-                Some(s)
-            };
-            let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
-            let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-            let silent_packet = encode_aac_frames(&[0i16; 1024 * 2])
-                .ok()
-                .and_then(|f| {
-                    f.offsets
-                        .first()
-                        .zip(f.lengths.first())
-                        .map(|(&o, &l)| f.data[o as usize..(o + l) as usize].to_vec())
-                })
-                .unwrap_or_default();
-            Ok(Self {
-                mft,
-                provides,
-                in_sample,
-                in_buf,
-                out_sample,
-                ring: VideoRing::new(0),
-                next_frame: 0,
-                pending_pts: VecDeque::new(),
-                silent_packet,
-                silent_streak: 0,
-            })
-        }
-    }
-
-    /// Primer frame PCM aún no codificado (100 ns -> frames a 48 kHz).
-    pub fn next_frame(&self) -> i64 {
-        self.next_frame
-    }
-
-    unsafe fn feed_pcm(&mut self, start_frame: i64, pcm: &[i16]) -> Result<()> {
-        const CHUNK: usize = 1024;
-        const CHUNK_BYTES: usize = CHUNK * FRAME_BYTES;
-        let t = time_of(start_frame);
-        let d = time_of(start_frame + CHUNK as i64) - t;
-        let mut p = std::ptr::null_mut();
-        self.in_buf.Lock(&mut p, None, None)?;
-        std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, p, CHUNK_BYTES);
-        self.in_buf.Unlock()?;
-        self.in_buf.SetCurrentLength(CHUNK_BYTES as u32)?;
-        self.in_sample.SetSampleTime(t)?;
-        self.in_sample.SetSampleDuration(d)?;
-        match self.mft.ProcessInput(0, &self.in_sample, 0) {
-            Ok(()) => {}
-            Err(e) if e.code() == MF_E_NOTACCEPTING => {
-                self.drain()?;
-                self.mft.ProcessInput(0, &self.in_sample, 0)?;
-            }
-            Err(e) => return Err(e.into()),
-        }
-        self.pending_pts.push_back(t);
-        self.next_frame = start_frame + CHUNK as i64;
-        self.drain()?;
-        Ok(())
-    }
-
-    /// Codifica exactamente un bloque de 1024 frames estéreo (`pcm.len() == 2048`).
-    pub fn push_chunk(&mut self, start_frame: i64, pcm: &[i16]) -> Result<()> {
-        const CHUNK: usize = 1024;
-        if pcm.len() != CHUNK * 2 {
-            return Ok(());
-        }
-        self.silent_streak = 0;
-        unsafe { self.feed_pcm(start_frame, pcm) }
-    }
-
-    /// Inserta un bloque silencioso de 1024 frames; tras vaciar el filtro MDCT (3 bloques),
-    /// reutiliza el paquete AAC pre-codificado sin invocar al MFT.
-    pub fn push_silence(&mut self, start_frame: i64) -> Result<()> {
-        const CHUNK: i64 = 1024;
-        if !self.silent_packet.is_empty() && self.silent_streak >= 3 {
-            self.ring.push(&self.silent_packet, time_of(start_frame), true);
-            self.next_frame = start_frame + CHUNK;
-            return Ok(());
-        }
-        self.silent_streak = self.silent_streak.saturating_add(1);
-        static ZEROS: [i16; 1024 * 2] = [0i16; 1024 * 2];
-        unsafe { self.feed_pcm(start_frame, &ZEROS) }
-    }
-
-    unsafe fn drain(&mut self) -> Result<()> {
-        loop {
-            let own = if self.provides {
-                None
-            } else if let Some(s) = &self.out_sample {
-                let _ = s.DeleteAllItems();
-                if let Ok(mb) = s.GetBufferByIndex(0) {
-                    let _ = mb.SetCurrentLength(0);
-                }
-                Some(s.clone())
-            } else {
-                None
-            };
-            let mut buf = [MFT_OUTPUT_DATA_BUFFER {
-                dwStreamID: 0,
-                pSample: ManuallyDrop::new(own),
-                dwStatus: 0,
-                pEvents: ManuallyDrop::new(None),
-            }];
-            let mut status = 0u32;
-            let r = self.mft.ProcessOutput(0, &mut buf, &mut status);
-            let sample = ManuallyDrop::take(&mut buf[0].pSample);
-            drop(ManuallyDrop::take(&mut buf[0].pEvents));
-            match r {
-                Ok(()) => {
-                    if let Some(s) = sample {
-                        let pts = self
-                            .pending_pts
-                            .pop_front()
-                            .or_else(|| s.GetSampleTime().ok())
-                            .unwrap_or(time_of(self.next_frame));
-                        let b = if s.GetBufferCount().unwrap_or(0) == 1 {
-                            s.GetBufferByIndex(0)?
-                        } else {
-                            s.ConvertToContiguousBuffer()?
-                        };
-                        let mut p = std::ptr::null_mut();
-                        let mut len = 0u32;
-                        b.Lock(&mut p, None, Some(&mut len))?;
-                        if len > 0 && !p.is_null() {
-                            self.ring.push(std::slice::from_raw_parts(p, len as usize), pts, true);
-                        }
-                        let _ = b.Unlock();
-                    }
-                }
-                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(())
-    }
-
-    pub fn trim_before(&mut self, cutoff_pts: i64) {
-        self.ring.trim_before(cutoff_pts);
-    }
-
-    pub fn snapshot_from(&self, from_pts: i64) -> AacFrames {
-        let (raw_data, meta) = self.ring.snapshot_from(from_pts);
-        let Some(first) = meta.first() else {
-            return AacFrames { data: Vec::new(), offsets: Vec::new(), lengths: Vec::new() };
-        };
-        let chunk_hns = time_of(1024).max(1);
-        let gap_chunks = ((first.pts - from_pts).max(0) / chunk_hns) as usize;
-        // If audio started mid-session after video `base`, prepend silent AAC-LC frames to keep exact A/V sync.
-        let owned_silence;
-        let silence: Option<&[u8]> = if gap_chunks > 0 {
-            if !self.silent_packet.is_empty() {
-                Some(&self.silent_packet)
-            } else {
-                owned_silence = {
-                    let _mf = Mf::init();
-                    encode_aac_frames(&[0i16; 1024 * 2]).ok()
-                }
-                .and_then(|f| {
-                    f.offsets
-                        .first()
-                        .zip(f.lengths.first())
-                        .map(|(&o, &l)| f.data[o as usize..(o + l) as usize].to_vec())
-                });
-                owned_silence.as_deref()
-            }
-        } else {
-            None
-        };
-        let pad = if silence.is_some() { gap_chunks } else { 0 };
-        let pad_bytes = silence.map_or(0, |s| s.len() * pad);
-        let mut data = Vec::with_capacity(pad_bytes + raw_data.len());
-        let mut offsets = Vec::with_capacity(pad + meta.len());
-        let mut lengths = Vec::with_capacity(pad + meta.len());
-        if let Some(s) = silence {
-            for _ in 0..pad {
-                offsets.push(data.len() as u64);
-                lengths.push(s.len() as u64);
-                data.extend_from_slice(s);
-            }
-        }
-        let base_off = data.len() as u64;
-        data.extend_from_slice(&raw_data);
-        for m in meta {
-            offsets.push(base_off + m.offset as u64);
-            lengths.push(m.len as u64);
-        }
-        AacFrames { data, offsets, lengths }
-    }
-
-    pub fn reset_cursor(&mut self, next_frame: i64) {
-        self.next_frame = next_frame;
-        self.silent_streak = 0;
-    }
-
-    pub fn clear_and_release(&mut self) {
-        self.ring.clear_and_release();
-        self.pending_pts.clear();
-        self.silent_streak = 0;
-    }
-}
-
-impl Drop for LiveAacRing {
+impl Drop for MftGuard {
     fn drop(&mut self) {
         unsafe {
-            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
-            if let Ok(sd) = self.mft.cast::<IMFShutdown>() {
+            let _ = self.0.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            let _ = self.0.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+            if let Ok(sd) = self.0.cast::<IMFShutdown>() {
                 let _ = sd.Shutdown();
             }
         }
     }
+}
+
+/// Streams a compressed `QoaSnapshot` straight through `CLSID_AAC_MFT_ENCODER` on the save thread
+/// using fixed stack buffers (~8 KB) so saving a clip never expands 60 s of PCM into RAM.
+fn encode_qoa_to_aac(snap: &QoaSnapshot) -> Result<AacFrames> {
+    let Some(first) = snap.meta.first() else {
+        return Ok(AacFrames { data: Vec::new(), offsets: Vec::new(), lengths: Vec::new() });
+    };
+
+    unsafe {
+        const AAC_CHUNK: usize = 1024;
+        const AAC_BYTES: usize = AAC_CHUNK * FRAME_BYTES;
+        let mft: IMFTransform = CoCreateInstance(&CLSID_AAC_MFT_ENCODER, None, CLSCTX_INPROC_SERVER)?;
+        let _guard = MftGuard(mft.clone());
+
+        let in_type = mf::pcm_type()?;
+        mft.SetInputType(0, &in_type, 0)?;
+
+        let out_type = mf::aac_type()?;
+        // Payload type 0 = raw AAC-LC frames (no ADTS header), matching MP4 esds/mdat.
+        out_type.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+        mft.SetOutputType(0, &out_type, 0)?;
+
+        let info = mft.GetOutputStreamInfo(0)?;
+        let provides = info.dwFlags
+            & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32)
+            != 0;
+        let in_buf = MFCreateMemoryBuffer(AAC_BYTES as u32)?;
+        let in_sample = MFCreateSample()?;
+        in_sample.AddBuffer(&in_buf)?;
+        let out_buf_size = info.cbSize.max(4096);
+        let out_sample = if provides {
+            None
+        } else {
+            let s = MFCreateSample()?;
+            s.AddBuffer(&MFCreateMemoryBuffer(out_buf_size)?)?;
+            Some(s)
+        };
+
+        let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+        let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+
+        let mut frames = AacFrames { data: Vec::new(), offsets: Vec::new(), lengths: Vec::new() };
+        let mut acc = [0i16; AAC_CHUNK * 2];
+        let mut acc_frames = 0usize;
+        let mut out_frame = 0i64;
+        let mut decoded = [0i16; QOA_CHUNK_FRAMES * 2];
+
+        let mut submit_acc = |pcm: &[i16; AAC_CHUNK * 2], start_frame: i64| -> Result<()> {
+            let t = time_of(start_frame);
+            let d = time_of(start_frame + AAC_CHUNK as i64) - t;
+            let mut p = std::ptr::null_mut();
+            in_buf.Lock(&mut p, None, None)?;
+            std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, p, AAC_BYTES);
+            in_buf.Unlock()?;
+            in_buf.SetCurrentLength(AAC_BYTES as u32)?;
+            in_sample.SetSampleTime(t)?;
+            in_sample.SetSampleDuration(d)?;
+            match mft.ProcessInput(0, &in_sample, 0) {
+                Ok(()) => {}
+                Err(e) if e.code() == MF_E_NOTACCEPTING => {
+                    drain_aac_output_zero_alloc(&mft, provides, out_sample.as_ref(), &mut frames)?;
+                    mft.ProcessInput(0, &in_sample, 0)?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+            drain_aac_output_zero_alloc(&mft, provides, out_sample.as_ref(), &mut frames)
+        };
+
+        // Prepend leading silence if audio started mid-session after video `base`.
+        let mut gap_frames = frames_at((first.pts - snap.from_pts).max(0)).max(0) as usize;
+        while gap_frames > 0 {
+            let take = gap_frames.min(AAC_CHUNK - acc_frames);
+            acc[acc_frames * 2..(acc_frames + take) * 2].fill(0);
+            acc_frames += take;
+            gap_frames -= take;
+            if acc_frames == AAC_CHUNK {
+                submit_acc(&acc, out_frame)?;
+                out_frame += AAC_CHUNK as i64;
+                acc_frames = 0;
+            }
+        }
+
+        // Stream each QOA chunk into the 1024-frame AAC accumulator.
+        for m in &snap.meta {
+            qoa::decode_stereo_chunk(snap.chunk_slice(m), &mut decoded);
+            let mut src_off = 0usize;
+            while src_off < QOA_CHUNK_FRAMES {
+                let take = (QOA_CHUNK_FRAMES - src_off).min(AAC_CHUNK - acc_frames);
+                acc[acc_frames * 2..(acc_frames + take) * 2]
+                    .copy_from_slice(&decoded[src_off * 2..(src_off + take) * 2]);
+                acc_frames += take;
+                src_off += take;
+                if acc_frames == AAC_CHUNK {
+                    submit_acc(&acc, out_frame)?;
+                    out_frame += AAC_CHUNK as i64;
+                    acc_frames = 0;
+                }
+            }
+        }
+
+        if acc_frames > 0 {
+            acc[acc_frames * 2..].fill(0);
+            submit_acc(&acc, out_frame)?;
+        }
+
+        let _ = mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+        drain_aac_output_zero_alloc(&mft, provides, out_sample.as_ref(), &mut frames)?;
+
+        if frames.offsets.is_empty() && !snap.meta.is_empty() {
+            bail!("AAC encoder produced 0 frames for {} QOA chunks", snap.meta.len());
+        }
+        Ok(frames)
+    }
+}
+
+unsafe fn drain_aac_output_zero_alloc(
+    mft: &IMFTransform,
+    provides: bool,
+    out_sample: Option<&IMFSample>,
+    frames: &mut AacFrames,
+) -> Result<()> {
+    loop {
+        let own = if provides {
+            None
+        } else if let Some(s) = out_sample {
+            let _ = s.DeleteAllItems();
+            if let Ok(mb) = s.GetBufferByIndex(0) {
+                let _ = mb.SetCurrentLength(0);
+            }
+            Some(s.clone())
+        } else {
+            None
+        };
+        let mut buf = [MFT_OUTPUT_DATA_BUFFER {
+            dwStreamID: 0,
+            pSample: ManuallyDrop::new(own),
+            dwStatus: 0,
+            pEvents: ManuallyDrop::new(None),
+        }];
+        let mut status = 0u32;
+        let r = mft.ProcessOutput(0, &mut buf, &mut status);
+        let sample = ManuallyDrop::take(&mut buf[0].pSample);
+        drop(ManuallyDrop::take(&mut buf[0].pEvents));
+        match r {
+            Ok(()) => {
+                if let Some(s) = sample {
+                    let b = if s.GetBufferCount().unwrap_or(0) == 1 {
+                        s.GetBufferByIndex(0)?
+                    } else {
+                        s.ConvertToContiguousBuffer()?
+                    };
+                    let mut p = std::ptr::null_mut();
+                    let mut len = 0u32;
+                    b.Lock(&mut p, None, Some(&mut len))?;
+                    if len > 0 && !p.is_null() {
+                        frames.offsets.push(frames.data.len() as u64);
+                        frames.lengths.push(len as u64);
+                        frames.data.extend_from_slice(std::slice::from_raw_parts(p, len as usize));
+                    }
+                    let _ = b.Unlock();
+                }
+            }
+            Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 
 enum BloodAttempt {
@@ -477,9 +405,9 @@ pub struct Job {
     pub video_meta: Vec<PacketMeta>,
     pub base: i64,
     pub frame_dur: i64,
-    /// Audio pre-codificado en AAC en vivo (ruta ultra-baja RAM).
-    pub aac_preencoded: Option<AacFrames>,
-    /// Fallback PCM cuando el codificador AAC en vivo no está disponible.
+    /// Audio QOA comprimido en Rust puro (se decodifica y pasa a AAC en streaming al guardar).
+    pub qoa_audio: Option<QoaSnapshot>,
+    /// Fallback PCM cuando el ring QOA no está activo.
     pub audio: Option<AudioMix>,
 }
 
@@ -529,12 +457,27 @@ pub fn mix_audio(spec: &AudioMix) -> Vec<i16> {
 }
 
 pub fn write(job: Job) -> Result<PathBuf> {
-    let audio = if job.aac_preencoded.is_none() {
+    let pre_aac: Option<AacFrames> = if let Some(ref qoa) = job.qoa_audio {
+        let mf = Mf::init();
+        let res = encode_qoa_to_aac(qoa);
+        drop(mf);
+        match res {
+            Ok(frames) if !frames.offsets.is_empty() => Some(frames),
+            Ok(_) => None,
+            Err(e) => {
+                crate::log::log(&format!("mux: error al decodificar QOA -> AAC ({e})"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let audio = if job.qoa_audio.is_none() {
         job.audio.as_ref().map(mix_audio)
     } else {
         None
     };
-    let r = match try_write_blood(&job, job.aac_preencoded.as_ref(), audio.as_deref()) {
+    let r = match try_write_blood(&job, pre_aac.as_ref(), audio.as_deref()) {
         Ok(BloodAttempt::Written(mode)) => {
             crate::log::log(&format!("mux: blood mp4_mux ({mode})"));
             Ok(())
@@ -542,7 +485,7 @@ pub fn write(job: Job) -> Result<PathBuf> {
         Ok(BloodAttempt::Fallback(reason)) => {
             crate::log::log(&format!("mux: IMFSinkWriter fallback ({reason})"));
             let mf = Mf::init();
-            let r = write_inner(&job, audio.as_deref());
+            let r = write_inner(&job, pre_aac.as_ref(), audio.as_deref());
             drop(mf);
             r
         }
@@ -989,7 +932,7 @@ unsafe fn drain_aac_output(
     Ok(())
 }
 
-fn write_inner(job: &Job, audio: Option<&[i16]>) -> Result<()> {
+fn write_inner(job: &Job, pre_aac: Option<&AacFrames>, audio: Option<&[i16]>) -> Result<()> {
     if let Some(dir) = job.path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -1008,7 +951,7 @@ fn write_inner(job: &Job, audio: Option<&[i16]>) -> Result<()> {
         let vs = writer.AddStream(&vtype)?;
         writer.SetInputMediaType(vs, &vtype, None)?;
 
-        let pre_aac = job.aac_preencoded.as_ref().filter(|_| audio.is_none()).filter(|a| !a.offsets.is_empty());
+        let pre_aac = pre_aac.filter(|_| audio.is_none()).filter(|a| !a.offsets.is_empty());
         let a_stream = if audio.is_some() {
             let s = writer.AddStream(&mf::aac_type()?)?;
             writer.SetInputMediaType(s, &mf::pcm_type()?, None)?;
@@ -1313,33 +1256,33 @@ mod tests {
     }
 
     #[test]
-    fn live_aac_ring_reuses_sample_and_silence_fast_path() {
-        use super::{LiveAacRing, Mf};
-        let _mf = Mf::init();
-        let mut ring = LiveAacRing::new().expect("LiveAacRing::new failed");
-        assert!(!ring.silent_packet.is_empty(), "expected pre-encoded silent AAC packet");
+    fn qoa_snapshot_streams_to_valid_aac_frames() {
+        use super::{encode_qoa_to_aac, Mf};
+        use crate::record::qoa::{QoaRing, QOA_CHUNK_FRAMES};
 
-        // Push 6 alternating active tone chunks (reuses in_sample + in_buf every time).
-        let mut tone = [0i16; 1024 * 2];
-        for i in 0..1024 {
+        let mut qoa = QoaRing::new();
+        let mut tone = [0i16; QOA_CHUNK_FRAMES * 2];
+        for i in 0..QOA_CHUNK_FRAMES {
             let v = if (i / 16) % 2 == 0 { 4000i16 } else { -4000i16 };
             tone[i * 2] = v;
             tone[i * 2 + 1] = -v;
         }
-        let mut frame = 0i64;
+        // Start audio 200 ms after video `base` to verify mid-session silence gap padding.
+        let start = crate::mf::frames_at(2_000_000);
+        let mut frame = start;
         for _ in 0..6 {
-            ring.push_chunk(frame, &tone).expect("push_chunk failed");
-            frame += 1024;
+            qoa.push_chunk(frame, &tone);
+            frame += QOA_CHUNK_FRAMES as i64;
         }
-        // Push 8 silent chunks: first 3 flush MDCT via MFT, next 5 use silent_packet fast-path.
-        for _ in 0..8 {
-            ring.push_silence(frame).expect("push_silence failed");
-            frame += 1024;
+        for _ in 0..6 {
+            qoa.push_silence(frame);
+            frame += QOA_CHUNK_FRAMES as i64;
         }
-        assert!(ring.silent_streak >= 3);
-        let snap = ring.snapshot_from(0);
-        assert!(snap.offsets.len() >= 10, "expected >=10 AAC frames, got {}", snap.offsets.len());
-        assert_eq!(snap.offsets.len(), snap.lengths.len());
-        assert!(snap.lengths.iter().all(|&l| l > 0));
+        let snap = qoa.snapshot_from(0);
+        let _mf = Mf::init();
+        let aac = encode_qoa_to_aac(&snap).expect("encode_qoa_to_aac failed");
+        assert!(aac.offsets.len() >= 18, "expected >=18 AAC frames incl. gap pad, got {}", aac.offsets.len());
+        assert_eq!(aac.offsets.len(), aac.lengths.len());
+        assert!(aac.lengths.iter().all(|&l| l > 0));
     }
 }
