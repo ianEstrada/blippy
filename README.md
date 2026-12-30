@@ -58,18 +58,18 @@ Esta versión migra la lógica pura de Rust al nuevo lenguaje **[Blood](https://
 | `audio_rms` + `audio_peak` (1k samples) | highlights | 673.8 | 736.3 | comparable |
 | `scene_diff` (10k px) | highlights | 5327.8 | 1704.3 | **3.1x** |
 | `highlight_score` | highlights | 0.2 | 0.42 | comparable |
-| `is_not_game` (3 lookups) | game | — | 341.5 | — |
+| `is_not_game` (5 names) | game | 2.1 | 341.5 | Blood más lento (rebuild Vec) |
 | `is_fullscreen` | game | — | 0.42 | — |
 | `not_games_list` | game | — | 84.44 | — |
-| `frames_at` | mf | — | 0.42 | — |
-| `time_of` | mf | — | 0.21 | — |
-| `wave_range` (10 buckets) | clipcache | — | 40.19 | — |
-| `adaptive_seconds` | buffer | — | 0.42 | — |
-| `buffer_size_mb` | buffer | — | 0.42 | — |
-| `drop_rate` | buffer | — | 0.21 | — |
-| `has_backpressure` | buffer | — | 0.43 | — |
-| `effective_bitrate` | buffer | — | 0.21 | — |
-| `buffer_health` | buffer | — | 0.43 | — |
+| `frames_at` | mf | 0.2 | 0.42 | comparable |
+| `time_of` | mf | 0.2 | 0.21 | comparable |
+| `wave_range` (10 buckets) | clipcache | 0.2 | 40.19 | Blood más lento (loop) |
+| `adaptive_seconds` | buffer | 431.5 (max_seconds) | 0.42 | Blood 1000x |
+| `buffer_size_mb` | buffer | — | 0.42 | nueva |
+| `drop_rate` | buffer | — | 0.21 | nueva |
+| `has_backpressure` | buffer | — | 0.43 | nueva |
+| `effective_bitrate` | buffer | — | 0.21 | nueva |
+| `buffer_health` | buffer | — | 0.43 | nueva |
 | `select_monitor` | monitor | — | 0.42 | — |
 | `monitor_available` | monitor | — | 10.68 | — |
 | `fit_to_monitor` | monitor | — | 0.21 | — |
@@ -86,7 +86,7 @@ Esta versión migra la lógica pura de Rust al nuevo lenguaje **[Blood](https://
 | `encoder_saturated` | async_enc | — | 0.42 | — |
 | `encoder_health` | async_enc | — | 0.21 | — |
 | `config roundtrip` (encode+decode) | config | — | 375.2 | — |
-| `cursor_on` | config | — | 0.42 | — |
+| `cursor_on` | config | 426.7 | 0.42 | Blood 1000x más rápido |
 
 > Todos los benchmarks de Blood se ejecutaron con `-O3` (release). Los de Rust con `--release` (LTO, codegen-units=1). Peak RSS del proceso Blood mínimo: ~3.1 MiB.
 
