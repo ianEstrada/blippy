@@ -65,7 +65,13 @@ impl Mode {
 
     /// Abre este modo en un proceso nuevo del .exe indicado.
     pub fn spawn(&self, exe: &Path) -> std::io::Result<()> {
-        std::process::Command::new(exe).args(self.args()).spawn().map(|_| ())
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new(exe)
+            .args(self.args())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(|_| ())
     }
 
     /// Abre este modo en un proceso nuevo de este mismo .exe.

@@ -3,6 +3,8 @@
 //! Lo usan la elección del monitor a grabar, el modo "Solo juegos" (imagen y carpeta del clip) y el canal de
 //! audio "Juego". Una vez detectado queda fijo mientras siga abierto, aunque hagas Alt+Tab.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use windows::core::{w, HSTRING, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
@@ -28,9 +30,16 @@ const NOT_GAMES: &[&str] = &[
     "blippy",
 ];
 
-const FS_EVERY: i64 = 2_500_000; // 250 ms
+const FALLBACK_EVERY: i64 = 20_000_000; // 2 s: atrapa F11/borderless en el mismo HWND sin EVENT_SYSTEM_FOREGROUND
 const ALIVE_EVERY: i64 = 30_000_000; // 3 s
 const STILL_ACTIVE: u32 = 259;
+
+static FG_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+/// Avisa que cambió la ventana activa (desde el hook `EVENT_SYSTEM_FOREGROUND` en la bandeja).
+pub fn notify_foreground_changed() {
+    FG_EPOCH.fetch_add(1, Ordering::Release);
+}
 
 struct Proc {
     pid: u32,
@@ -60,24 +69,27 @@ pub struct Detector {
     not_game: u32,
     /// Última ventana en pantalla completa que resultó no ser juego (evita consultar su PID de nuevo).
     last_not_game_hwnd: Option<HWND>,
-    next_fs: i64,
+    last_epoch: u64,
+    next_fallback: i64,
     next_alive: i64,
 }
 
 impl Detector {
-    /// Revisa la ventana activa (cada 250 ms) y si el juego sigue abierto (cada 3 s).
+    /// Revisa la ventana activa cuando cambia `FG_EPOCH` (o cada 2 s de respaldo) y si el juego sigue abierto (cada 3 s).
     /// Devuelve true si cambió el juego.
     pub fn poll(&mut self, now: i64) -> bool {
         let mut changed = false;
-        if now >= self.next_alive {
+        if self.game.is_some() && now >= self.next_alive {
             self.next_alive = now + ALIVE_EVERY;
             if self.game.as_ref().is_some_and(|g| !alive(g)) {
                 self.game = None;
                 changed = true;
             }
         }
-        if now >= self.next_fs {
-            self.next_fs = now + FS_EVERY;
+        let epoch = FG_EPOCH.load(Ordering::Acquire);
+        if epoch != self.last_epoch || now >= self.next_fallback {
+            self.last_epoch = epoch;
+            self.next_fallback = now + FALLBACK_EVERY;
             match foreground() {
                 None => {
                     self.last_not_game_hwnd = None;
@@ -341,7 +353,9 @@ fn covers_monitor(h: HWND) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_game;
+    use std::sync::atomic::Ordering;
+
+    use super::{is_game, notify_foreground_changed, FG_EPOCH};
 
     #[test]
     fn is_game_filters_not_games_case_insensitively() {
@@ -354,5 +368,13 @@ mod tests {
         assert!(is_game("valorant"));
         assert!(is_game("VALORANT"));
         assert!(is_game("VALORANT-Win64-Shipping"));
+    }
+
+    #[test]
+    fn notify_foreground_changed_advances_epoch() {
+        let before = FG_EPOCH.load(Ordering::Acquire);
+        notify_foreground_changed();
+        let after = FG_EPOCH.load(Ordering::Acquire);
+        assert!(after > before);
     }
 }

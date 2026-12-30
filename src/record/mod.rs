@@ -6,7 +6,7 @@ pub mod clock;
 mod convert;
 mod cursor;
 mod encoder;
-mod game;
+pub mod game;
 mod hdr;
 mod mux;
 mod screen;

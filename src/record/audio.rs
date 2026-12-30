@@ -7,12 +7,13 @@
 //! la conversión de Windows de 5.1/7.1 a estéreo atenúa el sonido 10 dB o más.
 //! Se guarda en RAM como PCM 48 kHz estéreo y se mezcla/comprime a AAC recién al guardar.
 //!
-//! Cada captura lee sus paquetes en un hilo propio apenas llegan (cada 10 ms). La captura por proceso guarda
+//! Todos los canales activos comparten un único hilo multiplexado (`blippy-audio`) con
+//! `WaitForMultipleObjects` que lee los paquetes apenas llegan (cada 10 ms). La captura por proceso guarda
 //! muy poco audio: leída desde el hilo de video, a 30 fps (cada 33 ms) Windows tiraba paquetes sin avisar y
 //! el clip salía entrecortado.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, SetThreadPriority, WaitForSingleObject, THREAD_PRIORITY_TIME_CRITICAL,
+    CreateEventW, GetCurrentThread, SetEvent, SetThreadPriority, WaitForMultipleObjects, THREAD_PRIORITY_TIME_CRITICAL,
 };
 
 use crate::i18n::tr;
@@ -40,8 +41,9 @@ pub enum Source {
     Mic(String),
 }
 
-/// Una captura abierta. Su hilo lee los paquetes y `poll` los pasa al buffer desde el hilo de grabación.
+/// Una captura abierta. El hilo compartido `blippy-audio` lee los paquetes y `poll` los pasa al buffer desde el hilo de grabación.
 pub struct Audio {
+    id: u64,
     pub source: Source,
     pub device_id: String,
     shared: Arc<Shared>,
@@ -52,6 +54,224 @@ pub struct Audio {
 
 /// Tope de buffers PCM estéreo reciclados por canal (acota la memoria si `poll` se atrasa).
 const MAX_POOL: usize = 16;
+
+/// Límite de Win32 para `WaitForMultipleObjects` (`MAXIMUM_WAIT_OBJECTS` = 64).
+const MAX_WAIT_OBJECTS: usize = 64;
+
+static NEXT_CHANNEL_ID: AtomicU64 = AtomicU64::new(1);
+static HUB: Mutex<Option<HubSender>> = Mutex::new(None);
+
+struct HubSender {
+    tx: mpsc::Sender<HubCmd>,
+    /// `HANDLE` como `isize` para poder enviarlo entre hilos; solo lo cierra el hilo `blippy-audio` al salir.
+    wake: isize,
+}
+
+enum HubCmd {
+    Open { id: u64, source: Source, shared: Arc<Shared>, reply: mpsc::SyncSender<Result<String>> },
+    Remove { id: u64 },
+}
+
+struct ActiveChannel {
+    id: u64,
+    client: Client,
+    shared: Arc<Shared>,
+    pool: Vec<Vec<i16>>,
+}
+
+struct AudioHub;
+
+impl AudioHub {
+    fn open(id: u64, source: Source, shared: Arc<Shared>) -> Result<String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let cmd = HubCmd::Open { id, source, shared: shared.clone(), reply: reply_tx };
+        Self::send_or_spawn(cmd)?;
+        match reply_rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(res) => res,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                shared.stop.store(true, Ordering::Relaxed);
+                Self::remove(id);
+                Err(anyhow!("la apertura de audio no respondió"))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(anyhow!("el hilo de audio se detuvo")),
+        }
+    }
+
+    fn send_or_spawn(cmd: HubCmd) -> Result<()> {
+        let mut hub = HUB.lock().unwrap();
+        let cmd = match hub.as_ref() {
+            Some(sender) => match sender.tx.send(cmd) {
+                Ok(()) => {
+                    // Mantener `HUB` tomado durante `SetEvent` garantiza que `wake` siga abierto.
+                    unsafe {
+                        let _ = SetEvent(HANDLE(sender.wake as *mut core::ffi::c_void));
+                    }
+                    return Ok(());
+                }
+                Err(mpsc::SendError(returned)) => {
+                    *hub = None;
+                    returned
+                }
+            },
+            None => cmd,
+        };
+        let wake_event = unsafe { CreateEventW(None, false, false, PCWSTR::null())? };
+        let wake = wake_event.0 as isize;
+        let (tx, rx) = mpsc::channel();
+        if let Err(e) = std::thread::Builder::new().name("blippy-audio".into()).spawn(move || unsafe {
+            hub_thread(rx, HANDLE(wake as *mut core::ffi::c_void));
+        }) {
+            unsafe {
+                let _ = CloseHandle(wake_event);
+            }
+            return Err(e.into());
+        }
+        tx.send(cmd).map_err(|_| anyhow!("el hilo de audio se detuvo al iniciar"))?;
+        unsafe {
+            let _ = SetEvent(wake_event);
+        }
+        *hub = Some(HubSender { tx, wake });
+        Ok(())
+    }
+
+    fn remove(id: u64) {
+        let mut hub = HUB.lock().unwrap();
+        if let Some(sender) = hub.as_ref() {
+            if sender.tx.send(HubCmd::Remove { id }).is_ok() {
+                unsafe {
+                    let _ = SetEvent(HANDLE(sender.wake as *mut core::ffi::c_void));
+                }
+            } else {
+                *hub = None;
+            }
+        }
+    }
+}
+
+fn handle_cmd(cmd: HubCmd, channels: &mut Vec<ActiveChannel>) {
+    match cmd {
+        HubCmd::Open { id, source, shared, reply } => {
+            if shared.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            channels.retain(|c| !c.shared.stop.load(Ordering::Relaxed));
+            if channels.len() + 1 >= MAX_WAIT_OBJECTS {
+                let _ = reply.send(Err(anyhow!("límite de canales de audio alcanzado")));
+                return;
+            }
+            match unsafe { Client::open(&source) } {
+                Ok(client) => {
+                    if shared.stop.load(Ordering::Relaxed) {
+                        drop(client);
+                        return;
+                    }
+                    let device_id = client.device_id.clone();
+                    if reply.send(Ok(device_id)).is_ok() {
+                        channels.push(ActiveChannel { id, client, shared, pool: Vec::new() });
+                    }
+                }
+                Err(e) => {
+                    let _ = reply.send(Err(e));
+                }
+            }
+        }
+        HubCmd::Remove { id } => {
+            channels.retain(|c| c.id != id);
+        }
+    }
+}
+
+unsafe fn hub_thread(rx: mpsc::Receiver<HubCmd>, wake_event: HANDLE) {
+    let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+    // Solo espera eventos y baja cada paquete a estéreo: la prioridad no le suma CPU, solo
+    // hace que llegue a tiempo aunque el juego ocupe el procesador.
+    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    #[cfg(feature = "devtools")]
+    crate::devtools::crash_at("audio");
+
+    let mut channels: Vec<ActiveChannel> = Vec::new();
+    let mut handles: Vec<HANDLE> = Vec::with_capacity(MAX_WAIT_OBJECTS);
+    let mut got: Vec<Packet> = Vec::new();
+
+    loop {
+        while let Ok(cmd) = rx.try_recv() {
+            handle_cmd(cmd, &mut channels);
+        }
+        channels.retain(|c| !c.shared.stop.load(Ordering::Relaxed));
+
+        if channels.is_empty() {
+            // Re-verificar la cola con `HUB` tomado para no perder un `Open` concurrente
+            // ni cerrar `wake_event` mientras otro hilo llama a `SetEvent`.
+            let mut hub = HUB.lock().unwrap();
+            match rx.try_recv() {
+                Ok(cmd) => {
+                    drop(hub);
+                    handle_cmd(cmd, &mut channels);
+                    continue;
+                }
+                Err(mpsc::TryRecvError::Empty) | Err(mpsc::TryRecvError::Disconnected) => {
+                    *hub = None;
+                    drop(hub);
+                    break;
+                }
+            }
+        }
+
+        handles.clear();
+        handles.push(wake_event);
+        for ch in &channels {
+            handles.push(ch.client.event);
+        }
+        debug_assert!(handles.len() <= MAX_WAIT_OBJECTS);
+
+        // Con tope: la captura por proceso no avisa nada mientras el juego está callado.
+        WaitForMultipleObjects(&handles, false, 100);
+
+        while let Ok(cmd) = rx.try_recv() {
+            handle_cmd(cmd, &mut channels);
+        }
+        channels.retain(|c| !c.shared.stop.load(Ordering::Relaxed));
+
+        let mut i = 0;
+        while i < channels.len() {
+            let ch = &mut channels[i];
+            {
+                let mut read = ch.shared.read.lock().unwrap();
+                for buf in read.free.drain(..) {
+                    if ch.pool.len() < MAX_POOL {
+                        ch.pool.push(buf);
+                    }
+                }
+            }
+            let r = ch.client.read(&mut got, &mut ch.pool);
+            let failed = {
+                let mut read = ch.shared.read.lock().unwrap();
+                if read.packets.is_empty() {
+                    std::mem::swap(&mut read.packets, &mut got);
+                } else {
+                    read.packets.append(&mut got);
+                }
+                if let Err(e) = r {
+                    read.error = Some(e);
+                    true
+                } else {
+                    false
+                }
+            };
+            if failed {
+                channels.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    drop(channels);
+    let _ = CloseHandle(wake_event);
+    if com {
+        CoUninitialize();
+    }
+}
 
 #[derive(Default)]
 struct ReadState {
@@ -75,8 +295,7 @@ struct Packet {
     stereo: Option<Vec<i16>>,
 }
 
-/// El cliente de WASAPI. Se abre en el hilo de grabación (multihilo de COM, igual que el de la captura)
-/// y después lo usa solo el hilo de su captura.
+/// El cliente de WASAPI. Se abre, usa y cierra siempre en el hilo `blippy-audio` (afinidad COM de un solo hilo).
 struct Client {
     client: IAudioClient,
     cap: IAudioCaptureClient,
@@ -127,50 +346,12 @@ fn downmix(channels: u16, mask: u32) -> Vec<(f32, f32)> {
 }
 
 impl Audio {
-    /// Abre la captura y le deja la lectura a un hilo propio.
+    /// Abre la captura en el hilo compartido `blippy-audio` y devuelve el control para leerla con `poll`.
     pub fn open(source: Source) -> Result<Self> {
-        let client = unsafe { Client::open(&source)? };
-        let device_id = client.device_id.clone();
+        let id = NEXT_CHANNEL_ID.fetch_add(1, Ordering::Relaxed);
         let shared = Arc::new(Shared::default());
-        let s = shared.clone();
-        std::thread::Builder::new().name("audio".into()).spawn(move || unsafe {
-            let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
-            // Solo espera eventos y baja cada paquete a estéreo: la prioridad no le suma CPU, solo
-            // hace que llegue a tiempo aunque el juego ocupe el procesador.
-            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-            #[cfg(feature = "devtools")]
-            crate::devtools::crash_at("audio");
-            let mut got = Vec::new();
-            let mut pool = Vec::new();
-            while !s.stop.load(Ordering::Relaxed) {
-                // Con tope: la captura por proceso no avisa nada mientras el juego está callado.
-                WaitForSingleObject(client.event, 100);
-                {
-                    let mut read = s.read.lock().unwrap();
-                    for buf in read.free.drain(..) {
-                        if pool.len() < MAX_POOL {
-                            pool.push(buf);
-                        }
-                    }
-                }
-                let r = client.read(&mut got, &mut pool);
-                let mut read = s.read.lock().unwrap();
-                if read.packets.is_empty() {
-                    std::mem::swap(&mut read.packets, &mut got);
-                } else {
-                    read.packets.append(&mut got);
-                }
-                if let Err(e) = r {
-                    read.error = Some(e);
-                    break;
-                }
-            }
-            drop(client);
-            if com {
-                CoUninitialize();
-            }
-        })?;
-        Ok(Self { source, device_id, shared, scratch: Vec::new(), free: Vec::new() })
+        let device_id = AudioHub::open(id, source.clone(), shared.clone())?;
+        Ok(Self { id, source, device_id, shared, scratch: Vec::new(), free: Vec::new() })
     }
 
     /// Pasa al buffer los paquetes que leyó el hilo, ubicados en la línea de tiempo según su marca QPC.
@@ -204,13 +385,11 @@ impl Audio {
 
 impl Drop for Audio {
     fn drop(&mut self) {
-        // El hilo lo ve en su próxima vuelta (10 ms, o 100 ms si no suena nada) y cierra el cliente.
+        // Despierta al hilo `blippy-audio` para que retire y cierre el cliente enseguida.
         self.shared.stop.store(true, Ordering::Relaxed);
+        AudioHub::remove(self.id);
     }
 }
-
-// Los objetos de WASAPI son de COM multihilo: se pueden pasar de un hilo MTA a otro.
-unsafe impl Send for Client {}
 
 impl Client {
     unsafe fn open(source: &Source) -> Result<Self> {
@@ -505,5 +684,37 @@ impl AudioBuf {
             }
             out = &mut std::mem::take(&mut out)[n..];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_at_fills_gap_and_trims_overlap() {
+        let mut buf = AudioBuf::default();
+        buf.push_at(100, Some(&[1, 2, 3, 4]), 2);
+        assert_eq!(buf.start, 100);
+        assert_eq!(buf.end(), 102);
+
+        let gap_pos = buf.end() + RATE / 100 + 2;
+        buf.push_at(gap_pos, Some(&[5, 6]), 1);
+        assert_eq!(buf.end(), gap_pos + 1);
+        let gap_len = (RATE / 100 + 2) as usize * 2;
+        let all: Vec<i16> = buf.data.iter().copied().collect();
+        assert_eq!(&all[..4], &[1, 2, 3, 4]);
+        assert!(all[4..4 + gap_len].iter().all(|&s| s == 0));
+        assert_eq!(&all[4 + gap_len..], &[5, 6]);
+
+        let end_before = buf.end();
+        let overlap_frames = (RATE / 50 + 2) as usize;
+        let mut overlap = vec![0i16; overlap_frames * 2 + 2];
+        overlap[overlap_frames * 2] = 7;
+        overlap[overlap_frames * 2 + 1] = 8;
+        buf.push_at(end_before - overlap_frames as i64, Some(&overlap), overlap_frames + 1);
+        assert_eq!(buf.end(), end_before + 1);
+        let last = buf.data.len();
+        assert_eq!((buf.data[last - 2], buf.data[last - 1]), (7, 8));
     }
 }

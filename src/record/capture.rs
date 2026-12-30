@@ -115,6 +115,8 @@ pub struct Capture {
     to_sdr: Option<ToSdr>,
     /// Ya se anotó que no se pudo capturar en 16 bits (para no repetirlo en cada reapertura).
     hdr_failed: bool,
+    /// Hubo cambios de imagen o cursor desde la última llamada a `take_dirty`.
+    dirty: bool,
 }
 
 impl Capture {
@@ -196,6 +198,7 @@ impl Capture {
                 white_at: 0,
                 to_sdr: None,
                 hdr_failed: false,
+                dirty: false,
             };
             cap.open()?;
             Ok(cap)
@@ -270,6 +273,7 @@ impl Capture {
         }
         // Se vuelve a abrir cada vez que un juego cambia el modo de video: ahí se ve si se estira.
         self.stretch = screen::all().into_iter().find(|s| s.name == self.out.name && !s.keeps_shape).map(|s| s.panel);
+        self.dirty = true;
         Ok(())
     }
 
@@ -394,6 +398,11 @@ impl Capture {
         Aim::Same
     }
 
+    /// Devuelve si hubo cambios de imagen o cursor desde la última consulta y limpia la bandera.
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
     /// Toma la imagen más reciente si hubo cambios (no bloquea). Devuelve `DeviceLost` si se perdió la placa.
     pub fn poll(&mut self, now: i64) -> Result<()> {
         #[cfg(feature = "devtools")]
@@ -441,6 +450,9 @@ impl Capture {
             Ok(()) => {
                 if let Some(c) = &mut self.cursor {
                     c.update(&dup, &info);
+                    if self.cursor_on && (info.PointerShapeBufferSize > 0 || info.LastMouseUpdateTime != 0) {
+                        self.dirty = true;
+                    }
                 }
                 let r = if info.LastPresentTime != 0 {
                     match res {
@@ -457,6 +469,7 @@ impl Capture {
                 if info.LastPresentTime != 0 {
                     self.new_frames = (self.new_frames + 1).min(WORKED);
                     (self.last_new, self.dup_lost) = (now, 0);
+                    self.dirty = true;
                 }
             }
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
@@ -508,6 +521,7 @@ impl Capture {
                     log(&format!("{} a {}x{}: estirado a la forma del monitor ({}x{})", self.out.name, image.0, image.1, shape.0, shape.1));
                 }
                 self.latest = Some(Frame { tex, rotation: self.rotation, shape });
+                self.dirty = true;
             }
             if let Some(f) = &self.latest {
                 if hdr {

@@ -1,6 +1,6 @@
 //! Hilo de grabación: captura -> NV12 -> encoder -> buffer en RAM. Guarda clips a pedido.
-//! Se despierta exactamente `fps` veces por segundo con un temporizador de alta resolución (y cada 2 ms mientras haya
-//! cuadros esperando al encoder).
+//! Se despierta exactamente `fps` veces por segundo con un temporizador de alta resolución (y cada 4 ms mientras haya
+//! cuadros esperando al encoder, o hasta 50 ms en escritorio quieto sin juego).
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
@@ -310,7 +310,30 @@ const AIM_EVERY: i64 = 2_500_000;
 const PROBE_AFTER: i64 = 20_000_000;
 
 /// Mientras haya cuadros esperando al encoder, cada cuánto se le pregunta si quiere otro (100 ns).
-const FEED_EVERY: i64 = 20_000;
+const FEED_EVERY: i64 = 40_000;
+
+/// Intervalo máximo entre cuadros codificados en escritorio quieto (1 s, en 100 ns).
+const VFR_HEARTBEAT: i64 = 10_000_000;
+
+/// Tiempo sin cambios antes de alargar el sueño en escritorio quieto sin juego (500 ms, en 100 ns).
+const VFR_STATIC_AFTER: i64 = 5_000_000;
+
+/// Sueño máximo en escritorio quieto sin juego (50 ms, en 100 ns).
+const VFR_IDLE_SLEEP: i64 = 500_000;
+
+fn should_encode_frame(changed: bool, since_last: i64, heartbeat: i64) -> bool {
+    changed || since_last >= heartbeat
+}
+
+fn vfr_sleep_hns(left: i64, since_last: i64, waiting: bool, has_game: bool) -> i64 {
+    if waiting {
+        left.min(FEED_EVERY)
+    } else if !has_game && since_last >= VFR_STATIC_AFTER {
+        VFR_IDLE_SLEEP.min((VFR_HEARTBEAT - since_last).max(0)).max(left)
+    } else {
+        left
+    }
+}
 
 /// El tamaño más grande que entra en `(w, h)` con los dos lados múltiplos de 16 (la imagen se encaja adentro).
 fn align16((w, h): (u32, u32)) -> (u32, u32) {
@@ -377,6 +400,8 @@ fn session(
     let mut probe_at: Option<i64> = None;
     au.sync(cfg, 0);
     let mut next_frame = 0i64;
+    let mut last_encoded_pts = -VFR_HEARTBEAT;
+    let mut prev_visible: Option<bool> = None;
     let mut packets: VecDeque<Packet> = VecDeque::new();
     let mut out = Vec::new();
     // Desde cuándo el juego está adelante en el monitor que se graba, y si ya se avisó que ahí no llegan imágenes.
@@ -484,24 +509,30 @@ fn session(
             let games_only = cfg.capture_mode == CaptureMode::GamesOnly;
             seen_since = (games_only && au.game.visible_on(cap.monitor())).then(|| seen_since.unwrap_or(now));
             let visible = !games_only || seen_since.is_some_and(|t| cap.got_frame_after(t));
+            let vis_changed = prev_visible != Some(visible);
+            prev_visible = Some(visible);
+            let changed = cap.take_dirty() || vis_changed;
             if let Some(c) = conv.as_mut() {
                 #[cfg(feature = "devtools")]
                 if reject {
                     anyhow::bail!("encoder de prueba: {w}x{h} no es múltiplo de 16 (0x80004005)");
                 }
-                if visible {
-                    // Con un juego, nunca: muchos dibujan su propio cursor y el de Windows queda quieto en el medio.
-                    cap.draw_cursor(au.game.pid().is_none());
-                    let tex = cap.check(c.convert(pts))?;
-                    if let Some(tex) = tex.filter(|_| probe_at.is_some_and(|t| now >= t)) {
-                        probe_at = None;
-                        log(&c.probe(&tex));
+                if should_encode_frame(changed, pts - last_encoded_pts, VFR_HEARTBEAT) {
+                    if visible {
+                        // Con un juego, nunca: muchos dibujan su propio cursor y el de Windows queda quieto en el medio.
+                        cap.draw_cursor(au.game.pid().is_none());
+                        let tex = cap.check(c.convert(pts))?;
+                        if let Some(tex) = tex.filter(|_| probe_at.is_some_and(|t| now >= t)) {
+                            probe_at = None;
+                            log(&c.probe(&tex));
+                        }
+                    } else {
+                        c.black(pts);
                     }
-                } else {
-                    c.black(pts);
+                    last_encoded_pts = pts;
                 }
             }
-            next_frame = pts + frame_dur;
+            next_frame = (now / frame_dur + 1) * frame_dur;
         }
         if let Some(c) = conv.as_mut() {
             feed(&mut enc, c, &cap, frame_dur)?;
@@ -518,12 +549,14 @@ fn session(
         // cuadro siguiente: el de NVIDIA pide las imágenes de a una, un rato después de recibir la anterior (con la placa
         // llena, a veces más de un cuadro), y las conversiones terminan en cualquier momento.
         loop {
-            let left = next_frame - (now_100ns() - t0);
-            if left <= FEED_EVERY || !conv.as_ref().is_some_and(|c| c.waiting()) {
-                timer.sleep(left);
+            let cur = now_100ns() - t0;
+            let left = next_frame - cur;
+            let waiting = conv.as_ref().is_some_and(|c| c.waiting());
+            let sleep = vfr_sleep_hns(left, cur - last_encoded_pts, waiting, au.game.pid().is_some());
+            timer.sleep(sleep);
+            if !waiting || left <= FEED_EVERY {
                 break;
             }
-            timer.sleep(FEED_EVERY);
             cap.check(enc.poll(&mut out))?;
             packets.extend(out.drain(..));
             if let Some(c) = conv.as_mut() {
@@ -632,7 +665,7 @@ fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &Audio
 
 #[cfg(test)]
 mod tests {
-    use super::{should_idle, IDLE_GRACE};
+    use super::{should_encode_frame, should_idle, vfr_sleep_hns, FEED_EVERY, IDLE_GRACE, VFR_HEARTBEAT, VFR_IDLE_SLEEP, VFR_STATIC_AFTER};
     use crate::config::CaptureMode;
 
     #[test]
@@ -644,5 +677,30 @@ mod tests {
         assert!(!should_idle(CaptureMode::GamesOnly, true, IDLE_GRACE + 10, IDLE_GRACE));
         assert!(!should_idle(CaptureMode::Screen, false, IDLE_GRACE + 10, IDLE_GRACE));
         assert!(!should_idle(CaptureMode::Screen, true, IDLE_GRACE + 10, IDLE_GRACE));
+    }
+
+    #[test]
+    fn should_encode_frame_triggers_on_change_or_heartbeat() {
+        assert!(should_encode_frame(true, 0, VFR_HEARTBEAT));
+        assert!(!should_encode_frame(false, 0, VFR_HEARTBEAT));
+        assert!(!should_encode_frame(false, VFR_HEARTBEAT - 1, VFR_HEARTBEAT));
+        assert!(should_encode_frame(false, VFR_HEARTBEAT, VFR_HEARTBEAT));
+        assert!(should_encode_frame(false, VFR_HEARTBEAT + 1, VFR_HEARTBEAT));
+    }
+
+    #[test]
+    fn vfr_sleep_hns_adapts_for_waiting_game_and_static_desktop() {
+        let frame_left = 166_666;
+        // Waiting on encoder caps sleep at FEED_EVERY.
+        assert_eq!(vfr_sleep_hns(frame_left, 0, true, false), FEED_EVERY);
+        assert_eq!(vfr_sleep_hns(10_000, 0, true, true), 10_000);
+        // Active game or recently changed desktop keeps frame cadence.
+        assert_eq!(vfr_sleep_hns(frame_left, VFR_STATIC_AFTER - 1, false, false), frame_left);
+        assert_eq!(vfr_sleep_hns(frame_left, VFR_HEARTBEAT, false, true), frame_left);
+        // Static desktop without game extends sleep up to VFR_IDLE_SLEEP, clamped to remaining heartbeat and >= left.
+        assert_eq!(vfr_sleep_hns(frame_left, VFR_STATIC_AFTER, false, false), VFR_IDLE_SLEEP);
+        assert_eq!(vfr_sleep_hns(frame_left, VFR_HEARTBEAT - 250_000, false, false), 250_000);
+        assert_eq!(vfr_sleep_hns(frame_left, VFR_HEARTBEAT - 10_000, false, false), frame_left);
+        assert_eq!(vfr_sleep_hns(frame_left, VFR_HEARTBEAT + 100_000, false, false), frame_left);
     }
 }
