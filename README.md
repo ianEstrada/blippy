@@ -29,6 +29,14 @@
 
 </div>
 
+## Capturas
+
+### Ventana de ajustes
+![Settings](docs/screenshots/settings.png)
+
+### Editor de clips
+![Editor](docs/screenshots/editor.png)
+
 ## ¿Qué es?
 
 Grabador de repeticiones instantáneas para Windows: graba siempre en segundo plano (en RAM) y con una tecla (F9) guarda los últimos segundos como MP4. Todo el video pasa por la GPU (DXGI → D3D11 → encoder H.264 por hardware).
