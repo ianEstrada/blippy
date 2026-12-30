@@ -8,11 +8,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
+use windows::core::Interface;
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BIND_RENDER_TARGET,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
+    DXGI_SAMPLE_DESC,
+};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
 
 use super::audio::{self, Audio, AudioBuf, Source};
-use super::capture::{Aim, Capture, DeviceLost};
+use super::capture::{Aim, Capture, DeviceLost, Frame};
 use super::clock::{now_100ns, Timer};
 use super::convert::Converter;
 use super::encoder::{Device, Encoder, Packet};
@@ -84,6 +93,8 @@ enum End {
     Idle,
     /// Volver a empezar grabando este monitor (el del juego).
     Restart(HMONITOR),
+    /// Volver a empezar en NV12 porque la textura de captura no es compatible con NVENC directo (BGRA).
+    RestartNv12(HMONITOR),
     /// Se perdió la placa al pasar a `on`: volver a empezar grabando `back` (el de antes) y no probar más `on`.
     Lost { on: HMONITOR, back: HMONITOR },
 }
@@ -96,6 +107,8 @@ struct Target {
     monitor: Option<HMONITOR>,
     /// Los que hicieron perder la placa al pasar a ellos: no se vuelven a probar.
     lost_on: Vec<HMONITOR>,
+    /// Forzar ruta NV12 cuando la captura de este monitor no admite BGRA directo.
+    force_nv12: bool,
 }
 
 /// Cada cuánto se vuelve a intentar grabar después de un error.
@@ -165,13 +178,24 @@ fn thread_main(mut cfg: Config, rx: Receiver<Cmd>, notify: Notify) {
             Ok(End::Stop) => break,
             Ok(End::Idle) => {
                 target.monitor = None;
+                target.force_nv12 = false;
                 failing = None;
                 notify(Event::Game(None));
             }
-            Ok(End::Restart(m)) => target.monitor = Some(m),
+            Ok(End::Restart(m)) => {
+                if target.monitor != Some(m) {
+                    target.force_nv12 = false;
+                }
+                target.monitor = Some(m);
+            }
+            Ok(End::RestartNv12(m)) => {
+                target.monitor = Some(m);
+                target.force_nv12 = true;
+            }
             Ok(End::Lost { on, back }) => {
                 target.lost_on.push(on);
                 target.monitor = Some(back);
+                target.force_nv12 = false;
             }
             // Quick Sync acepta el tamaño al configurarse y falla con el primer cuadro si no está alineado: Intel pide
             // ancho múltiplo de 16 y algunos drivers de 2022 (HD 620) ancho y alto múltiplos de 4. 1366x768 no cumple
@@ -361,8 +385,13 @@ fn session(
     if align {
         size = align16(size);
     }
+    // COM refs held for BGRA direct mode and Converter MUST outlive `enc` so `nvenc_destroy` unregisters them first.
+    let mut direct_tex: Option<ID3D11Texture2D> = None;
+    let mut direct_black: Option<ID3D11Texture2D> = None;
+    let mut conv: Option<Converter> = None;
+    let prefer_bgra = !target.force_nv12 && size == (cap.width, cap.height);
     // Si ni se pudo configurar (no hay encoder, otra placa), no es por el tamaño: se avisa como siempre.
-    let mut enc = Encoder::new(&cap.device, cap.luid, size.0, size.1, cfg.fps.max(1), cfg.bitrate_mbps * 1_000_000)?;
+    let mut enc = Encoder::new(&cap.device, cap.luid, size.0, size.1, cfg.fps.max(1), cfg.bitrate_mbps * 1_000_000, prefer_bgra)?;
     // El encoder por procesador puede pedir menos que lo elegido.
     let (w, h, fps) = (enc.width, enc.height, enc.fps);
     let frame_dur = 10_000_000i64 / fps as i64;
@@ -382,7 +411,6 @@ fn session(
     *failing = None;
     notify(Event::Started(enc.device()));
 
-    let mut conv: Option<Converter> = None;
     let timer = Timer::new();
     let t0 = now_100ns();
     let mut au = AudioState {
@@ -485,7 +513,22 @@ fn session(
         }
         cap.poll(now)?;
         if let Some(f) = &cap.latest {
-            if !conv.as_ref().is_some_and(|c| c.is_for(f)) {
+            if enc.accepts_bgra() {
+                if !direct_ok(f, w, h) {
+                    log(&format!(
+                        "NVENC directo (BGRA) no compatible con {w}x{h} (rot={}, forma={}x{}): se cambia a NV12",
+                        f.rotation.0, f.shape.0, f.shape.1
+                    ));
+                    return Ok(End::RestartNv12(cap.monitor()));
+                }
+                if direct_tex.as_ref().is_some_and(|t| t.as_raw() != f.tex.as_raw()) {
+                    log("cambió la textura de captura en NVENC directo (BGRA): se reinicia la sesión");
+                    return Ok(End::Restart(cap.monitor()));
+                }
+                if direct_tex.is_none() {
+                    direct_tex = Some(f.tex.clone());
+                }
+            } else if !conv.as_ref().is_some_and(|c| c.is_for(f)) {
                 conv = Some(cap.check(Converter::new(&cap.device, &cap.context, f, w, h, fps))?);
                 probe_at = Some(now + PROBE_AFTER);
             }
@@ -512,7 +555,36 @@ fn session(
             let vis_changed = prev_visible != Some(visible);
             prev_visible = Some(visible);
             let changed = cap.take_dirty() || vis_changed;
-            if let Some(c) = conv.as_mut() {
+            if enc.accepts_bgra() {
+                if should_encode_frame(changed, pts - last_encoded_pts, VFR_HEARTBEAT) {
+                    let tex = if visible {
+                        if let Some(t) = direct_tex.as_ref() {
+                            cap.draw_cursor(au.game.pid().is_none());
+                            Some(t)
+                        } else {
+                            None
+                        }
+                    } else {
+                        if direct_black.is_none() {
+                            direct_black = create_black_bgra(&cap.device, &cap.context, w, h).ok();
+                        }
+                        direct_black.as_ref()
+                    };
+                    if let Some(tex) = tex {
+                        #[cfg(feature = "devtools")]
+                        if reject {
+                            anyhow::bail!("encoder de prueba: {w}x{h} no es múltiplo de 16 (0x80004005)");
+                        }
+                        cap.check(enc.feed(tex, pts, frame_dur))?;
+                        cap.check(enc.poll(&mut out))?;
+                        packets.extend(out.drain(..));
+                        if !packets.is_empty() {
+                            *untested = None;
+                        }
+                        last_encoded_pts = pts;
+                    }
+                }
+            } else if let Some(c) = conv.as_mut() {
                 #[cfg(feature = "devtools")]
                 if reject {
                     anyhow::bail!("encoder de prueba: {w}x{h} no es múltiplo de 16 (0x80004005)");
@@ -563,6 +635,41 @@ fn session(
                 feed(&mut enc, c, &cap, frame_dur)?;
             }
         }
+    }
+}
+
+fn direct_ok(frame: &Frame, w: u32, h: u32) -> bool {
+    let rot_ok = frame.rotation == DXGI_MODE_ROTATION_IDENTITY
+        || frame.rotation == DXGI_MODE_ROTATION_UNSPECIFIED;
+    if !rot_ok || frame.shape != (w, h) {
+        return false;
+    }
+    let mut d = D3D11_TEXTURE2D_DESC::default();
+    unsafe { frame.tex.GetDesc(&mut d) };
+    d.Width == w && d.Height == h && d.Format == DXGI_FORMAT_B8G8R8A8_UNORM
+}
+
+fn create_black_bgra(device: &ID3D11Device, context: &ID3D11DeviceContext, w: u32, h: u32) -> Result<ID3D11Texture2D> {
+    let td = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    unsafe {
+        let mut tex = None;
+        device.CreateTexture2D(&td, None, Some(&mut tex))?;
+        let tex = tex.unwrap();
+        let mut rtv = None;
+        device.CreateRenderTargetView(&tex, None, Some(&mut rtv))?;
+        context.ClearRenderTargetView(&rtv.unwrap(), &[0.0, 0.0, 0.0, 1.0]);
+        Ok(tex)
     }
 }
 

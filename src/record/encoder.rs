@@ -12,12 +12,47 @@ use windows::core::{Interface, GUID, VARIANT};
 use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 
 use crate::config::fit_short;
 use crate::i18n::tr;
 use crate::log::log;
+
+#[repr(C)]
+struct NvencSession {
+    _private: [u8; 0],
+}
+
+extern "C" {
+    fn nvenc_create(
+        d3d11_device: *mut core::ffi::c_void,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate_bps: u32,
+        use_bgra: i32,
+        out: *mut *mut NvencSession,
+    ) -> i32;
+    fn nvenc_encode(
+        s: *mut NvencSession,
+        d3d11_tex: *mut core::ffi::c_void,
+        pts_100ns: i64,
+        force_idr: i32,
+        out_data: *mut *const u8,
+        out_len: *mut u32,
+        out_pts: *mut i64,
+        out_is_idr: *mut i32,
+    ) -> i32;
+    fn nvenc_get_seq_header(
+        s: *mut NvencSession,
+        buf: *mut u8,
+        cap: u32,
+        out_len: *mut u32,
+    ) -> i32;
+    fn nvenc_destroy(s: *mut NvencSession);
+}
 
 #[derive(Clone)]
 pub struct Packet {
@@ -47,8 +82,6 @@ const KEY_EVERY: i64 = 10_000_000;
 const KEY_LATE: i64 = 5 * KEY_EVERY;
 
 pub struct Encoder {
-    mft: IMFTransform,
-    api: Option<ICodecAPI>,
     /// Antes de esto no se vuelve a pedir un fotograma clave a mano.
     next_key: i64,
     last_key: i64,
@@ -71,16 +104,63 @@ pub struct Encoder {
 
 /// Cómo le llegan las imágenes al encoder.
 enum Path {
+    /// Host C de NVENC directo (sincrónico): evita instanciar Media Foundation MFT.
+    NvencDirect {
+        session: *mut NvencSession,
+        bgra: bool,
+        bitrate: u32,
+        ready_packets: Vec<Packet>,
+    },
     /// Encoder de la placa (asíncrono): lee las texturas de la GPU y avisa con eventos cuándo quiere otra.
-    Gpu { events: IMFMediaEventGenerator, _mgr: IMFDXGIDeviceManager, vendor: Option<String> },
+    Gpu {
+        mft: IMFTransform,
+        api: Option<ICodecAPI>,
+        events: IMFMediaEventGenerator,
+        _mgr: IMFDXGIDeviceManager,
+        vendor: Option<String>,
+    },
     /// Encoder por procesador (sincrónico): cada imagen se copia a la memoria.
-    Cpu(Readback),
+    Cpu {
+        mft: IMFTransform,
+        api: Option<ICodecAPI>,
+        readback: Readback,
+    },
 }
 
 impl Encoder {
-    /// Usa el encoder de la placa que captura; si no hay o no arranca, el de Windows por procesador.
-    pub fn new(device: &ID3D11Device, luid: LUID, w: u32, h: u32, fps: u32, bitrate: u32) -> Result<Self> {
+    /// Usa NVENC directo en GPUs NVIDIA; si no está disponible o falla, el encoder MFT de la placa o el procesador.
+    pub fn new(device: &ID3D11Device, luid: LUID, w: u32, h: u32, fps: u32, bitrate: u32, prefer_bgra: bool) -> Result<Self> {
         unsafe {
+            if !skip_gpu() && is_nvidia(device) {
+                let mut session: *mut NvencSession = std::ptr::null_mut();
+                let rc = nvenc_create(device.as_raw(), w, h, fps, bitrate, prefer_bgra as i32, &mut session);
+                if rc == 0 && !session.is_null() {
+                    let mut sh_buf = [0u8; 512];
+                    let mut sh_len = 0u32;
+                    let seq_header = (nvenc_get_seq_header(session, sh_buf.as_mut_ptr(), sh_buf.len() as u32, &mut sh_len) == 0
+                        && sh_len > 0
+                        && (sh_len as usize) <= sh_buf.len())
+                        .then(|| sh_buf[..sh_len as usize].to_vec());
+                    let name = if prefer_bgra { "NVENC directo (BGRA)" } else { "NVENC directo (NV12)" };
+                    return Ok(Self {
+                        next_key: 0,
+                        last_key: 0,
+                        warned_keys: false,
+                        path: Path::NvencDirect { session, bgra: prefer_bgra, bitrate, ready_packets: Vec::new() },
+                        pending_input: 1,
+                        seq_header,
+                        provides_samples: false,
+                        out_size: 0,
+                        out_sample: None,
+                        name: name.into(),
+                        width: w,
+                        height: h,
+                        fps,
+                    });
+                }
+                log(&format!("nvenc_create falló ({rc}): se prueba Media Foundation"));
+            }
+
             // Si ni se pueden buscar (máquinas virtuales, el adaptador básico de Windows), también va el procesador.
             let gpu_encoders = gpu_encoders(luid).unwrap_or_else(|e| {
                 log(&format!("no se pudieron buscar encoders en la placa: {e}"));
@@ -88,8 +168,10 @@ impl Encoder {
             });
             for (act, name, vendor) in gpu_encoders {
                 let gpu = act.ActivateObject::<IMFTransform>().map_err(Into::into).and_then(|mft| {
-                    let path = gpu_path(&mft, device, &name, vendor)?;
-                    Self::open(mft, path, name.clone(), w, h, fps, bitrate)
+                    let (events, mgr) = gpu_path(&mft, device, &name)?;
+                    let api = mft.cast::<ICodecAPI>().ok();
+                    let path = Path::Gpu { mft, api, events, _mgr: mgr, vendor };
+                    Self::open(path, name.clone(), w, h, fps, bitrate)
                 });
                 match gpu {
                     Ok(e) => return Ok(e),
@@ -106,15 +188,19 @@ impl Encoder {
                 ))
             })?;
             let (w, h) = fit_short((w, h), CPU_MAX_SHORT);
-            let path = Path::Cpu(Readback::new(device, w, h)?);
-            Self::open(mft, path, "H.264 de Windows (procesador)".into(), w, h, fps.min(CPU_MAX_FPS), bitrate)
+            let api = mft.cast::<ICodecAPI>().ok();
+            let path = Path::Cpu { mft, api, readback: Readback::new(device, w, h)? };
+            Self::open(path, "H.264 de Windows (procesador)".into(), w, h, fps.min(CPU_MAX_FPS), bitrate)
         }
     }
 
-    unsafe fn open(mft: IMFTransform, path: Path, name: String, w: u32, h: u32, fps: u32, bitrate: u32) -> Result<Self> {
-        let cpu = matches!(path, Path::Cpu(_));
-        let api = mft.cast::<ICodecAPI>().ok();
-        if let Some(api) = &api {
+    unsafe fn open(path: Path, name: String, w: u32, h: u32, fps: u32, bitrate: u32) -> Result<Self> {
+        let (mft, api, cpu) = match &path {
+            Path::Gpu { mft, api, .. } => (mft, api.as_ref(), false),
+            Path::Cpu { mft, api, .. } => (mft, api.as_ref(), true),
+            Path::NvencDirect { .. } => unreachable!("NvencDirect bypasses Media Foundation"),
+        };
+        if let Some(api) = api {
             let set = |g: &GUID, v: VARIANT| {
                 let _ = api.SetValue(g, &v);
             };
@@ -164,8 +250,6 @@ impl Encoder {
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
 
         Ok(Self {
-            mft,
-            api,
             next_key: 0,
             last_key: 0,
             warned_keys: false,
@@ -185,17 +269,28 @@ impl Encoder {
     /// Con qué codifica.
     pub fn device(&self) -> Device {
         match &self.path {
+            Path::NvencDirect { .. } => Device::Gpu(Some("NVIDIA".into())),
             Path::Gpu { vendor, .. } => Device::Gpu(vendor.clone()),
-            Path::Cpu(_) => Device::Cpu,
+            Path::Cpu { .. } => Device::Cpu,
         }
+    }
+
+    /// Indica si el encoder acepta texturas BGRA directamente sin conversión a NV12.
+    pub fn accepts_bgra(&self) -> bool {
+        matches!(self.path, Path::NvencDirect { bgra: true, .. })
     }
 
     /// Junta los paquetes listos sin bloquear y anota cuántas imágenes más acepta el encoder.
     pub fn poll(&mut self, out: &mut Vec<Packet>) -> Result<()> {
-        let events = match &self.path {
+        let events = match &mut self.path {
+            Path::NvencDirect { ready_packets, .. } => {
+                out.append(ready_packets);
+                self.pending_input = 1;
+                return Ok(());
+            }
             Path::Gpu { events, .. } => events.clone(),
             // El de procesador codifica al recibir la imagen: lo que sale ya está, y siempre acepta otra.
-            Path::Cpu(_) => {
+            Path::Cpu { .. } => {
                 while self.pull(out)? {}
                 self.pending_input = 1;
                 return Ok(());
@@ -219,6 +314,10 @@ impl Encoder {
 
     /// Saca un paquete del encoder, si tiene uno listo.
     fn pull(&mut self, out: &mut Vec<Packet>) -> Result<bool> {
+        let mft = match &self.path {
+            Path::Gpu { mft, .. } | Path::Cpu { mft, .. } => mft.clone(),
+            Path::NvencDirect { .. } => return Ok(false),
+        };
         unsafe {
             let own = if self.provides_samples {
                 None
@@ -243,16 +342,16 @@ impl Encoder {
                 pEvents: ManuallyDrop::new(None),
             }];
             let mut status = 0u32;
-            let r = self.mft.ProcessOutput(0, &mut buf, &mut status);
+            let r = mft.ProcessOutput(0, &mut buf, &mut status);
             let sample = ManuallyDrop::take(&mut buf[0].pSample);
             drop(ManuallyDrop::take(&mut buf[0].pEvents));
             match r {
                 Ok(()) => {}
                 Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
                     drop(sample);
-                    let t = self.mft.GetOutputAvailableType(0, 0)?;
-                    self.mft.SetOutputType(0, &t, 0)?;
-                    if let Ok(info) = self.mft.GetOutputStreamInfo(0) {
+                    let t = mft.GetOutputAvailableType(0, 0)?;
+                    mft.SetOutputType(0, &t, 0)?;
+                    if let Ok(info) = mft.GetOutputStreamInfo(0) {
                         let provides = info.dwFlags
                             & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32
                                 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32)
@@ -322,39 +421,91 @@ impl Encoder {
     pub fn feed(&mut self, tex: &ID3D11Texture2D, pts: i64, dur: i64) -> Result<()> {
         unsafe {
             // Solo si el encoder no generó uno solo (con margen: los paquetes salen unos cuadros después).
-            if pts >= self.next_key && pts - self.last_key > KEY_EVERY * 3 / 2 {
+            let force_key = pts >= self.next_key && pts - self.last_key > KEY_EVERY * 3 / 2;
+            if force_key {
                 self.next_key = pts + KEY_EVERY;
-                if let Some(api) = &self.api {
-                    let _ = api.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
-                }
             }
-            let buf = match &self.path {
-                Path::Gpu { .. } => {
+            match &mut self.path {
+                Path::NvencDirect { session, ready_packets, .. } => {
+                    let mut out_ptr: *const u8 = std::ptr::null();
+                    let mut out_len = 0u32;
+                    let mut out_pts = 0i64;
+                    let mut out_is_idr = 0i32;
+                    let rc = nvenc_encode(
+                        *session,
+                        tex.as_raw(),
+                        pts,
+                        force_key as i32,
+                        &mut out_ptr,
+                        &mut out_len,
+                        &mut out_pts,
+                        &mut out_is_idr,
+                    );
+                    if rc != 0 {
+                        return Err(anyhow!("nvenc_encode failed ({rc})"));
+                    }
+                    if out_len > 0 && !out_ptr.is_null() {
+                        let data: Arc<[u8]> = std::slice::from_raw_parts(out_ptr, out_len as usize).into();
+                        let key = out_is_idr != 0 || (is_annex_b(&data) && is_keyframe(&data));
+                        if key {
+                            self.last_key = out_pts;
+                            let ps = Some(param_sets(&data)).filter(|ps| !ps.is_empty());
+                            if ps.is_some() {
+                                self.seq_header = ps;
+                            }
+                        } else if out_pts - self.last_key > KEY_LATE && !self.warned_keys {
+                            self.warned_keys = true;
+                            log(&format!("el encoder {} no genera fotogramas clave: los clips pueden salir negros o verdes", self.name));
+                        }
+                        ready_packets.push(Packet { data, pts: out_pts, key });
+                    }
+                }
+                Path::Gpu { mft, api, .. } => {
+                    if force_key {
+                        if let Some(api) = api {
+                            let _ = api.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
+                        }
+                    }
                     let buf = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, tex, 0, false)?;
                     if let Ok(b2) = buf.cast::<IMF2DBuffer>() {
                         if let Ok(len) = b2.GetContiguousLength() {
                             let _ = buf.SetCurrentLength(len);
                         }
                     }
-                    buf
+                    let s = MFCreateSample()?;
+                    s.AddBuffer(&buf)?;
+                    s.SetSampleTime(pts)?;
+                    s.SetSampleDuration(dur)?;
+                    mft.ProcessInput(0, &s, 0)?;
                 }
-                Path::Cpu(r) => r.read(tex)?,
-            };
-            let s = MFCreateSample()?;
-            s.AddBuffer(&buf)?;
-            s.SetSampleTime(pts)?;
-            s.SetSampleDuration(dur)?;
-            self.mft.ProcessInput(0, &s, 0)?;
+                Path::Cpu { mft, api, readback } => {
+                    if force_key {
+                        if let Some(api) = api {
+                            let _ = api.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
+                        }
+                    }
+                    let buf = readback.read(tex)?;
+                    let s = MFCreateSample()?;
+                    s.AddBuffer(&buf)?;
+                    s.SetSampleTime(pts)?;
+                    s.SetSampleDuration(dur)?;
+                    mft.ProcessInput(0, &s, 0)?;
+                }
+            }
         }
-        self.pending_input -= 1;
+        self.pending_input = self.pending_input.saturating_sub(1);
         Ok(())
     }
 
     /// SPS y PPS que el encoder publica en su tipo de salida. El de AMD no coincide con lo que
     /// codifica (dice POC tipo 2 y los cuadros usan tipo 0): con ese encabezado el MP4 sale negro o verde.
     fn published_header(&self) -> Option<Vec<u8>> {
+        let mft = match &self.path {
+            Path::Gpu { mft, .. } | Path::Cpu { mft, .. } => mft,
+            Path::NvencDirect { .. } => return None,
+        };
         unsafe {
-            let t = self.mft.GetOutputCurrentType(0).ok()?;
+            let t = mft.GetOutputCurrentType(0).ok()?;
             let mut v = vec![0u8; t.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER).ok()? as usize];
             t.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut v, None).ok()?;
             Some(v)
@@ -365,9 +516,23 @@ impl Encoder {
     /// que viene en el video si lo hay, y si no el que publica el encoder ahora.
     pub fn type_blob(&self) -> Option<Vec<u8>> {
         unsafe {
-            let src = self.mft.GetOutputCurrentType(0).ok()?;
-            let t = MFCreateMediaType().ok()?;
-            src.CopyAllItems(&t).ok()?;
+            let t = match &self.path {
+                Path::NvencDirect { bitrate, .. } => {
+                    let t = MFCreateMediaType().ok()?;
+                    t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok()?;
+                    t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).ok()?;
+                    t.SetUINT32(&MF_MT_AVG_BITRATE, *bitrate).ok()?;
+                    set_video_common(&t, self.width, self.height, self.fps).ok()?;
+                    t.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32).ok()?;
+                    t
+                }
+                Path::Gpu { mft, .. } | Path::Cpu { mft, .. } => {
+                    let src = mft.GetOutputCurrentType(0).ok()?;
+                    let t = MFCreateMediaType().ok()?;
+                    src.CopyAllItems(&t).ok()?;
+                    t
+                }
+            };
             if let Some(sh) = &self.seq_header {
                 t.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, sh).ok()?;
             }
@@ -382,13 +547,30 @@ impl Encoder {
 impl Drop for Encoder {
     fn drop(&mut self) {
         unsafe {
-            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
-            if let Ok(sd) = self.mft.cast::<IMFShutdown>() {
-                let _ = sd.Shutdown();
+            match &mut self.path {
+                Path::NvencDirect { session, .. } => {
+                    if !session.is_null() {
+                        nvenc_destroy(*session);
+                        *session = std::ptr::null_mut();
+                    }
+                }
+                Path::Gpu { mft, .. } | Path::Cpu { mft, .. } => {
+                    let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+                    let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+                    if let Ok(sd) = mft.cast::<IMFShutdown>() {
+                        let _ = sd.Shutdown();
+                    }
+                }
             }
         }
     }
+}
+
+unsafe fn is_nvidia(device: &ID3D11Device) -> bool {
+    let Ok(dxgi) = device.cast::<IDXGIDevice>() else { return false };
+    let Ok(adapter) = dxgi.GetAdapter() else { return false };
+    let Ok(desc) = adapter.GetDesc() else { return false };
+    desc.VendorId == 0x10DE
 }
 
 unsafe fn set_video_common(t: &IMFMediaType, w: u32, h: u32, fps: u32) -> Result<()> {
@@ -404,7 +586,7 @@ unsafe fn set_video_common(t: &IMFMediaType, w: u32, h: u32, fps: u32) -> Result
 }
 
 /// Prepara un encoder de la placa: asíncrono y leyendo las texturas de la GPU que captura.
-unsafe fn gpu_path(mft: &IMFTransform, device: &ID3D11Device, name: &str, vendor: Option<String>) -> Result<Path> {
+unsafe fn gpu_path(mft: &IMFTransform, device: &ID3D11Device, name: &str) -> Result<(IMFMediaEventGenerator, IMFDXGIDeviceManager)> {
     let attrs = mft.GetAttributes()?;
     if attrs.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) == 0 {
         bail!("el encoder {name} no es asíncrono");
@@ -418,7 +600,7 @@ unsafe fn gpu_path(mft: &IMFTransform, device: &ID3D11Device, name: &str, vendor
     let mgr = mgr.unwrap();
     mgr.ResetDevice(device, token)?;
     mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, mgr.as_raw() as usize)?;
-    Ok(Path::Gpu { events: mft.cast()?, _mgr: mgr, vendor })
+    Ok((mft.cast()?, mgr))
 }
 
 /// Encoders H.264 de la placa que captura (importa en notebooks con dos GPUs), con nombre y fabricante.

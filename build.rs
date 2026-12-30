@@ -28,6 +28,72 @@ fn main() {
     embed_resource::compile(&rc_path, embed_resource::NONE);
 
     build_blood_mp4_mux(&manifest_dir, &out);
+    build_nvenc_host(&manifest_dir, &out);
+}
+
+fn find_llvm_tool(name: &str) -> Option<std::path::PathBuf> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    let llvm_candidate = std::path::PathBuf::from(r"C:\Program Files\LLVM\bin").join(name);
+    if llvm_candidate.is_file() {
+        return Some(llvm_candidate);
+    }
+    None
+}
+
+fn build_nvenc_host(manifest_dir: &std::path::Path, out: &std::path::Path) {
+    let c_src = manifest_dir.join("native").join("nvenc_host.c");
+    let c_hdr = manifest_dir.join("native").join("nvenc_host.h");
+    println!("cargo:rerun-if-changed=native/nvenc_host.c");
+    println!("cargo:rerun-if-changed=native/nvenc_host.h");
+
+    let clang = find_llvm_tool("clang.exe")
+        .expect("clang.exe not found in PATH or C:\\Program Files\\LLVM\\bin (required for nvenc_host.c)");
+    let obj = out.join("nvenc_host.obj");
+    let lib = out.join("nvenc_host.lib");
+
+    let cc_status = std::process::Command::new(&clang)
+        .args(["-c", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "--target=x86_64-pc-windows-msvc", "-o"])
+        .arg(&obj)
+        .arg(&c_src)
+        .status()
+        .unwrap_or_else(|e| panic!("failed to spawn {}: {e}", clang.display()));
+    assert!(cc_status.success(), "compiling {} failed ({cc_status})", c_hdr.with_file_name("nvenc_host.c").display());
+
+    let archiver_status = if let Some(llvm_lib) = find_llvm_tool("llvm-lib.exe") {
+        let out_arg = format!("/out:{}", lib.display());
+        std::process::Command::new(&llvm_lib)
+            .arg(out_arg)
+            .arg(&obj)
+            .status()
+            .unwrap_or_else(|e| panic!("failed to spawn {}: {e}", llvm_lib.display()))
+    } else if let Some(lib_exe) = find_llvm_tool("lib.exe") {
+        let out_arg = format!("/out:{}", lib.display());
+        std::process::Command::new(&lib_exe)
+            .arg(out_arg)
+            .arg(&obj)
+            .status()
+            .unwrap_or_else(|e| panic!("failed to spawn {}: {e}", lib_exe.display()))
+    } else if let Some(llvm_ar) = find_llvm_tool("llvm-ar.exe") {
+        std::process::Command::new(&llvm_ar)
+            .arg("rcs")
+            .arg(&lib)
+            .arg(&obj)
+            .status()
+            .unwrap_or_else(|e| panic!("failed to spawn {}: {e}", llvm_ar.display()))
+    } else {
+        panic!("no static archiver found (llvm-lib.exe, lib.exe, or llvm-ar.exe)");
+    };
+    assert!(archiver_status.success(), "archiving {} failed ({archiver_status})", lib.display());
+
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=nvenc_host");
 }
 
 fn find_blood_exe() -> Option<std::path::PathBuf> {
