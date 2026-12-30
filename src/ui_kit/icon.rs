@@ -1,4 +1,4 @@
-//! Íconos dibujados por código (sin archivos de recursos), monocromáticos.
+//! Íconos de la app: el ícono de ventana usa el logo oficial de Blippy (PNG embebido).
 
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
@@ -6,7 +6,6 @@ use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINF
 #[path = "icon_draw.rs"]
 mod draw;
 
-pub use draw::app_rgba;
 
 /// Ícono de la bandeja (estado grabando/pausado).
 pub fn hicon(size: u32, on: bool) -> HICON {
@@ -32,7 +31,8 @@ pub fn hicon(size: u32, on: bool) -> HICON {
     }
 }
 
-/// Ícono de las ventanas (egui).
+/// Ícono de las ventanas (egui): usa el logo oficial de Blippy.
 pub fn window_icon() -> eframe::egui::IconData {
-    eframe::egui::IconData { rgba: app_rgba(64), width: 64, height: 64 }
+    eframe::icon_data::from_png_bytes(include_bytes!("../../assets/blippy-icon-dark.png"))
+        .expect("no se pudo cargar el ícono de Blippy")
 }
