@@ -230,14 +230,20 @@ impl EditorApp {
                 }
             }
             let Some(img) = v.player.shared.frame.lock().unwrap().clone() else { continue };
+            const PREVIEW_TEX: egui::TextureOptions = egui::TextureOptions {
+                magnification: egui::TextureFilter::Linear,
+                minification: egui::TextureFilter::Linear,
+                wrap_mode: egui::TextureWrapMode::ClampToEdge,
+                mipmap_mode: Some(egui::TextureFilter::Linear),
+            };
             let n = self.layers.len();
             match self.layers.get_mut(k) {
                 Some(l) => {
-                    l.tex.set(img, egui::TextureOptions::LINEAR);
+                    l.tex.set(img, PREVIEW_TEX);
                     l.src = src;
                 }
                 None if k == n => {
-                    let tex = self.ctx.load_texture(format!("preview{k}"), img, egui::TextureOptions::LINEAR);
+                    let tex = self.ctx.load_texture(format!("preview{k}"), img, PREVIEW_TEX);
                     self.layers.push(Layer { tex, alpha, src });
                 }
                 None => {}

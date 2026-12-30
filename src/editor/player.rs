@@ -88,8 +88,8 @@ impl Player {
     pub fn open(path: PathBuf, probe: &media::Probe, ctx: egui::Context, video: bool) -> Player {
         let clock = Arc::new(Clock::new());
         let shared = Arc::new(Shared::default());
-        // Vista previa a 960 px de ancho como máximo: alcanza y es liviana.
-        let pw = probe.width.clamp(2, 960) & !1;
+        // Vista previa a resolución nativa (hasta 4K) para máxima nitidez en lienzo y pantalla completa.
+        let pw = probe.width.clamp(2, 3840) & !1;
         let ph = ((pw as u64 * probe.height as u64 / probe.width.max(1) as u64) as u32).max(2) & !1;
 
         let vtx = video.then(|| {

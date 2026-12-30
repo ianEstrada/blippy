@@ -143,7 +143,7 @@ impl EditorApp {
                 let Some(frame) = self.find(l.piece()).map(|(ti, i)| self.tracks[ti].clips[i].frame) else { continue };
                 let s = l.tex.size_vec2();
                 if let Some(pl) = frame.place((s.x, s.y), (cw, ch)) {
-                    let dst = Rect::from_min_max(canvas.min + Vec2::new(pl.dst[0], pl.dst[1]) * scale, canvas.min + Vec2::new(pl.dst[2], pl.dst[3]) * scale);
+                    let dst = clip.round_rect_to_pixels(Rect::from_min_max(canvas.min + Vec2::new(pl.dst[0], pl.dst[1]) * scale, canvas.min + Vec2::new(pl.dst[2], pl.dst[3]) * scale));
                     clip.add(image_mesh(l.tex.id(), dst, pl.uv, l.alpha));
                 }
             }
