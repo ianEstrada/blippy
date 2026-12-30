@@ -26,6 +26,89 @@ fn main() {
     writeln!(rc, "1 24 \"{}\"", rc_str(&manifest_path)).unwrap();
     write!(rc, "{}", version_info()).unwrap();
     embed_resource::compile(&rc_path, embed_resource::NONE);
+
+    build_blood_mp4_mux(&manifest_dir, &out);
+}
+
+fn find_blood_exe() -> Option<std::path::PathBuf> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join("blood.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let candidate = std::path::PathBuf::from(local_app_data)
+            .join("Programs")
+            .join("Blood")
+            .join("bin")
+            .join("blood.exe");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn target_profile_dir(out: &std::path::Path) -> Option<&std::path::Path> {
+    out.ancestors().find_map(|p| {
+        (p.file_name() == Some(std::ffi::OsStr::new("build")))
+            .then(|| p.parent())
+            .flatten()
+    })
+}
+
+fn build_blood_mp4_mux(manifest_dir: &std::path::Path, out: &std::path::Path) {
+    println!("cargo:rerun-if-changed=blood/mp4_mux/mp4_mux.blood");
+    println!("cargo:rerun-if-changed=blood/mp4_mux/package.blood");
+
+    let Some(blood_exe) = find_blood_exe() else {
+        println!("cargo:warning=blood.exe not found; skipping blippy_mp4_mux.dll build (will fall back to IMFSinkWriter)");
+        return;
+    };
+
+    let dll_out = out.join("blippy_mp4_mux.dll");
+    let pkg_dir = manifest_dir.join("blood").join("mp4_mux");
+
+    let mut path_entries = Vec::new();
+    if let Some(blood_dir) = blood_exe.parent() {
+        path_entries.push(blood_dir.to_path_buf());
+    }
+    let llvm_bin = std::path::PathBuf::from(r"C:\Program Files\LLVM\bin");
+    if llvm_bin.is_dir() {
+        path_entries.push(llvm_bin);
+    }
+    if let Some(existing) = std::env::var_os("PATH") {
+        path_entries.extend(std::env::split_paths(&existing));
+    }
+    let new_path = std::env::join_paths(path_entries).unwrap_or_default();
+
+    let status = std::process::Command::new(&blood_exe)
+        .current_dir(&pkg_dir)
+        .env("PATH", new_path)
+        .args(["build", "blippy_mp4_mux", "--emit", "cdylib", "-o"])
+        .arg(&dll_out)
+        .status();
+
+    match status {
+        Ok(s) if s.success() && dll_out.is_file() => {
+            println!("cargo:rustc-env=BLIPPY_MP4_MUX_DLL={}", dll_out.display());
+            if let Some(profile_dir) = target_profile_dir(out) {
+                let dst = profile_dir.join("blippy_mp4_mux.dll");
+                if let Err(e) = std::fs::copy(&dll_out, &dst) {
+                    println!("cargo:warning=failed to copy blippy_mp4_mux.dll to {}: {e}", dst.display());
+                }
+            }
+        }
+        Ok(s) => {
+            println!("cargo:warning=blood build blippy_mp4_mux failed ({s}); will fall back to IMFSinkWriter");
+        }
+        Err(e) => {
+            println!("cargo:warning=failed to spawn blood.exe: {e}; will fall back to IMFSinkWriter");
+        }
+    }
 }
 
 /// Lo que se ve en Propiedades → Detalles, el Administrador de tareas y el mezclador de volumen.

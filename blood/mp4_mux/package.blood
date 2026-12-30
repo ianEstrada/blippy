@@ -1,0 +1,6 @@
+Package {
+    name: "blippy_mp4_mux"
+    version: "0.1.0"
+    entry: "blippy_mp4_mux.main"
+    ffi: Ffi { symbols: ["blippy_mp4_size", "blippy_mp4_write"] }
+}
