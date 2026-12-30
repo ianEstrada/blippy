@@ -128,13 +128,33 @@ impl SettingsApp {
 
     pub(super) fn home_page(&mut self, ui: &mut egui::Ui) {
         page_title(ui, tr!("Inicio", "Home", "Início"), tr!("Cómo se graban tus clips.", "How your clips are recorded.", "Como seus clipes são gravados."));
-        // Lo primero que se busca: con qué tecla se guarda un clip. Va arriba y se cambia ahí mismo.
+        // Lo primero que se busca: con qué tecla se guarda un clip. Va arriba a todo ancho y se cambia ahí mismo.
         self.clip_key_hero(ui);
-        ui.add_space(12.0);
-        self.editor_hero(ui);
-        ui.add_space(18.0);
-        self.recording_section(ui);
-        self.audio_section(ui);
+        ui.add_space(16.0);
+        let avail = ui.available_width();
+        if avail >= 920.0 {
+            let gap = 22.0;
+            let left_w = ((avail - gap) * 0.56).floor();
+            let right_w = (avail - gap - left_w).max(340.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.allocate_ui_with_layout(egui::vec2(left_w, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(left_w);
+                    self.recording_section(ui);
+                });
+                ui.allocate_ui_with_layout(egui::vec2(right_w, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(right_w);
+                    self.audio_section(ui, true);
+                    ui.add_space(14.0);
+                    self.editor_hero(ui);
+                });
+            });
+        } else {
+            self.recording_section(ui);
+            self.audio_section(ui, false);
+            ui.add_space(12.0);
+            self.editor_hero(ui);
+        }
     }
 
     /// Versión nueva: un botón más al pie de la barra lateral, del tamaño de los otros (como en
@@ -207,7 +227,7 @@ impl SettingsApp {
                 let button_w = button_width(ui, Some(Glyph::Film), open).max(150.0);
                 ui.horizontal(|ui| {
                     // El botón tiene su lugar a la derecha; el texto usa el que queda y sigue en otra línea si no entra.
-                    let text_w = ui.available_width() - button_w - ui.spacing().item_spacing.x;
+                    let text_w = (ui.available_width() - button_w - ui.spacing().item_spacing.x).max(120.0);
                     ui.vertical(|ui| {
                         ui.set_width(text_w);
                         ui.label(RichText::new(tr!("Editor de clips", "Clip editor", "Editor de clipes")).family(bold()).size(17.0).color(TEXT));
@@ -216,7 +236,7 @@ impl SettingsApp {
                             "Trim, join and export your plays into a single video.",
                             "Corte, junte e exporte suas jogadas em um só vídeo."
                         );
-                        ui.label(RichText::new(sub).color(MUTED));
+                        ui.add(egui::Label::new(RichText::new(sub).color(MUTED)).wrap());
                         let info = match self.clips {
                             (0, _) => tr!("Todavía no hay clips guardados.", "No saved clips yet.", "Ainda não há clipes salvos.").to_string(),
                             (n, last) => {
@@ -227,7 +247,7 @@ impl SettingsApp {
                                 }
                             }
                         };
-                        ui.label(RichText::new(info).size(12.5).color(MUTED));
+                        ui.add(egui::Label::new(RichText::new(info).size(12.5).color(MUTED)).wrap());
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if icon_button(ui, Glyph::Film, open, Kind::Secondary, egui::vec2(button_w, 40.0)).clicked() {
@@ -290,9 +310,9 @@ impl SettingsApp {
     }
 
     /// Con qué se codifica, mientras graba. Si es el procesador, por qué y qué cambia.
-    fn encoder_row(&self, ui: &mut egui::Ui) {
+    fn encoder_row(&self, ui: &mut egui::Ui, label_w: f32) {
         let Some(d) = self.recorder.device.as_ref().filter(|_| self.main_running && self.cfg.enabled) else { return };
-        row(ui, tr!("Codifica con", "Encoding with", "Codifica com"), LABEL_W, |ui| {
+        row(ui, tr!("Codifica con", "Encoding with", "Codifica com"), label_w, |ui| {
             let label = match d {
                 Device::Gpu(Some(v)) => trf!("Placa de video ({v})", "Graphics card ({v})", "Placa de vídeo ({v})"),
                 Device::Gpu(None) => tr!("Placa de video", "Graphics card", "Placa de vídeo").into(),
@@ -304,7 +324,7 @@ impl SettingsApp {
             let (p, fps) = (CPU_MAX_SHORT, CPU_MAX_FPS);
             hint(
                 ui,
-                LABEL_W + 8.0,
+                label_w + 8.0,
                 trf!(
                     "Tu placa de video no tiene codificador de video o no se pudo usar, así que Blippy usa el procesador y graba hasta {p}p a {fps} cuadros por segundo para no frenar el juego.",
                     "Your graphics card has no video encoder or it couldn't be used, so Blippy uses the processor and records up to {p}p at {fps} frames per second so it doesn't slow down your game.",
@@ -315,9 +335,11 @@ impl SettingsApp {
     }
 
     fn recording_section(&mut self, ui: &mut egui::Ui) {
+        let label_w = if ui.available_width() < 640.0 { 138.0 } else { LABEL_W };
+        let hint_indent = label_w + 8.0;
         section(ui, tr!("Grabación", "Recording", "Gravação"), |ui| {
             let max = self.cfg.max_seconds();
-            row(ui, tr!("Duración del clip", "Clip length", "Duração do clipe"), LABEL_W, |ui| {
+            row(ui, tr!("Duración del clip", "Clip length", "Duração do clipe"), label_w, |ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() - 104.0).max(80.0);
                 ui.add(
                     egui::Slider::new(&mut self.cfg.seconds, MIN_SECONDS..=max)
@@ -339,9 +361,9 @@ impl SettingsApp {
                     " Com esta qualidade e a RAM do seu PC, vai até {max}."
                 );
             }
-            hint(ui, LABEL_W + 8.0, why);
+            hint(ui, hint_indent, why);
             divider(ui);
-            row(ui, tr!("Calidad", "Quality", "Qualidade"), LABEL_W, |ui| {
+            row(ui, tr!("Calidad", "Quality", "Qualidade"), label_w, |ui| {
                 // 0 = "Personalizada": se elige el bitrate a mano.
                 let mut q = if self.custom_quality || !QUALITY.contains(&self.cfg.bitrate_mbps) { 0 } else { self.cfg.bitrate_mbps };
                 let opts = [
@@ -358,13 +380,13 @@ impl SettingsApp {
                 }
             });
             if self.custom_quality || !QUALITY.contains(&self.cfg.bitrate_mbps) {
-                row(ui, "", LABEL_W, |ui| {
+                row(ui, "", label_w, |ui| {
                     ui.spacing_mut().slider_width = (ui.available_width() - 104.0).max(80.0);
                     ui.add(egui::Slider::new(&mut self.cfg.bitrate_mbps, MIN_MBPS..=MAX_MBPS).suffix(" Mbps"));
                 });
                 hint(
                     ui,
-                    LABEL_W + 8.0,
+                    hint_indent,
                     tr!(
                         "Más Mbps, mejor imagen y clips más pesados. A 1080p y 60 fps, 40 a 60 ya se ve muy bien; a 1440p o 4K, conviene 80 o más.",
                         "More Mbps, better image and bigger clips. At 1080p and 60 fps, 40 to 60 already looks great; at 1440p or 4K, go for 80 or more.",
@@ -374,7 +396,7 @@ impl SettingsApp {
             }
             // Más calidad, menos segundos entran en la RAM: se recorta en el mismo cuadro.
             self.cfg.seconds = self.cfg.seconds.min(self.cfg.max_seconds());
-            row(ui, tr!("Resolución", "Resolution", "Resolução"), LABEL_W, |ui| {
+            row(ui, tr!("Resolución", "Resolution", "Resolução"), label_w, |ui| {
                 let native = tr!("Como el monitor", "Same as monitor", "Igual ao monitor");
                 let labels = RESOLUTIONS.map(|r| if r == 0 { native.to_string() } else { format!("{r}p") });
                 let opts: Vec<(u32, &str)> = RESOLUTIONS.iter().zip(&labels).map(|(&r, l)| (r, l.as_str())).collect();
@@ -382,28 +404,28 @@ impl SettingsApp {
             });
             hint(
                 ui,
-                LABEL_W + 8.0,
+                hint_indent,
                 tr!(
                     "Con la forma de tu monitor: si jugás con resolución estirada, el clip sale estirado como lo ves. Menos resolución, clips más livianos.",
                     "With your monitor's shape: if you play stretched, the clip comes out stretched just as you see it. Lower resolution, lighter clips.",
                     "Com o formato do seu monitor: se você joga com resolução esticada, o clipe sai esticado como você vê. Menos resolução, clipes mais leves."
                 ),
             );
-            row(ui, tr!("Cuadros por segundo", "Frames per second", "Quadros por segundo"), LABEL_W, |ui| {
+            row(ui, tr!("Cuadros por segundo", "Frames per second", "Quadros por segundo"), label_w, |ui| {
                 seg(ui, &mut self.cfg.fps, &[(30, "30"), (60, "60"), (120, "120")]);
             });
             hint(
                 ui,
-                LABEL_W + 8.0,
+                hint_indent,
                 tr!(
                     "Video MP4 (H.264): se reproduce en cualquier PC, celular, Discord o WhatsApp.",
                     "MP4 video (H.264): plays on any PC, phone, Discord or WhatsApp.",
                     "Vídeo MP4 (H.264): roda em qualquer PC, celular, Discord ou WhatsApp."
                 ),
             );
-            self.encoder_row(ui);
+            self.encoder_row(ui, label_w);
             divider(ui);
-            row(ui, tr!("Qué se graba", "What's recorded", "O que é gravado"), LABEL_W, |ui| {
+            row(ui, tr!("Qué se graba", "What's recorded", "O que é gravado"), label_w, |ui| {
                 let opts = [
                     (CaptureMode::Screen, tr!("Toda la pantalla", "Whole screen", "Tela inteira")),
                     (CaptureMode::GamesOnly, tr!("Solo juegos", "Games only", "Só jogos")),
@@ -412,7 +434,7 @@ impl SettingsApp {
             });
             hint(
                 ui,
-                LABEL_W + 8.0,
+                hint_indent,
                 if self.cfg.capture_mode == CaptureMode::GamesOnly {
                     tr!(
                         "Graba solo el juego en pantalla completa, en el monitor donde esté. Si lo minimizás o lo tapás con otra ventana, esa parte del clip queda en negro y no se ve tu escritorio.",
@@ -431,7 +453,7 @@ impl SettingsApp {
             if self.cfg.capture_mode == CaptureMode::Screen {
                 // Al principio de la columna de controles, como los interruptores de audio de esta página, con la
                 // aclaración al lado.
-                row(ui, tr!("Grabar el cursor", "Record the cursor", "Gravar o cursor"), LABEL_W, |ui| {
+                row(ui, tr!("Grabar el cursor", "Record the cursor", "Gravar o cursor"), label_w, |ui| {
                     toggle(ui, &mut self.cfg.cursor);
                     ui.add_space(10.0);
                     hint_label(
@@ -441,7 +463,7 @@ impl SettingsApp {
                 });
             }
             divider(ui);
-            row(ui, tr!("Memoria", "Memory", "Memória"), LABEL_W, |ui| {
+            row(ui, tr!("Memoria", "Memory", "Memória"), label_w, |ui| {
                 let ram_mb = self.cfg.typical_ram_mb();
                 let txt = if self.cfg.capture_mode == CaptureMode::GamesOnly {
                     trf!(
@@ -457,7 +479,7 @@ impl SettingsApp {
             });
             hint(
                 ui,
-                LABEL_W + 8.0,
+                hint_indent,
                 tr!(
                     "Aproximado, como lo muestra el Administrador de tareas, con captura VFR y codificación directa en GPU. Sube un poco con más segundos, más calidad o mucho movimiento en pantalla.",
                     "Approximate, as Task Manager shows it, using VFR capture and direct GPU encoding. It goes up a bit with more seconds, higher quality or lots of motion on screen.",
@@ -465,7 +487,7 @@ impl SettingsApp {
                 ),
             );
             divider(ui);
-            row(ui, tr!("Carpeta", "Folder", "Pasta"), LABEL_W, |ui| {
+            row(ui, tr!("Carpeta", "Folder", "Pasta"), label_w, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if button(ui, tr!("Cambiar", "Change", "Alterar"), Kind::Secondary).clicked() {
                         if let Some(p) = rfd::FileDialog::new()
@@ -533,12 +555,14 @@ impl SettingsApp {
         });
     }
 
-    fn audio_section(&mut self, ui: &mut egui::Ui) {
+    fn audio_section(&mut self, ui: &mut egui::Ui, compact: bool) {
+        let label_w = if compact { 104.0 } else { LABEL_W };
+        let hint_indent = if compact { 0.0 } else { LABEL_W + 8.0 };
         section(ui, tr!("Audio", "Audio", "Áudio"), |ui| {
-            volume_row(ui, tr!("Juego", "Game", "Jogo"), &mut self.cfg.game_audio, &mut self.cfg.game_volume);
+            volume_row(ui, tr!("Juego", "Game", "Jogo"), label_w, &mut self.cfg.game_audio, &mut self.cfg.game_volume);
             hint(
                 ui,
-                LABEL_W + 8.0,
+                hint_indent,
                 if self.cfg.game_audio {
                     tr!(
                         "Se detecta solo: el juego que tengas en pantalla completa. Mientras no haya uno, todo va a Escritorio.",
@@ -554,10 +578,10 @@ impl SettingsApp {
                 },
             );
             divider(ui);
-            volume_row(ui, tr!("Escritorio", "Desktop", "Área de trabalho"), &mut self.cfg.desktop_audio, &mut self.cfg.desktop_volume);
-            hint(ui, LABEL_W + 8.0, tr!("Todo lo demás: Discord, música, navegador.", "Everything else: Discord, music, browser.", "Todo o resto: Discord, música, navegador."));
+            volume_row(ui, tr!("Escritorio", "Desktop", "Área de trabalho"), label_w, &mut self.cfg.desktop_audio, &mut self.cfg.desktop_volume);
+            hint(ui, hint_indent, tr!("Todo lo demás: Discord, música, navegador.", "Everything else: Discord, music, browser.", "Todo o resto: Discord, música, navegador."));
             divider(ui);
-            row(ui, tr!("Micrófono", "Microphone", "Microfone"), LABEL_W, |ui| {
+            row(ui, tr!("Micrófono", "Microphone", "Microfone"), label_w, |ui| {
                 let tip = if self.cfg.mic_audio {
                     tr!("Apagar micrófono", "Turn off microphone", "Desligar microfone")
                 } else {
@@ -571,43 +595,49 @@ impl SettingsApp {
                 });
             });
             if self.cfg.mic_audio {
-                row(ui, "", LABEL_W, |ui| {
+                let mic_picker = |ui: &mut egui::Ui, s: &mut Self| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if button(ui, tr!("Actualizar", "Refresh", "Atualizar"), Kind::Secondary)
                             .on_hover_text(tr!("Buscar micrófonos conectados", "Look for connected microphones", "Procurar microfones conectados"))
                             .clicked()
                         {
-                            self.mics = audio::capture_devices();
+                            s.mics = audio::capture_devices();
                         }
                         let default = tr!("Predeterminado de Windows", "Windows default", "Padrão do Windows");
-                        let current = if self.cfg.mic_device.is_empty() {
+                        let current = if s.cfg.mic_device.is_empty() {
                             default.to_string()
                         } else {
-                            self.mics
+                            s.mics
                                 .iter()
-                                .find(|(id, _)| *id == self.cfg.mic_device)
+                                .find(|(id, _)| *id == s.cfg.mic_device)
                                 .map(|(_, n)| n.clone())
                                 .unwrap_or_else(|| tr!("Micrófono desconectado", "Microphone disconnected", "Microfone desconectado").into())
                         };
                         let w = ui.available_width();
                         egui::ComboBox::from_id_salt("mic")
-                            .width(w - 8.0)
+                            .width((w - 8.0).max(80.0))
                             .truncate()
                             .selected_text(current.clone())
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.cfg.mic_device, String::new(), default);
-                                for (id, name) in self.mics.clone() {
-                                    ui.selectable_value(&mut self.cfg.mic_device, id, name);
+                                ui.selectable_value(&mut s.cfg.mic_device, String::new(), default);
+                                for (id, name) in s.mics.clone() {
+                                    ui.selectable_value(&mut s.cfg.mic_device, id, name);
                                 }
                             })
                             .response
                             .on_hover_text(current);
                     });
-                });
+                };
+                if compact {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| mic_picker(ui, self));
+                } else {
+                    row(ui, "", label_w, |ui| mic_picker(ui, self));
+                }
             }
             hint(
                 ui,
-                LABEL_W + 8.0,
+                hint_indent,
                 if self.cfg.mic_audio {
                     tr!(
                         "Tu voz se mezcla en el clip. También lo podés prender o apagar desde el ícono de la bandeja.",
@@ -663,8 +693,8 @@ impl SettingsApp {
 }
 
 /// Fila de audio: interruptor + volumen + porcentaje.
-fn volume_row(ui: &mut egui::Ui, label: &str, on: &mut bool, vol: &mut u32) {
-    row(ui, label, LABEL_W, |ui| {
+fn volume_row(ui: &mut egui::Ui, label: &str, label_w: f32, on: &mut bool, vol: &mut u32) {
+    row(ui, label, label_w, |ui| {
         toggle(ui, on).on_hover_text(if *on { tr!("Silenciar", "Mute", "Silenciar") } else { tr!("Activar", "Unmute", "Ativar") });
         ui.add_space(8.0);
         ui.add_enabled_ui(*on, |ui| {
