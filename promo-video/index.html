@@ -12,7 +12,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
-    <title>Blippy — Symbiote Metamorphosis Promo</title>
+    <title>Blippy — Symbiote Metamorphosis Promo v2</title>
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
       @font-face {
@@ -28,7 +28,7 @@
         --muted: #a1a1aa;
         --accentBlood: #e11d48;
         --accentRust: #f97316;
-        --font-display: "Electrolize", "Inter", sans-serif;
+        --font-display: "Electrolize", sans-serif;
         --font-mono: "JetBrains Mono", "Space Mono", monospace;
       }
       * {
@@ -63,6 +63,29 @@
         width: 1920px;
         height: 1080px;
       }
+
+      /* Integrated from HyperFrames registry component: compositions/components/grain-overlay.html
+         Driven deterministically via GSAP property setter for frame-accurate seek-safety */
+      #grain-overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        overflow: hidden;
+        z-index: 20;
+      }
+      #grain-overlay .grain-texture {
+        position: absolute;
+        top: -50%;
+        left: -50%;
+        width: 200%;
+        height: 200%;
+        background: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+        opacity: 0.065;
+        mix-blend-mode: screen;
+      }
     </style>
   </head>
   <body>
@@ -70,19 +93,21 @@
       id="root"
       data-composition-id="main"
       data-start="0"
-      data-duration="14"
+      data-duration="15"
       data-width="1920"
       data-height="1080"
+      data-motion-blur="on"
     >
       <div id="bg-oled" data-layout-ignore></div>
 
+      <!-- Track 1: Back-to-back cinematic scenes (15.0s total) -->
       <div
         id="scene1-origin"
         class="scene-host"
         data-composition-id="scene1-origin"
         data-composition-src="compositions/scene1-origin.html"
         data-start="0"
-        data-duration="3.5"
+        data-duration="3.2"
         data-track-index="1"
         data-track-kind="graphics"
         data-width="1920"
@@ -95,8 +120,8 @@
         class="scene-host"
         data-composition-id="scene2-symbiote"
         data-composition-src="compositions/scene2-symbiote.html"
-        data-start="3.5"
-        data-duration="4.0"
+        data-start="3.2"
+        data-duration="4.4"
         data-track-index="1"
         data-track-kind="graphics"
         data-width="1920"
@@ -109,8 +134,8 @@
         class="scene-host"
         data-composition-id="scene3-unleashed"
         data-composition-src="compositions/scene3-unleashed.html"
-        data-start="7.5"
-        data-duration="4.0"
+        data-start="7.6"
+        data-duration="4.2"
         data-track-index="1"
         data-track-kind="graphics"
         data-width="1920"
@@ -123,18 +148,83 @@
         class="scene-host"
         data-composition-id="scene4-credits"
         data-composition-src="compositions/scene4-credits.html"
-        data-start="11.5"
-        data-duration="2.5"
+        data-start="11.8"
+        data-duration="3.2"
         data-track-index="1"
         data-track-kind="graphics"
         data-width="1920"
         data-height="1080"
         style="z-index: 4"
       ></div>
+
+      <!-- Track 2: Registry Chromatic Radial Split Impact Overlay -->
+      <div
+        id="chromatic-radial-split"
+        class="scene-host"
+        data-composition-id="chromatic-radial-split"
+        data-composition-src="compositions/chromatic-radial-split.html"
+        data-start="0"
+        data-duration="15"
+        data-track-index="2"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+        data-motion-blur="off"
+        data-layout-ignore
+        style="z-index: 10; pointer-events: none"
+      ></div>
+
+      <!-- Global deterministic 35mm film grain overlay (from registry grain-overlay) -->
+      <div id="grain-overlay" data-motion-blur="off" data-layout-ignore>
+        <div id="grain-texture-el" class="grain-texture"></div>
+      </div>
+
+      <!-- Track 3: Synchronized 48kHz stereo -14 LUFS SFX bed -->
+      <audio
+        id="sfx-bed"
+        class="clip"
+        src="assets/sfx.wav"
+        data-start="0"
+        data-duration="15"
+        data-track-index="3"
+        data-volume="1"
+        preload="auto"
+      ></audio>
     </div>
+
     <script>
       const tl = gsap.timeline({ paused: true });
-      tl.to("#bg-oled", { opacity: 1, duration: 14, ease: "none" }, 0);
+      tl.set("#bg-oled", { opacity: 1 }, 0);
+
+      // Seek-safe deterministic grain stepping (15 fps cinema grain jitter, zero Math.random())
+      const grainEl = document.getElementById("grain-texture-el");
+      const grainOffsets = [
+        [0, 0],
+        [-5, -5],
+        [-10, 5],
+        [5, -10],
+        [-5, 15],
+        [-10, 5],
+        [15, 0],
+        [0, 10],
+        [-15, 0],
+        [10, 5],
+      ];
+      const grainDriver = { t: 0 };
+      Object.defineProperty(grainDriver, "time", {
+        get: function () {
+          return this.t;
+        },
+        set: function (next) {
+          this.t = next;
+          if (!grainEl) return;
+          const idx = Math.floor(next * 15) % grainOffsets.length;
+          const o = grainOffsets[idx];
+          gsap.set(grainEl, { xPercent: o[0] * 0.6, yPercent: o[1] * 0.6 });
+        },
+      });
+      tl.to(grainDriver, { time: 15, duration: 15, ease: "none" }, 0);
+
       window.__timelines["main"] = tl;
     </script>
   </body>

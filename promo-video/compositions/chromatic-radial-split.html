@@ -1,0 +1,173 @@
+<!-- hyperframes-registry-item: chromatic-radial-split (adapted as transparent impact overlay) -->
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: transparent;
+      pointer-events: none;
+    }
+    .crs-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .crs-canvas {
+      position: absolute;
+      inset: 0;
+      width: 1920px;
+      height: 1080px;
+      mix-blend-mode: screen;
+    }
+    .crs-ring {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 420px;
+      height: 420px;
+      margin-left: -210px;
+      margin-top: -210px;
+      border-radius: 50%;
+      pointer-events: none;
+      opacity: 0;
+      mix-blend-mode: screen;
+    }
+    .crs-ring-r {
+      border: 4px solid rgba(225, 29, 72, 0.95);
+    }
+    .crs-ring-c {
+      border: 3px solid rgba(56, 189, 248, 0.85);
+    }
+    .crs-edge-bar-l,
+    .crs-edge-bar-r {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 24px;
+      opacity: 0;
+      mix-blend-mode: screen;
+      pointer-events: none;
+    }
+    .crs-edge-bar-l {
+      left: 0;
+      background: linear-gradient(90deg, rgba(225, 29, 72, 0.85), rgba(225, 29, 72, 0));
+    }
+    .crs-edge-bar-r {
+      right: 0;
+      background: linear-gradient(270deg, rgba(56, 189, 248, 0.72), rgba(56, 189, 248, 0));
+    }
+    .crs-slash-flare {
+      position: absolute;
+      left: -10%;
+      right: -10%;
+      top: 534px;
+      height: 12px;
+      background: linear-gradient(
+        90deg,
+        rgba(225, 29, 72, 0) 0%,
+        rgba(225, 29, 72, 0.92) 30%,
+        rgba(255, 255, 255, 0.95) 50%,
+        rgba(56, 189, 248, 0.82) 70%,
+        rgba(56, 189, 248, 0) 100%
+      );
+      opacity: 0;
+      mix-blend-mode: screen;
+    }
+  </style>
+
+  <div id="root" data-composition-id="chromatic-radial-split" data-width="1920" data-height="1080" data-layout-ignore>
+    <div id="crs-clip" class="clip crs-layer" data-start="0" data-duration="15" data-layout-ignore>
+      <div id="crs-ring-r" class="crs-ring crs-ring-r"></div>
+      <div id="crs-ring-c" class="crs-ring crs-ring-c"></div>
+      <div id="crs-edge-l" class="crs-edge-bar-l"></div>
+      <div id="crs-edge-r" class="crs-edge-bar-r"></div>
+      <div id="crs-slash" class="crs-slash-flare"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const ringR = document.getElementById("crs-ring-r");
+      const ringC = document.getElementById("crs-ring-c");
+      const edgeL = document.getElementById("crs-edge-l");
+      const edgeR = document.getElementById("crs-edge-r");
+      const slash = document.getElementById("crs-slash");
+
+      // Exact global impact timestamps synchronized with promo-video/assets/sfx.wav
+      // strength controls ring spread & RGB channel offset; mode = "radial" | "whip" | "slam"
+      const IMPACTS = [
+        { t: 1.6, dur: 0.34, strength: 0.72, mode: "slam" },   // Clippy armor rip
+        { t: 3.85, dur: 0.38, strength: 0.65, mode: "radial" }, // Droplet slam 1
+        { t: 4.2, dur: 0.42, strength: 0.82, mode: "radial" },  // Droplet slam 2
+        { t: 4.65, dur: 0.56, strength: 1.0, mode: "radial" },  // Droplet slam 3 (heaviest)
+        { t: 7.6, dur: 0.46, strength: 1.0, mode: "slam" },     // Blippy slam impact
+        { t: 8.9, dur: 0.24, strength: 0.52, mode: "whip" },    // Stat whip-pan 1
+        { t: 9.85, dur: 0.24, strength: 0.52, mode: "whip" },   // Stat whip-pan 2
+        { t: 10.8, dur: 0.26, strength: 0.6, mode: "whip" },    // Stat whip-pan 3
+      ];
+
+      function evalChromatic(t) {
+        let rScale = 0.2,
+          cScale = 0.2,
+          rOp = 0,
+          cOp = 0,
+          rOff = 0,
+          cOff = 0,
+          edgeOp = 0,
+          slashOp = 0,
+          slashSx = 0.1;
+
+        for (let i = 0; i < IMPACTS.length; i++) {
+          const imp = IMPACTS[i];
+          const dt = t - imp.t;
+          if (dt >= 0 && dt < imp.dur) {
+            const p = dt / imp.dur;
+            // Fast explosive attack, crisp exponential decay (matches radial split shader curve)
+            const env = Math.pow(1 - p, 2.35) * imp.strength;
+            const split = Math.sin(p * Math.PI) * 32 * imp.strength;
+
+            if (imp.mode === "radial" || imp.mode === "slam") {
+              const s = 0.28 + Math.pow(p, 0.55) * 4.4 * imp.strength;
+              rScale = Math.max(rScale, s + 0.14 * imp.strength);
+              cScale = Math.max(cScale, s - 0.08 * imp.strength);
+              rOp = Math.max(rOp, env * 0.78);
+              cOp = Math.max(cOp, env * 0.58);
+              rOff = split;
+              cOff = -split;
+            }
+            if (imp.mode === "slam") {
+              slashOp = Math.max(slashOp, env * 0.95);
+              slashSx = Math.max(slashSx, 0.25 + Math.pow(p, 0.45) * 1.3);
+            }
+            edgeOp = Math.max(edgeOp, env * 0.72);
+          }
+        }
+
+        gsap.set(ringR, { opacity: rOp, scale: rScale, x: rOff });
+        gsap.set(ringC, { opacity: cOp, scale: cScale, x: cOff });
+        gsap.set(edgeL, { opacity: edgeOp });
+        gsap.set(edgeR, { opacity: edgeOp });
+        gsap.set(slash, { opacity: slashOp, scaleX: slashSx });
+      }
+
+      const tl = gsap.timeline({ paused: true });
+      const driver = { t: 0 };
+      Object.defineProperty(driver, "time", {
+        get: function () {
+          return this.t;
+        },
+        set: function (next) {
+          this.t = next;
+          evalChromatic(next);
+        },
+      });
+      evalChromatic(0);
+      tl.to(driver, { time: 15, duration: 15, ease: "none" }, 0);
+
+      window.__timelines["chromatic-radial-split"] = tl;
+    })();
+  </script>
+</template>

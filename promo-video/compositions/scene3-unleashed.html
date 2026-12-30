@@ -12,7 +12,19 @@
       inset: 0;
       background: #000000;
       overflow: hidden;
-      font-family: "Electrolize", "Inter", sans-serif;
+      font-family: "Electrolize", sans-serif;
+    }
+    .camera-shake-frame {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      perspective: 1400px;
+    }
+    .camera-shake-rig {
+      position: absolute;
+      inset: 0;
+      transform-style: preserve-3d;
+      will-change: transform;
     }
     .s3-layer {
       position: absolute;
@@ -20,44 +32,38 @@
     }
     .s3-grid {
       position: absolute;
-      inset: 0;
+      inset: -160px;
       background-image:
-        linear-gradient(to right, rgba(225, 29, 72, 0.07) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(225, 29, 72, 0.07) 1px, transparent 1px);
+        linear-gradient(to right, rgba(225, 29, 72, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(225, 29, 72, 0.08) 1px, transparent 1px);
       background-size: 96px 96px;
-      opacity: 0.6;
+      opacity: 0.52;
+    }
+    .s3-hero-glow {
+      position: absolute;
+      left: 360px;
+      top: -20px;
+      width: 1200px;
+      height: 1120px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgba(225, 29, 72, 0.28) 0%,
+        rgba(136, 19, 55, 0.09) 42%,
+        rgba(0, 0, 0, 0) 74%
+      );
+      opacity: 0.85;
     }
     .s3-vignette {
       position: absolute;
       inset: 0;
       background: radial-gradient(
-        ellipse 68% 64% at 50% 42%,
-        rgba(0, 0, 0, 0) 15%,
-        rgba(0, 0, 0, 0.85) 75%,
+        ellipse 72% 68% at 50% 50%,
+        rgba(0, 0, 0, 0) 18%,
+        rgba(0, 0, 0, 0.78) 76%,
         #000000 100%
       );
-    }
-    .s3-hero-glow {
-      position: absolute;
-      left: 360px;
-      top: -60px;
-      width: 1200px;
-      height: 820px;
-      border-radius: 50%;
-      background: radial-gradient(
-        ellipse,
-        rgba(225, 29, 72, 0.3) 0%,
-        rgba(136, 19, 55, 0.1) 42%,
-        rgba(0, 0, 0, 0) 72%
-      );
-      opacity: 0;
-    }
-    .s3-svg {
-      position: absolute;
-      left: 0;
-      top: 0;
-      width: 1920px;
-      height: 1080px;
+      pointer-events: none;
     }
     .s3-top-meta {
       position: absolute;
@@ -69,39 +75,36 @@
       align-items: center;
       font-family: "JetBrains Mono", "Space Mono", monospace;
       font-size: 16px;
-      letter-spacing: 0.2em;
+      letter-spacing: 0.22em;
       color: #a1a1aa;
-      opacity: 0;
     }
     .s3-meta-dot {
       display: inline-block;
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #ff2e54;
+      background: #e11d48;
       margin-right: 12px;
       vertical-align: middle;
     }
-    /* Main Hero Lockup: Mark + BLIPPY Electrolize */
+
+    /* BEAT A (0.00-1.30s): Hero Slam Lockup */
+    .s3-beat {
+      position: absolute;
+      inset: 0;
+      transform-style: preserve-3d;
+    }
     .s3-lockup-wrap {
       position: absolute;
-      left: 0;
-      right: 0;
-      top: 235px;
+      inset: 0;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 44px;
-    }
-    .s3-mark-box {
-      width: 280px;
-      height: 280px;
-      flex-shrink: 0;
-      position: relative;
+      gap: 48px;
     }
     .s3-mark-svg {
-      width: 280px;
-      height: 280px;
+      width: 290px;
+      height: 290px;
       display: block;
     }
     .s3-title-col {
@@ -110,348 +113,468 @@
       align-items: flex-start;
     }
     .s3-brand-title {
-      font-family: "Electrolize", "Inter", sans-serif;
-      font-size: 148px;
-      line-height: 0.94;
+      font-family: "Electrolize", sans-serif;
+      font-size: 174px;
+      line-height: 0.9;
       letter-spacing: 0.14em;
       color: #ffffff;
-      text-shadow: 0 0 36px rgba(225, 29, 72, 0.36);
-      opacity: 0;
+      text-shadow: 0 0 42px rgba(225, 29, 72, 0.45);
     }
     .s3-underline-bar {
-      width: 615px;
-      height: 4px;
-      margin-top: 14px;
-      background: linear-gradient(90deg, #ff2e54 0%, #e11d48 68%, rgba(225, 29, 72, 0) 100%);
+      width: 720px;
+      height: 5px;
+      margin-top: 16px;
+      background: linear-gradient(90deg, #e11d48 0%, #ff2e54 62%, rgba(225, 29, 72, 0) 100%);
       transform-origin: left center;
-      opacity: 0;
     }
     .s3-brand-sub {
-      margin-top: 18px;
+      margin-top: 20px;
       font-family: "JetBrains Mono", "Space Mono", monospace;
       font-size: 20px;
-      letter-spacing: 0.26em;
+      letter-spacing: 0.28em;
       color: #d4d4d8;
-      opacity: 0;
     }
-    /* Razor flare flash at t=0 */
-    .s3-flare-line {
+
+    /* BEAT B (1.30-2.25s): Asymmetric Left Monument — 3.5 MB / -98% IDLE RAM */
+    .s3-stat-left {
       position: absolute;
-      left: 0;
-      right: 0;
-      top: 536px;
-      height: 8px;
-      background: linear-gradient(
-        90deg,
-        rgba(255, 46, 84, 0) 0%,
-        #ff2e54 32%,
-        #ffffff 50%,
-        #ff2e54 68%,
-        rgba(255, 46, 84, 0) 100%
-      );
-      opacity: 0;
+      left: 168px;
+      top: 238px;
+      width: 1580px;
     }
-    /* 4 Verified Stat Chips */
-    .s3-stats-wrap {
-      position: absolute;
-      left: 112px;
-      right: 112px;
-      top: 646px;
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 28px;
+    .s3-kicker {
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 20px;
+      letter-spacing: 0.28em;
+      color: #ff4d6d;
+      margin-bottom: 14px;
     }
-    .s3-chip {
-      position: relative;
-      background: linear-gradient(180deg, rgba(18, 12, 16, 0.94) 0%, rgba(9, 9, 12, 0.96) 100%);
-      border: 1px solid rgba(225, 29, 72, 0.34);
-      border-radius: 14px;
-      padding: 34px 28px 32px;
+    .s3-giant-row {
+      display: flex;
+      align-items: baseline;
+      gap: 44px;
+    }
+    .s3-giant-num {
+      font-family: "Electrolize", sans-serif;
+      font-size: 238px;
+      line-height: 0.88;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+    }
+    .s3-delta-slash {
+      display: inline-block;
+      padding: 14px 32px;
+      background: #e11d48;
+      color: #ffffff;
+      font-family: "Electrolize", sans-serif;
+      font-size: 56px;
+      letter-spacing: 0.08em;
+      transform: skewX(-12deg);
+    }
+    .s3-delta-slash span {
+      display: inline-block;
+      transform: skewX(12deg);
+    }
+    .s3-compare-bars {
+      margin-top: 52px;
+      width: 1180px;
       display: flex;
       flex-direction: column;
-      align-items: flex-start;
-      overflow: hidden;
-      opacity: 0;
+      gap: 20px;
     }
-    .s3-chip-bar {
-      position: absolute;
-      left: 0;
-      right: 0;
-      top: 0;
-      height: 4px;
-      background: linear-gradient(90deg, #ff2e54 0%, #e11d48 70%, rgba(225, 29, 72, 0.15) 100%);
-    }
-    .s3-chip-value {
-      font-family: "Electrolize", "Inter", sans-serif;
-      font-size: 62px;
-      line-height: 1;
-      letter-spacing: 0.03em;
-      color: #ffffff;
-      white-space: nowrap;
-    }
-    .s3-chip-value-accent {
-      color: #ff2e54;
-    }
-    .s3-chip-label {
-      margin-top: 16px;
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 26px;
-      letter-spacing: 0.1em;
-      color: #f4f4f5;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-    .s3-chip-meta {
-      margin-top: 14px;
+    .s3-bar-row {
       display: flex;
       align-items: center;
-      gap: 9px;
+      gap: 28px;
+    }
+    .s3-bar-label {
+      width: 190px;
       font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 14px;
-      letter-spacing: 0.18em;
-      color: #a1a1aa;
+      font-size: 18px;
+      letter-spacing: 0.14em;
+      color: #d4d4d8;
     }
-    .s3-chip-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #ff2e54;
+    .s3-bar-track {
+      width: 780px;
+      height: 18px;
+      background: rgba(255, 255, 255, 0.08);
+      position: relative;
+      overflow: hidden;
     }
-    .s3-bottom-tag {
+    .s3-bar-old {
+      width: 100%;
+      height: 100%;
+      background: #52525b;
+      transform-origin: left center;
+    }
+    .s3-bar-new {
+      width: 2.2%;
+      min-width: 18px;
+      height: 100%;
+      background: #e11d48;
+      box-shadow: 0 0 24px rgba(225, 29, 72, 0.9);
+      transform-origin: left center;
+    }
+    .s3-bar-val {
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 20px;
+      letter-spacing: 0.08em;
+      color: #f4f4f5;
+      white-space: nowrap;
+    }
+
+    /* BEAT C (2.25-3.20s): Asymmetric Right Split — -34% CPU · -38% CTX/S */
+    .s3-split-right {
       position: absolute;
-      left: 0;
-      right: 0;
-      top: 930px;
-      text-align: center;
+      right: 168px;
+      top: 196px;
+      width: 1580px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      text-align: right;
+    }
+    .s3-split-block {
+      display: flex;
+      align-items: baseline;
+      justify-content: flex-end;
+      gap: 36px;
+    }
+    .s3-split-num {
+      font-family: "Electrolize", sans-serif;
+      font-size: 188px;
+      line-height: 0.92;
+      color: #ff2e54;
+      text-shadow: 0 0 38px rgba(225, 29, 72, 0.52);
+    }
+    .s3-split-num-w {
+      color: #ffffff;
+      text-shadow: none;
+    }
+    .s3-split-tag {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+    }
+    .s3-split-head {
+      font-family: "Electrolize", sans-serif;
+      font-size: 56px;
+      letter-spacing: 0.1em;
+      color: #ffffff;
+    }
+    .s3-split-sub {
       font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 16px;
-      letter-spacing: 0.28em;
-      color: #a1a1aa;
+      font-size: 18px;
+      letter-spacing: 0.18em;
+      color: #d4d4d8;
+      margin-top: 6px;
+    }
+    .s3-razor-rule {
+      width: 1120px;
+      height: 3px;
+      margin: 42px 0;
+      background: linear-gradient(270deg, #e11d48 0%, #ffffff 55%, rgba(255, 255, 255, 0) 100%);
+      transform-origin: right center;
+    }
+
+    /* BEAT D (3.20-4.20s): Monumental Diagonal Proof — < 1s SAVE · 2.54 MB EXE */
+    .s3-proof-stage {
+      position: absolute;
+      inset: 0;
+    }
+    .s3-proof-top {
+      position: absolute;
+      left: 176px;
+      top: 230px;
+    }
+    .s3-proof-bottom {
+      position: absolute;
+      right: 176px;
+      bottom: 224px;
+      text-align: right;
+    }
+    .s3-proof-val {
+      font-family: "Electrolize", sans-serif;
+      font-size: 162px;
+      line-height: 0.92;
+      letter-spacing: 0.04em;
+      color: #ffffff;
+    }
+    .s3-proof-accent {
+      color: #ff2e54;
+      text-shadow: 0 0 36px rgba(225, 29, 72, 0.58);
+    }
+    .s3-proof-sub {
+      margin-top: 12px;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 20px;
+      letter-spacing: 0.24em;
+      color: #d4d4d8;
+    }
+    .s3-diag-slash {
+      position: absolute;
+      left: 240px;
+      right: 240px;
+      top: 538px;
+      height: 4px;
+      background: linear-gradient(90deg, rgba(225, 29, 72, 0), #e11d48 25%, #ffffff 50%, #e11d48 75%, rgba(225, 29, 72, 0));
+      transform-origin: center center;
+    }
+
+    .s3-flash {
+      position: absolute;
+      inset: 0;
+      background: rgba(255, 255, 255, 0.72);
       opacity: 0;
+      pointer-events: none;
+    }
+    .s3-iris-seed {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 2400px;
+      height: 2400px;
+      margin-left: -1200px;
+      margin-top: -1200px;
+      border-radius: 50%;
+      background: #e11d48;
+      transform: scale(0);
+      pointer-events: none;
     }
   </style>
 
   <div id="root" data-composition-id="scene3-unleashed" data-width="1920" data-height="1080">
-    <!-- Backdrop -->
-    <div id="s3-bg-clip" class="clip s3-layer" data-start="0" data-duration="4.0" data-layout-ignore>
-      <div id="s3-grid" class="s3-grid"></div>
-      <div class="s3-vignette"></div>
-      <div id="s3-glow" class="s3-hero-glow"></div>
+    <div id="s3-frame-clip" class="clip s3-layer" data-start="0" data-duration="4.2" data-layout-allow-overflow>
+      <div id="s3-cs-frame" class="camera-shake-frame">
+        <div id="s3-cs-rig" class="camera-shake-rig" data-layout-allow-overflow>
+          <!-- Backdrop -->
+          <div class="s3-layer" data-cs-z="-420" data-layout-allow-overflow data-layout-ignore>
+            <div class="s3-grid"></div>
+            <div id="s3-glow" class="s3-hero-glow"></div>
+            <div class="s3-vignette"></div>
+          </div>
+
+          <!-- BEAT A: Blippy Crimson Mark + BLIPPY Slam (0.00-1.30s) -->
+          <div id="s3-beat-a" class="s3-beat" data-cs-z="0">
+            <div class="s3-lockup-wrap">
+              <svg id="s3-mark-svg" class="s3-mark-svg" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <filter id="s3-mark-glow" x="-25%" y="-25%" width="150%" height="150%">
+                    <feGaussianBlur stdDeviation="14" result="b" />
+                    <feMerge>
+                      <feMergeNode in="b" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+                <g filter="url(#s3-mark-glow)">
+                  <path id="s3-shard-top" d="M254.0 40.0 L200.1 116.7 L200.1 235.1 L254.0 208.2 L313.2 235.1 L364.3 193.4 Z" fill="#E11D48" />
+                  <path id="s3-shard-left" d="M162.5 158.4 L103.3 217.6 L101.9 317.2 L123.4 375.1 L170.5 341.5 L162.5 315.9 Z" fill="#E11D48" />
+                  <path id="s3-shard-bottom" d="M423.6 178.6 L332.0 251.3 L353.6 307.8 L326.7 371.1 L252.6 406.1 L175.9 368.4 L88.4 435.7 L139.6 414.1 L255.3 472.0 L373.8 412.8 L416.8 302.4 L387.2 231.1 Z" fill="#E11D48" />
+                </g>
+                <g>
+                  <path id="s3-tri-1" d="M245.9 264.7 L185.3 306.5 L245.9 348.2 Z" fill="#FFFFFF" />
+                  <path id="s3-tri-2" d="M309.2 264.7 L248.6 306.5 L309.2 348.2 Z" fill="#FFFFFF" />
+                </g>
+              </svg>
+              <div class="s3-title-col">
+                <div id="s3-title" class="s3-brand-title" data-var-text="brandName">BLIPPY</div>
+                <div id="s3-underline" class="s3-underline-bar"></div>
+                <div id="s3-sub" class="s3-brand-sub">INSTANT REPLAY RECORDER · WINDOWS</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- BEAT B: Asymmetric Stat Hit 1 (1.30-2.25s = global 8.90-9.85s) -->
+          <div id="s3-beat-b" class="s3-beat" data-cs-z="0" style="opacity: 0">
+            <div class="s3-stat-left">
+              <div class="s3-kicker">BENCHMARK V2 · GAMES ONLY</div>
+              <div class="s3-giant-row">
+                <div class="s3-giant-num">3.5 MB</div>
+                <div class="s3-delta-slash"><span>−98% IDLE RAM</span></div>
+              </div>
+              <div class="s3-compare-bars">
+                <div class="s3-bar-row">
+                  <span class="s3-bar-label">CLIPPY 0.5.1</span>
+                  <div class="s3-bar-track"><div id="s3-b1-old" class="s3-bar-old"></div></div>
+                  <span class="s3-bar-val">164.4 MB</span>
+                </div>
+                <div class="s3-bar-row">
+                  <span class="s3-bar-label" style="color: #ffffff">BLIPPY</span>
+                  <div class="s3-bar-track"><div id="s3-b1-new" class="s3-bar-new"></div></div>
+                  <span class="s3-bar-val" style="color: #ff2e54">3.5 MB</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- BEAT C: Asymmetric Stat Hit 2 (2.25-3.20s = global 9.85-10.80s) -->
+          <div id="s3-beat-c" class="s3-beat" data-cs-z="0" style="opacity: 0">
+            <div class="s3-split-right">
+              <div class="s3-kicker">RECORDING 1080P60 · BENCHMARK V2</div>
+              <div class="s3-split-block">
+                <div class="s3-split-tag">
+                  <div class="s3-split-head">CPU</div>
+                  <div class="s3-split-sub">106.7M → 70.6M CYC/S</div>
+                </div>
+                <div class="s3-split-num">−34%</div>
+              </div>
+              <div id="s3-c-rule" class="s3-razor-rule"></div>
+              <div class="s3-split-block">
+                <div class="s3-split-tag">
+                  <div class="s3-split-head">CTX/S</div>
+                  <div class="s3-split-sub">873 → 539 /S</div>
+                </div>
+                <div class="s3-split-num s3-split-num-w">−38%</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- BEAT D: Monumental Diagonal Proof (3.20-4.20s = global 10.80-11.80s) -->
+          <div id="s3-beat-d" class="s3-beat" data-cs-z="0" style="opacity: 0">
+            <div class="s3-proof-stage">
+              <div class="s3-proof-top">
+                <div class="s3-proof-val"><span class="s3-proof-accent">&lt; 1s</span> SAVE</div>
+                <div class="s3-proof-sub">ZERO-ALLOC BLOOD MP4 MUX · F9 INSTANT</div>
+              </div>
+              <div id="s3-d-slash" class="s3-diag-slash"></div>
+              <div class="s3-proof-bottom">
+                <div class="s3-proof-val">2.54 MB <span class="s3-proof-accent">EXE</span></div>
+                <div class="s3-proof-sub">DIRECT NVENC · WINDOWS X86-64</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="s3-flash" class="s3-flash" data-layout-ignore></div>
+      <div id="s3-iris-seed" class="s3-iris-seed" data-layout-ignore></div>
     </div>
 
-    <!-- Subtle orbital rewind arcs in background SVG -->
-    <div id="s3-bg-arcs-clip" class="clip s3-layer" data-start="0" data-duration="4.0" data-layout-allow-overflow>
-      <svg class="s3-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <g id="s3-bg-arcs" opacity="0">
-          <circle cx="960" cy="400" r="460" stroke="#E11D48" stroke-opacity="0.14" stroke-width="1.5" stroke-dasharray="110 80" />
-          <circle cx="960" cy="400" r="610" stroke="#FF2E54" stroke-opacity="0.09" stroke-width="1" stroke-dasharray="60 120" />
-        </g>
-        <circle id="s3-snap-ring" cx="960" cy="540" r="90" stroke="#FF2E54" stroke-width="8" fill="none" opacity="0" />
-      </svg>
-    </div>
-
-    <!-- Top meta -->
-    <div id="s3-chrome-clip" class="clip s3-layer" data-start="0" data-duration="4.0">
+    <!-- HUD Chrome -->
+    <div id="s3-hud-clip" class="clip s3-layer" data-start="0" data-duration="4.2">
       <div id="s3-top-meta" class="s3-top-meta">
         <span><span class="s3-meta-dot"></span>03 // BLIPPY UNLEASHED</span>
-        <span>DXGI · D3D11 · H.264</span>
+        <span>BENCHMARK V2 · VERIFIED</span>
       </div>
-    </div>
-
-    <!-- Hero Lockup: Official Blippy Crimson Drop-Rewind Mark + BLIPPY Electrolize -->
-    <div id="s3-hero-clip" class="clip s3-layer" data-start="0" data-duration="4.0">
-      <div id="s3-flare" class="s3-flare-line" data-layout-ignore></div>
-
-      <div id="s3-lockup" class="s3-lockup-wrap">
-        <div class="s3-mark-box">
-          <!-- Official blippy-icon-dark.svg vector paths (exact geometry) -->
-          <svg
-            id="s3-mark-svg"
-            class="s3-mark-svg"
-            viewBox="0 0 512 512"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <defs>
-              <filter id="s3-mark-glow" x="-25%" y="-25%" width="150%" height="150%">
-                <feGaussianBlur stdDeviation="12" result="b" />
-                <feMerge>
-                  <feMergeNode in="b" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-            </defs>
-            <g filter="url(#s3-mark-glow)">
-              <path
-                id="s3-shard-top"
-                d="M254.0 40.0 L200.1 116.7 L200.1 235.1 L254.0 208.2 L313.2 235.1 L364.3 193.4 Z"
-                fill="#E11D48"
-              />
-              <path
-                id="s3-shard-left"
-                d="M162.5 158.4 L103.3 217.6 L101.9 317.2 L123.4 375.1 L170.5 341.5 L162.5 315.9 Z"
-                fill="#E11D48"
-              />
-              <path
-                id="s3-shard-bottom"
-                d="M423.6 178.6 L332.0 251.3 L353.6 307.8 L326.7 371.1 L252.6 406.1 L175.9 368.4 L88.4 435.7 L139.6 414.1 L255.3 472.0 L373.8 412.8 L416.8 302.4 L387.2 231.1 Z"
-                fill="#E11D48"
-              />
-            </g>
-            <g>
-              <path id="s3-tri-1" d="M245.9 264.7 L185.3 306.5 L245.9 348.2 Z" fill="#FFFFFF" />
-              <path id="s3-tri-2" d="M309.2 264.7 L248.6 306.5 L309.2 348.2 Z" fill="#FFFFFF" />
-            </g>
-          </svg>
-        </div>
-
-        <div class="s3-title-col">
-          <div id="s3-title" class="s3-brand-title" data-var-text="brandName">BLIPPY</div>
-          <div id="s3-underline" class="s3-underline-bar"></div>
-          <div id="s3-sub" class="s3-brand-sub">INSTANT REPLAY RECORDER · WINDOWS</div>
-        </div>
-      </div>
-
-      <!-- 4 Verified Real Stat Chips -->
-      <div id="s3-stats" class="s3-stats-wrap">
-        <div id="s3-chip-1" class="s3-chip">
-          <div class="s3-chip-bar"></div>
-          <div class="s3-chip-value"><span class="s3-chip-value-accent">−98%</span></div>
-          <div class="s3-chip-label">IDLE RAM</div>
-          <div class="s3-chip-meta"><span class="s3-chip-dot"></span><span>REST MODE</span></div>
-        </div>
-
-        <div id="s3-chip-2" class="s3-chip">
-          <div class="s3-chip-bar"></div>
-          <div class="s3-chip-value"><span class="s3-chip-value-accent">−34%</span></div>
-          <div class="s3-chip-label">CPU</div>
-          <div class="s3-chip-meta"><span class="s3-chip-dot"></span><span>OPTIMIZED</span></div>
-        </div>
-
-        <div id="s3-chip-3" class="s3-chip">
-          <div class="s3-chip-bar"></div>
-          <div class="s3-chip-value"><span class="s3-chip-value-accent">&lt; 1s</span></div>
-          <div class="s3-chip-label">BLOOD MP4 MUX</div>
-          <div class="s3-chip-meta"><span class="s3-chip-dot"></span><span>F9 INSTANT</span></div>
-        </div>
-
-        <div id="s3-chip-4" class="s3-chip">
-          <div class="s3-chip-bar"></div>
-          <div class="s3-chip-value"><span class="s3-chip-value-accent">DIRECT</span></div>
-          <div class="s3-chip-label">NVENC</div>
-          <div class="s3-chip-meta"><span class="s3-chip-dot"></span><span>ZERO-COPY GPU</span></div>
-        </div>
-      </div>
-
-      <div id="s3-bottom-tag" class="s3-bottom-tag">RUST CAPTURE · BLOOD PURE LOGIC · FFI</div>
     </div>
   </div>
 
   <script>
-    const tl = gsap.timeline({ paused: true });
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const rigEl = document.getElementById("s3-cs-rig");
+      const D = 1400;
+      rigEl.querySelectorAll("[data-cs-z]").forEach((layer) => {
+        const z = Number(layer.getAttribute("data-cs-z")) || 0;
+        layer.style.transform = `translateZ(${z}px) scale(${(D - z) / D})`;
+      });
 
-    // 1. Razor Flare Snap Release (coming straight out of Scene 2 singularity)
-    tl.fromTo(
-      "#s3-flare",
-      { scaleX: 0.08, opacity: 1 },
-      { scaleX: 1.4, opacity: 0, duration: 0.42, ease: "expo.out" },
-      0.0
-    );
-    tl.fromTo(
-      "#s3-snap-ring",
-      { scale: 0.3, opacity: 0.95, svgOrigin: "960 540" },
-      { scale: 8.5, opacity: 0, svgOrigin: "960 540", duration: 0.65, ease: "expo.out" },
-      0.0
-    );
-    tl.fromTo(
-      "#s3-glow",
-      { opacity: 0, scale: 0.7 },
-      { opacity: 1, scale: 1.0, duration: 0.75, ease: "expo.out" },
-      0.06
-    );
-    tl.fromTo("#s3-bg-arcs", { opacity: 0 }, { opacity: 1, duration: 0.8, ease: "power2.out" }, 0.15);
-    tl.fromTo(
-      "#s3-bg-arcs",
-      { rotation: 0, svgOrigin: "960 400" },
-      { rotation: 22, svgOrigin: "960 400", duration: 3.9, ease: "none" },
-      0.0
-    );
-    tl.fromTo("#s3-top-meta", { opacity: 0, y: -12 }, { opacity: 0.92, y: 0, duration: 0.48, ease: "power3.out" }, 0.14);
+      // Exact kinetic impact shake bursts (global 7.60, 8.90, 9.85, 10.80 -> local 0.00, 1.30, 2.25, 3.20)
+      const HITS = [
+        { t: 0.0, ax: 48, ay: 34, ar: 4.0, decay: 9.0 },
+        { t: 1.3, ax: 38, ay: 18, ar: 2.8, decay: 11.5 },
+        { t: 2.25, ax: 34, ay: 26, ar: 2.6, decay: 11.5 },
+        { t: 3.2, ax: 40, ay: 24, ar: 3.0, decay: 11.0 },
+      ];
+      const shakeDriver = { t: 0 };
+      Object.defineProperty(shakeDriver, "time", {
+        get: () => shakeDriver.t,
+        set: (t) => {
+          shakeDriver.t = t;
+          let x = 0,
+            y = 0,
+            roll = 0;
+          for (let i = 0; i < HITS.length; i++) {
+            const h = HITS[i];
+            const dt = t - h.t;
+            if (dt >= 0 && dt < 0.48) {
+              const env = Math.exp(-dt * h.decay);
+              x += Math.sin(dt * 96 + i * 2) * h.ax * env;
+              y += Math.cos(dt * 84 + i * 2) * h.ay * env;
+              roll += Math.sin(dt * 72 + i) * h.ar * env;
+            }
+          }
+          gsap.set(rigEl, { x, y, rotation: roll, scale: 1.03 });
+        },
+      });
+      tl.to(shakeDriver, { time: 4.2, duration: 4.2, ease: "none" }, 0);
 
-    // 2. Official Blippy Crimson Drop-Rewind Shards snap together cleanly
-    tl.fromTo(
-      "#s3-shard-top",
-      { y: -78, x: 18, opacity: 0, filter: "blur(6px)" },
-      { y: 0, x: 0, opacity: 1, filter: "blur(0px)", duration: 0.56, ease: "expo.out" },
-      0.1
-    );
-    tl.fromTo(
-      "#s3-shard-left",
-      { x: -76, y: 12, opacity: 0, filter: "blur(6px)" },
-      { x: 0, y: 0, opacity: 1, filter: "blur(0px)", duration: 0.56, ease: "expo.out" },
-      0.16
-    );
-    tl.fromTo(
-      "#s3-shard-bottom",
-      { y: 74, x: 34, opacity: 0, filter: "blur(6px)" },
-      { y: 0, x: 0, opacity: 1, filter: "blur(0px)", duration: 0.58, ease: "expo.out" },
-      0.22
-    );
-    tl.fromTo(
-      "#s3-tri-1",
-      { x: 32, opacity: 0, scale: 0.72, svgOrigin: "216 306" },
-      { x: 0, opacity: 1, scale: 1, svgOrigin: "216 306", duration: 0.4, ease: "power4.out" },
-      0.38
-    );
-    tl.fromTo(
-      "#s3-tri-2",
-      { x: 46, opacity: 0, scale: 0.72, svgOrigin: "279 306" },
-      { x: 0, opacity: 1, scale: 1, svgOrigin: "279 306", duration: 0.4, ease: "power4.out" },
-      0.45
-    );
-
-    // 3. BLIPPY Wordmark + Crimson Bar + Subtitle
-    tl.fromTo(
-      "#s3-title",
-      { opacity: 0, x: -24, filter: "blur(10px)" },
-      { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.55, ease: "expo.out" },
-      0.34
-    );
-    tl.fromTo(
-      "#s3-underline",
-      { opacity: 1, scaleX: 0 },
-      { opacity: 1, scaleX: 1, duration: 0.55, ease: "expo.out" },
-      0.52
-    );
-    tl.fromTo(
-      "#s3-sub",
-      { opacity: 0, y: 10 },
-      { opacity: 1, y: 0, duration: 0.42, ease: "power3.out" },
-      0.66
-    );
-
-    // 4. Four Verified Stat Chips ignite in crisp staggered rhythm
-    const chips = ["#s3-chip-1", "#s3-chip-2", "#s3-chip-3", "#s3-chip-4"];
-    chips.forEach((sel, idx) => {
+      // ---- BEAT A: Blippy Slam Impact (0.00 -> 1.24s, dead still after 0.34s!) ----
+      tl.fromTo("#s3-flash", { opacity: 0.86 }, { opacity: 0, duration: 0.24, ease: "power2.out" }, 0.0);
       tl.fromTo(
-        sel,
-        { opacity: 0, y: 34, scale: 0.94, filter: "blur(6px)" },
-        { opacity: 1, y: 0, scale: 1, filter: "blur(0px)", duration: 0.5, ease: "expo.out" },
-        0.78 + idx * 0.11
+        "#s3-beat-a",
+        { opacity: 1, scale: 1.42, rotationY: -8, rotationZ: -2, filter: "blur(10px)" },
+        { opacity: 1, scale: 1.0, rotationY: 0, rotationZ: 0, filter: "blur(0px)", duration: 0.34, ease: "expo.out" },
+        0.0
       );
-    });
+      tl.fromTo("#s3-shard-top", { y: -70, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: "expo.out" }, 0.02);
+      tl.fromTo("#s3-shard-left", { x: -70, opacity: 0 }, { x: 0, opacity: 1, duration: 0.3, ease: "expo.out" }, 0.05);
+      tl.fromTo("#s3-shard-bottom", { y: 70, opacity: 0 }, { y: 0, opacity: 1, duration: 0.32, ease: "expo.out" }, 0.08);
+      tl.fromTo("#s3-tri-1", { x: 26, opacity: 0 }, { x: 0, opacity: 1, duration: 0.24, ease: "power4.out" }, 0.14);
+      tl.fromTo("#s3-tri-2", { x: 38, opacity: 0 }, { x: 0, opacity: 1, duration: 0.24, ease: "power4.out" }, 0.18);
+      tl.fromTo("#s3-underline", { scaleX: 0 }, { scaleX: 1, duration: 0.36, ease: "expo.out" }, 0.14);
+      tl.fromTo("#s3-sub", { opacity: 0 }, { opacity: 1, duration: 0.24, ease: "power2.out" }, 0.22);
 
-    tl.fromTo("#s3-bottom-tag", { opacity: 0 }, { opacity: 0.85, duration: 0.42, ease: "power2.out" }, 1.28);
+      // Whip-pan A out left (1.16 -> 1.32s)
+      tl.to(
+        "#s3-beat-a",
+        { x: -1650, rotationY: 16, opacity: 0, filter: "blur(14px)", duration: 0.2, ease: "power3.in" },
+        1.12
+      );
 
-    // 5. Crisp showcase hold (global 9.5s = local 2.0s sits right here!)
-    // 6. Clean exit before Scene 4 Credits
-    tl.to(
-      "#s3-lockup, #s3-stats, #s3-bottom-tag, #s3-top-meta",
-      { opacity: 0, filter: "blur(10px)", y: -16, duration: 0.42, ease: "power3.in" },
-      3.52
-    );
-    tl.to("#s3-glow, #s3-bg-arcs, #s3-grid", { opacity: 0, duration: 0.4, ease: "power2.in" }, 3.55);
+      // ---- BEAT B: 3.5 MB / -98% IDLE RAM (whips in @ 1.30s, dead still @ 1.56s!) ----
+      tl.fromTo(
+        "#s3-beat-b",
+        { x: 1450, rotationY: -18, opacity: 0, filter: "blur(14px)" },
+        { x: 0, rotationY: 0, opacity: 1, filter: "blur(0px)", duration: 0.28, ease: "expo.out" },
+        1.28
+      );
+      tl.fromTo("#s3-b1-old", { scaleX: 0 }, { scaleX: 1, duration: 0.32, ease: "power4.out" }, 1.36);
+      tl.fromTo("#s3-b1-new", { scaleX: 0 }, { scaleX: 1, duration: 0.22, ease: "expo.out" }, 1.44);
 
-    window.__timelines["scene3-unleashed"] = tl;
+      // Whip-pan B out up-left (2.09 -> 2.27s)
+      tl.to(
+        "#s3-beat-b",
+        { x: -980, y: -560, rotationZ: -4, opacity: 0, filter: "blur(14px)", duration: 0.2, ease: "power3.in" },
+        2.07
+      );
+
+      // ---- BEAT C: -34% CPU · -38% CTX/S (whips in @ 2.25s, dead still @ 2.52s!) ----
+      tl.fromTo(
+        "#s3-beat-c",
+        { x: 960, y: 620, rotationZ: 3.5, opacity: 0, filter: "blur(14px)" },
+        { x: 0, y: 0, rotationZ: 0, opacity: 1, filter: "blur(0px)", duration: 0.28, ease: "expo.out" },
+        2.23
+      );
+      tl.fromTo("#s3-c-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.32, ease: "expo.out" }, 2.34);
+
+      // Whip-pan C out right (3.04 -> 3.22s)
+      tl.to(
+        "#s3-beat-c",
+        { x: 1580, rotationY: -16, opacity: 0, filter: "blur(14px)", duration: 0.2, ease: "power3.in" },
+        3.02
+      );
+
+      // ---- BEAT D: < 1s SAVE · 2.54 MB EXE (slams @ 3.20s, dead still @ 3.46s!) ----
+      tl.fromTo(
+        "#s3-beat-d",
+        { scale: 1.34, rotationX: 10, opacity: 0, filter: "blur(12px)" },
+        { scale: 1.0, rotationX: 0, opacity: 1, filter: "blur(0px)", duration: 0.28, ease: "expo.out" },
+        3.18
+      );
+      tl.fromTo("#s3-d-slash", { scaleX: 0 }, { scaleX: 1, duration: 0.34, ease: "expo.out" }, 3.26);
+
+      // Iris / colour-flood handoff at 4.02-4.20s into Scene 4
+      tl.to("#s3-top-meta", { opacity: 0, duration: 0.2 }, 3.94);
+      tl.fromTo(
+        "#s3-iris-seed",
+        { scale: 0, opacity: 1 },
+        { scale: 1.15, opacity: 1, duration: 0.24, ease: "power3.in" },
+        3.96
+      );
+
+      window.__timelines["scene3-unleashed"] = tl;
+    })();
   </script>
 </template>

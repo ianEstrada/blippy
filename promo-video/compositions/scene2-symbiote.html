@@ -12,7 +12,25 @@
       inset: 0;
       background: #000000;
       overflow: hidden;
-      font-family: "Electrolize", "Inter", sans-serif;
+      font-family: "Electrolize", sans-serif;
+    }
+    .camera-shake-frame {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      perspective: 1400px;
+    }
+    .camera-shake-rig {
+      position: absolute;
+      inset: 0;
+      transform-style: preserve-3d;
+      will-change: transform;
+    }
+    .s2-cam-world {
+      position: absolute;
+      inset: 0;
+      transform-style: preserve-3d;
+      will-change: transform;
     }
     .s2-layer {
       position: absolute;
@@ -20,62 +38,63 @@
     }
     .s2-grid-orange {
       position: absolute;
-      inset: 0;
+      inset: -160px;
       background-image:
-        linear-gradient(to right, rgba(249, 115, 22, 0.08) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(249, 115, 22, 0.08) 1px, transparent 1px);
+        linear-gradient(to right, rgba(249, 115, 22, 0.11) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(249, 115, 22, 0.11) 1px, transparent 1px);
       background-size: 96px 96px;
       opacity: 0.72;
     }
     .s2-grid-blood {
       position: absolute;
-      inset: 0;
+      inset: -160px;
       background-image:
-        linear-gradient(to right, rgba(225, 29, 72, 0.12) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(225, 29, 72, 0.12) 1px, transparent 1px);
+        linear-gradient(to right, rgba(225, 29, 72, 0.15) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(225, 29, 72, 0.15) 1px, transparent 1px);
       background-size: 96px 96px;
+      opacity: 0;
+    }
+    .s2-glow-orange {
+      position: absolute;
+      left: 420px;
+      top: 0;
+      width: 1080px;
+      height: 1080px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgba(249, 115, 22, 0.42) 0%,
+        rgba(234, 88, 12, 0.15) 36%,
+        rgba(0, 0, 0, 0) 72%
+      );
+      opacity: 0.96;
+    }
+    .s2-glow-blood {
+      position: absolute;
+      left: 380px;
+      top: -40px;
+      width: 1160px;
+      height: 1160px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgba(255, 46, 84, 0.46) 0%,
+        rgba(225, 29, 72, 0.24) 36%,
+        rgba(136, 19, 55, 0.08) 60%,
+        rgba(0, 0, 0, 0) 74%
+      );
       opacity: 0;
     }
     .s2-vignette {
       position: absolute;
       inset: 0;
       background: radial-gradient(
-        ellipse 66% 60% at 50% 48%,
+        ellipse 68% 64% at 50% 48%,
         rgba(0, 0, 0, 0) 15%,
-        rgba(0, 0, 0, 0.85) 74%,
+        rgba(0, 0, 0, 0.8) 74%,
         #000000 100%
       );
-    }
-    .s2-glow-orange {
-      position: absolute;
-      left: 460px;
-      top: 40px;
-      width: 1000px;
-      height: 1000px;
-      border-radius: 50%;
-      background: radial-gradient(
-        circle,
-        rgba(249, 115, 22, 0.36) 0%,
-        rgba(234, 88, 12, 0.14) 38%,
-        rgba(0, 0, 0, 0) 72%
-      );
-      opacity: 0.95;
-    }
-    .s2-glow-blood {
-      position: absolute;
-      left: 420px;
-      top: 0px;
-      width: 1080px;
-      height: 1080px;
-      border-radius: 50%;
-      background: radial-gradient(
-        circle,
-        rgba(255, 46, 84, 0.42) 0%,
-        rgba(225, 29, 72, 0.22) 34%,
-        rgba(136, 19, 55, 0.08) 58%,
-        rgba(0, 0, 0, 0) 74%
-      );
-      opacity: 0;
+      pointer-events: none;
     }
     .s2-svg {
       position: absolute;
@@ -83,23 +102,75 @@
       top: 0;
       width: 1920px;
       height: 1080px;
+      overflow: visible;
     }
     .s2-tendril {
       stroke-dasharray: 100 120;
       stroke-dashoffset: 110;
+    }
+    .s2-core-word {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 492px;
+      text-align: center;
+    }
+    .s2-rust-text {
+      font-family: "Electrolize", sans-serif;
+      font-size: 78px;
+      letter-spacing: 0.14em;
+      padding-left: 0.14em;
+      color: #ffffff;
+      text-shadow:
+        0 0 30px rgba(249, 115, 22, 0.95),
+        0 0 68px rgba(234, 88, 12, 0.58);
+      line-height: 1;
+    }
+    .s2-rust-sub {
+      margin-top: 12px;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 16px;
+      letter-spacing: 0.3em;
+      padding-left: 0.3em;
+      color: #fdba74;
+    }
+    .s2-blood-text {
+      font-family: "Electrolize", sans-serif;
+      font-size: 74px;
+      letter-spacing: 0.13em;
+      padding-left: 0.13em;
+      color: #ffffff;
+      text-shadow:
+        0 0 32px rgba(255, 46, 84, 1),
+        0 0 78px rgba(225, 29, 72, 0.85);
+      line-height: 1;
+    }
+    .s2-blood-sub {
+      margin-top: 12px;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 16px;
+      letter-spacing: 0.28em;
+      padding-left: 0.28em;
+      color: #fda4af;
     }
     .s2-top-meta {
       position: absolute;
       top: 64px;
       left: 96px;
       right: 96px;
+      font-family: "JetBrains Mono", "Space Mono", monospace;
+      font-size: 16px;
+      letter-spacing: 0.22em;
+      color: #a1a1aa;
+    }
+    .s2-meta-state {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 16px;
-      letter-spacing: 0.2em;
-      color: #a1a1aa;
     }
     .s2-meta-dot-orange {
       display: inline-block;
@@ -119,60 +190,6 @@
       margin-right: 12px;
       vertical-align: middle;
     }
-    .s2-meta-state {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .s2-core-word {
-      position: absolute;
-      left: 0;
-      right: 0;
-      top: 488px;
-      text-align: center;
-    }
-    .s2-rust-text {
-      font-family: "Electrolize", "Inter", sans-serif;
-      font-size: 76px;
-      letter-spacing: 0.14em;
-      padding-left: 0.14em;
-      color: #ffffff;
-      text-shadow:
-        0 0 28px rgba(249, 115, 22, 0.9),
-        0 0 60px rgba(234, 88, 12, 0.55);
-      line-height: 1;
-    }
-    .s2-rust-sub {
-      margin-top: 10px;
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 16px;
-      letter-spacing: 0.3em;
-      padding-left: 0.3em;
-      color: #fdba74;
-    }
-    .s2-blood-text {
-      font-family: "Electrolize", "Inter", sans-serif;
-      font-size: 76px;
-      letter-spacing: 0.14em;
-      padding-left: 0.14em;
-      color: #ffffff;
-      text-shadow:
-        0 0 26px rgba(255, 46, 84, 1),
-        0 0 64px rgba(225, 29, 72, 0.78);
-      line-height: 1;
-    }
-    .s2-blood-sub {
-      margin-top: 10px;
-      font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 16px;
-      letter-spacing: 0.3em;
-      padding-left: 0.3em;
-      color: #fda4af;
-    }
     .s2-label-wrap {
       position: absolute;
       left: 0;
@@ -181,26 +198,27 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
     }
     .s2-label-row {
       display: flex;
       align-items: center;
-      gap: 18px;
+      gap: 20px;
+      opacity: 0;
     }
     .s2-rule-blood-l {
-      width: 68px;
+      width: 72px;
       height: 2px;
       background: linear-gradient(90deg, rgba(225, 29, 72, 0), #ff2e54);
     }
     .s2-rule-blood-r {
-      width: 68px;
+      width: 72px;
       height: 2px;
       background: linear-gradient(90deg, #ff2e54, rgba(225, 29, 72, 0));
     }
     .s2-bottom-label {
-      font-family: "Electrolize", "Inter", sans-serif;
-      font-size: 28px;
+      font-family: "Electrolize", sans-serif;
+      font-size: 30px;
       letter-spacing: 0.28em;
       color: #ffffff;
       text-transform: uppercase;
@@ -208,470 +226,406 @@
     }
     .s2-sub-tag {
       font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 18px;
-      letter-spacing: 0.22em;
+      font-size: 17px;
+      letter-spacing: 0.24em;
       color: #ff6b8a;
+      opacity: 0;
       white-space: nowrap;
     }
-    .s2-flash-overlay {
+    .s2-flash {
       position: absolute;
       inset: 0;
       background: radial-gradient(
         circle at 50% 50%,
-        rgba(255, 110, 140, 0.72) 0%,
-        rgba(225, 29, 72, 0.36) 28%,
-        rgba(0, 0, 0, 0) 62%
+        rgba(255, 110, 140, 0.85) 0%,
+        rgba(225, 29, 72, 0.42) 30%,
+        rgba(0, 0, 0, 0) 64%
       );
       opacity: 0;
+      pointer-events: none;
     }
   </style>
 
   <div id="root" data-composition-id="scene2-symbiote" data-width="1920" data-height="1080">
-    <!-- Dual color ground shift: orange grid -> blood grid -->
-    <div id="s2-bg-clip" class="clip s2-layer" data-start="0" data-duration="4.0" data-layout-ignore>
-      <div id="s2-grid-orange" class="s2-grid-orange"></div>
-      <div id="s2-grid-blood" class="s2-grid-blood"></div>
-      <div class="s2-vignette"></div>
-      <div id="s2-glow-orange" class="s2-glow-orange"></div>
-      <div id="s2-glow-blood" class="s2-glow-blood"></div>
+    <div id="s2-frame-clip" class="clip s2-layer" data-start="0" data-duration="4.4" data-layout-allow-overflow>
+      <div id="s2-cs-frame" class="camera-shake-frame">
+        <div id="s2-cs-rig" class="camera-shake-rig" data-layout-allow-overflow>
+          <div id="s2-cam" class="s2-cam-world" data-layout-allow-overflow>
+            <!-- Depth Plane -560px: Dual-color grid + ember/blood reactor atmosphere -->
+            <div class="s2-layer" data-cs-z="-560" data-layout-allow-overflow data-layout-ignore>
+              <div id="s2-grid-orange" class="s2-grid-orange"></div>
+              <div id="s2-grid-blood" class="s2-grid-blood"></div>
+              <div id="s2-glow-orange" class="s2-glow-orange"></div>
+              <div id="s2-glow-blood" class="s2-glow-blood"></div>
+            </div>
+
+            <!-- Depth Plane -140px: Tapered Organic Symbiote Blades & Veins -->
+            <div class="s2-layer" data-cs-z="-140" data-layout-allow-overflow>
+              <svg class="s2-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <filter id="s2-glow-blood-fx" x="-30%" y="-30%" width="160%" height="160%">
+                    <feGaussianBlur stdDeviation="9" result="b" />
+                    <feMerge>
+                      <feMergeNode in="b" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                  <filter id="s2-glow-crimson-wide" x="-40%" y="-40%" width="180%" height="180%">
+                    <feGaussianBlur stdDeviation="15" result="b" />
+                    <feMerge>
+                      <feMergeNode in="b" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+
+                <!-- Shockwave Impact Rings (one per droplet slam) -->
+                <circle id="s2-shock-1" cx="960" cy="540" r="140" stroke="#FF2E54" stroke-width="10" fill="none" opacity="0" filter="url(#s2-glow-blood-fx)" />
+                <circle id="s2-shock-2" cx="850" cy="500" r="130" stroke="#E11D48" stroke-width="8" fill="none" opacity="0" filter="url(#s2-glow-blood-fx)" />
+                <circle id="s2-shock-3" cx="960" cy="540" r="150" stroke="#FDA4AF" stroke-width="12" fill="none" opacity="0" filter="url(#s2-glow-crimson-wide)" />
+
+                <g id="s2-tendrils-outer">
+                  <g id="s2-blade-group" opacity="0">
+                    <!-- Aggressive tapered crimson liquid symbiote scythes -->
+                    <path d="M 908 372 C 880 250, 756 184, 635 144 C 562 120, 492 98, 430 78 C 495 118, 566 150, 638 178 C 742 222, 836 286, 864 402 Z" fill="#881337" />
+                    <path d="M 908 372 C 880 250, 756 184, 635 144 C 724 196, 832 266, 874 396 Z" fill="#E11D48" opacity="0.78" />
+                    <path d="M 1012 372 C 1040 250, 1164 184, 1285 144 C 1358 120, 1428 98, 1490 78 C 1425 118, 1354 150, 1282 178 C 1178 222, 1084 286, 1056 402 Z" fill="#881337" />
+                    <path d="M 1012 372 C 1040 250, 1164 184, 1285 144 C 1196 196, 1088 266, 1046 396 Z" fill="#E11D48" opacity="0.78" />
+
+                    <path d="M 1116 472 C 1240 412, 1380 306, 1536 254 C 1638 222, 1732 206, 1832 198 C 1736 232, 1636 262, 1536 298 C 1384 354, 1258 446, 1132 522 Z" fill="#881337" />
+                    <path d="M 1122 484 C 1248 426, 1388 322, 1540 268 C 1396 332, 1256 436, 1128 510 Z" fill="#FF2E54" opacity="0.72" />
+                    <path d="M 804 472 C 680 412, 540 306, 384 254 C 282 222, 188 206, 88 198 C 184 232, 284 262, 384 298 C 536 354, 662 446, 788 522 Z" fill="#881337" />
+                    <path d="M 798 484 C 672 426, 532 322, 380 268 C 524 332, 664 436, 792 510 Z" fill="#FF2E54" opacity="0.72" />
+
+                    <path d="M 1124 584 C 1264 616, 1404 714, 1556 772 C 1648 806, 1738 820, 1828 824 C 1726 840, 1622 832, 1528 802 C 1382 752, 1248 656, 1100 630 Z" fill="#881337" />
+                    <path d="M 1118 598 C 1254 632, 1390 728, 1538 784 C 1388 738, 1248 648, 1108 620 Z" fill="#E11D48" opacity="0.75" />
+                    <path d="M 796 584 C 656 616, 516 714, 364 772 C 272 806, 182 820, 92 824 C 194 840, 298 832, 392 802 C 538 752, 672 656, 820 630 Z" fill="#881337" />
+                    <path d="M 802 598 C 666 632, 530 728, 382 784 C 532 738, 672 648, 812 620 Z" fill="#E11D48" opacity="0.75" />
+
+                    <path d="M 852 678 C 770 766, 650 822, 538 868 C 468 896, 404 924, 342 956 C 414 940, 488 920, 560 892 C 678 844, 800 784, 892 700 Z" fill="#9F1239" />
+                    <path d="M 1068 678 C 1150 766, 1270 822, 1382 868 C 1452 896, 1516 924, 1578 956 C 1506 940, 1432 920, 1360 892 C 1242 844, 1120 784, 1028 700 Z" fill="#9F1239" />
+                  </g>
+
+                  <!-- Electric glowing crimson veins creeping outward -->
+                  <path id="t-vein-1" class="s2-tendril" pathLength="100" d="M 902 380 C 872 260, 756 192, 646 154 C 570 128, 502 106, 444 86" stroke="#FF2E54" stroke-width="3.2" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
+                  <path id="t-vein-2" class="s2-tendril" pathLength="100" d="M 1018 380 C 1048 260, 1164 192, 1274 154 C 1350 128, 1418 106, 1476 86" stroke="#FF2E54" stroke-width="3.2" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
+                  <path id="t-vein-3" class="s2-tendril" pathLength="100" d="M 1122 490 C 1246 428, 1384 328, 1534 274 C 1632 238, 1724 220, 1816 206" stroke="#FF6B8A" stroke-width="2.8" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
+                  <path id="t-vein-4" class="s2-tendril" pathLength="100" d="M 798 490 C 674 428, 536 328, 386 274 C 288 238, 196 220, 104 206" stroke="#FF6B8A" stroke-width="2.8" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
+                  <path id="t-vein-5" class="s2-tendril" pathLength="100" d="M 1118 604 C 1256 638, 1392 732, 1540 786 C 1632 818, 1720 828, 1812 826" stroke="#FF2E54" stroke-width="2.8" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
+                  <path id="t-vein-6" class="s2-tendril" pathLength="100" d="M 802 604 C 664 638, 528 732, 380 786 C 288 818, 200 828, 108 826" stroke="#FF2E54" stroke-width="2.8" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
+                  <path id="t-whip-1" class="s2-tendril" pathLength="100" d="M 1146 540 C 1284 510, 1418 576, 1574 528 C 1660 500, 1742 486, 1824 512" stroke="#FDA4AF" stroke-width="2.2" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
+                  <path id="t-whip-2" class="s2-tendril" pathLength="100" d="M 774 540 C 636 570, 502 504, 346 552 C 260 580, 178 594, 96 568" stroke="#FDA4AF" stroke-width="2.2" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
+                </g>
+              </svg>
+            </div>
+
+            <!-- Depth Plane 0px: Morphing Reactor Core (RUST -> BLOOD) -->
+            <div class="s2-layer" data-cs-z="0" data-layout-allow-overflow>
+              <svg class="s2-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="s2-rust-metal" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#FDBA74" />
+                    <stop offset="45%" stop-color="#F97316" />
+                    <stop offset="100%" stop-color="#9A3412" />
+                  </linearGradient>
+                  <linearGradient id="s2-blood-metal" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#FF6B8A" />
+                    <stop offset="45%" stop-color="#E11D48" />
+                    <stop offset="100%" stop-color="#881337" />
+                  </linearGradient>
+                </defs>
+
+                <g id="s2-core-group">
+                  <g id="s2-ring-outer-orange">
+                    <circle cx="960" cy="540" r="278" stroke="#F97316" stroke-width="2" stroke-opacity="0.52" stroke-dasharray="14 10" />
+                    <circle cx="960" cy="540" r="260" stroke="url(#s2-rust-metal)" stroke-width="3.5" stroke-dasharray="96 42 20 42" />
+                  </g>
+                  <g id="s2-ring-outer-blood" opacity="0">
+                    <circle cx="960" cy="540" r="278" stroke="#FF2E54" stroke-width="2.5" stroke-opacity="0.72" stroke-dasharray="14 10" filter="url(#s2-glow-blood-fx)" />
+                    <circle cx="960" cy="540" r="260" stroke="url(#s2-blood-metal)" stroke-width="4.5" stroke-dasharray="96 42 20 42" filter="url(#s2-glow-blood-fx)" />
+                  </g>
+
+                  <g id="s2-ring-mid-orange">
+                    <circle cx="960" cy="540" r="214" stroke="#EA580C" stroke-width="11" stroke-dasharray="30 18" stroke-opacity="0.9" />
+                    <circle cx="960" cy="540" r="194" stroke="#FDBA74" stroke-width="2" stroke-opacity="0.7" />
+                  </g>
+                  <g id="s2-ring-mid-blood" opacity="0">
+                    <circle cx="960" cy="540" r="214" stroke="#E11D48" stroke-width="12" stroke-dasharray="30 18" filter="url(#s2-glow-blood-fx)" />
+                    <circle cx="960" cy="540" r="194" stroke="#FF6B8A" stroke-width="2.8" />
+                  </g>
+
+                  <polygon id="s2-oct-orange" points="960,348 1096,404 1152,540 1096,676 960,732 824,676 768,540 824,404" fill="#0A0604" stroke="url(#s2-rust-metal)" stroke-width="4.5" />
+                  <polygon id="s2-oct-blood" opacity="0" points="960,348 1096,404 1152,540 1096,676 960,732 824,676 768,540 824,404" fill="#0C0206" stroke="url(#s2-blood-metal)" stroke-width="5.5" filter="url(#s2-glow-crimson-wide)" />
+                </g>
+
+                <!-- Imploding singularity diamond bridge into Scene 3 -->
+                <g id="s2-singularity" opacity="0">
+                  <polygon points="960,390 1110,540 960,690 810,540" fill="#FF2E54" filter="url(#s2-glow-crimson-wide)" />
+                  <polygon points="960,446 1054,540 960,634 866,540" fill="#FFFFFF" />
+                </g>
+              </svg>
+
+              <div id="s2-word-rust" class="s2-core-word">
+                <div class="s2-rust-text">RUST</div>
+                <div class="s2-rust-sub">NATIVE CORE</div>
+              </div>
+              <div id="s2-word-blood" class="s2-core-word" style="opacity: 0">
+                <div class="s2-blood-text">BLOOD</div>
+                <div class="s2-blood-sub">ZERO-ALLOC FFI</div>
+              </div>
+            </div>
+
+            <!-- Depth Plane +160px: Specular Falling Crimson Droplets + Impact Splatter -->
+            <div class="s2-layer" data-cs-z="160" data-layout-allow-overflow>
+              <svg class="s2-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <radialGradient id="s2-drop-grad" cx="35%" cy="30%" r="72%">
+                    <stop offset="0%" stop-color="#FDA4AF" />
+                    <stop offset="28%" stop-color="#FF2E54" />
+                    <stop offset="72%" stop-color="#E11D48" />
+                    <stop offset="100%" stop-color="#881337" />
+                  </radialGradient>
+                </defs>
+
+                <!-- 3 staggered crimson droplet impacts -->
+                <g id="s2-drop-1" opacity="0">
+                  <path d="M 960 -130 C 960 -130 1004 -54 1004 -18 C 1004 8 984 28 960 28 C 936 28 916 8 916 -18 C 916 -54 960 -130 960 -130 Z" fill="url(#s2-drop-grad)" filter="url(#s2-glow-blood-fx)" />
+                  <ellipse cx="946" cy="-26" rx="9" ry="18" fill="#FFFFFF" fill-opacity="0.65" />
+                </g>
+                <g id="s2-drop-2" opacity="0">
+                  <path d="M 838 -110 C 838 -110 874 -48 874 -18 C 874 4 858 20 838 20 C 818 20 802 4 802 -18 C 802 -48 838 -110 838 -110 Z" fill="url(#s2-drop-grad)" filter="url(#s2-glow-blood-fx)" />
+                  <ellipse cx="827" cy="-24" rx="7" ry="14" fill="#FFFFFF" fill-opacity="0.62" />
+                </g>
+                <g id="s2-drop-3" opacity="0">
+                  <path d="M 1068 -140 C 1068 -140 1122 -52 1122 -12 C 1122 18 1098 42 1068 42 C 1038 42 1014 18 1014 -12 C 1014 -52 1068 -140 1068 -140 Z" fill="url(#s2-drop-grad)" filter="url(#s2-glow-crimson-wide)" />
+                  <ellipse cx="1050" cy="-20" rx="11" ry="22" fill="#FFFFFF" fill-opacity="0.68" />
+                </g>
+
+                <!-- Suspended radial splatter beads -->
+                <g id="s2-splatter">
+                  <circle id="sp-1" cx="960" cy="540" r="14" fill="#FF2E54" opacity="0" />
+                  <circle id="sp-2" cx="960" cy="540" r="10" fill="#E11D48" opacity="0" />
+                  <circle id="sp-3" cx="960" cy="540" r="16" fill="#FF2E54" opacity="0" />
+                  <circle id="sp-4" cx="960" cy="540" r="9" fill="#FDA4AF" opacity="0" />
+                  <circle id="sp-5" cx="960" cy="540" r="12" fill="#E11D48" opacity="0" />
+                  <circle id="sp-6" cx="960" cy="540" r="8" fill="#FF2E54" opacity="0" />
+                  <circle id="sp-7" cx="960" cy="540" r="15" fill="#E11D48" opacity="0" />
+                  <circle id="sp-8" cx="960" cy="540" r="11" fill="#FF6B8A" opacity="0" />
+                </g>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="s2-vignette" data-layout-ignore></div>
+      <div id="s2-flash" class="s2-flash" data-layout-ignore></div>
     </div>
 
-    <!-- Top meta header transitioning Rust -> Blood -->
-    <div id="s2-chrome-clip" class="clip s2-layer" data-start="0" data-duration="4.0">
+    <!-- HUD Chrome -->
+    <div id="s2-hud-clip" class="clip s2-layer" data-start="0" data-duration="4.4">
       <div class="s2-top-meta">
         <div id="s2-meta-orange" class="s2-meta-state">
-          <span><span class="s2-meta-dot-orange"></span>01 // ORIGIN</span>
-          <span>RUST · CORE</span>
+          <span><span class="s2-meta-dot-orange"></span>01 // RUST CORE</span>
+          <span>CONTAINMENT BREACH</span>
         </div>
         <div id="s2-meta-blood" class="s2-meta-state" style="opacity: 0">
           <span><span class="s2-meta-dot-blood"></span>02 // SYMBIOTE AWAKENING</span>
-          <span>BLOOD · 10 MODULES · FFI</span>
+          <span>ANOMALYCO / BLOOD · FFI</span>
         </div>
       </div>
-    </div>
-
-    <!-- Main metamorphosis SVG stage -->
-    <div id="s2-hero-clip" class="clip s2-layer" data-start="0" data-duration="4.0" data-layout-allow-overflow>
-      <svg
-        id="s2-svg"
-        class="s2-svg"
-        viewBox="0 0 1920 1080"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <defs>
-          <radialGradient id="s2-drop-grad" cx="35%" cy="30%" r="72%">
-            <stop offset="0%" stop-color="#FF6B8A" />
-            <stop offset="32%" stop-color="#FF2E54" />
-            <stop offset="72%" stop-color="#E11D48" />
-            <stop offset="100%" stop-color="#881337" />
-          </radialGradient>
-          <linearGradient id="s2-rust-metal" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#FDBA74" />
-            <stop offset="45%" stop-color="#F97316" />
-            <stop offset="100%" stop-color="#9A3412" />
-          </linearGradient>
-          <linearGradient id="s2-blood-metal" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#FF6B8A" />
-            <stop offset="45%" stop-color="#E11D48" />
-            <stop offset="100%" stop-color="#881337" />
-          </linearGradient>
-          <linearGradient id="s2-armor-l" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#1A1A20" />
-            <stop offset="60%" stop-color="#0C0C10" />
-            <stop offset="100%" stop-color="#060608" />
-          </linearGradient>
-          <linearGradient id="s2-armor-r" x1="100%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stop-color="#1A1A20" />
-            <stop offset="60%" stop-color="#0C0C10" />
-            <stop offset="100%" stop-color="#060608" />
-          </linearGradient>
-          <filter id="s2-glow-blood-fx" x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="8" result="b" />
-            <feMerge>
-              <feMergeNode in="b" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-          <filter id="s2-glow-crimson-wide" x="-40%" y="-40%" width="180%" height="180%">
-            <feGaussianBlur stdDeviation="14" result="b" />
-            <feMerge>
-              <feMergeNode in="b" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-
-        <!-- Background Open Armored Doors (inherited seamlessly from Scene 1) -->
-        <g id="s2-doors-group">
-          <g id="s2-door-l">
-            <path
-              d="M 160 268 L 562 268 L 562 812 L 160 812 L 124 776 L 124 304 Z"
-              fill="url(#s2-armor-l)"
-              stroke="#2E2E38"
-              stroke-width="2.5"
-            />
-            <rect id="s2-bar-l-orange" x="552" y="340" width="6" height="400" rx="2" fill="#F97316" />
-            <rect id="s2-bar-l-blood" x="552" y="340" width="6" height="400" rx="2" fill="#FF2E54" opacity="0" filter="url(#s2-glow-blood-fx)" />
-            <path d="M 176 440 L 224 440 L 254 470 L 254 610 L 224 640 L 176 640" stroke="#2C2C36" stroke-width="2" fill="none" />
-            <g id="s2-door-l-txt">
-              <text x="556" y="552" text-anchor="end" fill="#FFFFFF" font-family="Electrolize, Inter, sans-serif" font-size="88" letter-spacing="18">CLI</text>
-              <text x="534" y="608" text-anchor="end" fill="#A1A1AA" font-family="JetBrains Mono, Space Mono, monospace" font-size="18" letter-spacing="5">REPLAY ·</text>
-            </g>
-            <path id="s2-vein-door-l" class="s2-tendril" pathLength="100" d="M 556 540 C 460 510, 405 425, 290 400 C 235 388, 185 335, 134 306" stroke="#E11D48" stroke-width="3.5" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-            <path id="s2-vein-door-l2" class="s2-tendril" pathLength="100" d="M 556 560 C 470 618, 370 680, 250 715 C 205 728, 165 756, 134 785" stroke="#FF2E54" stroke-width="2.5" stroke-linecap="round" fill="none" />
-          </g>
-
-          <g id="s2-door-r">
-            <path
-              d="M 1358 268 L 1760 268 L 1796 304 L 1796 776 L 1760 812 L 1358 812 Z"
-              fill="url(#s2-armor-r)"
-              stroke="#2E2E38"
-              stroke-width="2.5"
-            />
-            <rect id="s2-bar-r-orange" x="1362" y="340" width="6" height="400" rx="2" fill="#F97316" />
-            <rect id="s2-bar-r-blood" x="1362" y="340" width="6" height="400" rx="2" fill="#FF2E54" opacity="0" filter="url(#s2-glow-blood-fx)" />
-            <path d="M 1744 440 L 1696 440 L 1666 470 L 1666 610 L 1696 640 L 1744 640" stroke="#2C2C36" stroke-width="2" fill="none" />
-            <g id="s2-door-r-txt">
-              <text x="1380" y="552" text-anchor="start" fill="#FFFFFF" font-family="Electrolize, Inter, sans-serif" font-size="88" letter-spacing="18">PPY</text>
-              <text x="1384" y="608" text-anchor="start" fill="#A1A1AA" font-family="JetBrains Mono, Space Mono, monospace" font-size="18" letter-spacing="5">BUFFER</text>
-            </g>
-            <path id="s2-vein-door-r" class="s2-tendril" pathLength="100" d="M 1364 540 C 1460 500, 1525 415, 1635 390 C 1690 378, 1735 330, 1786 302" stroke="#E11D48" stroke-width="3.5" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-            <path id="s2-vein-door-r2" class="s2-tendril" pathLength="100" d="M 1364 565 C 1440 622, 1545 695, 1665 725 C 1710 738, 1752 762, 1786 785" stroke="#FF2E54" stroke-width="2.5" stroke-linecap="round" fill="none" />
-          </g>
-        </g>
-
-        <!-- Shockwave Impact Rings -->
-        <g id="s2-shockwaves">
-          <circle id="s2-shock-1" cx="960" cy="540" r="140" stroke="#FF2E54" stroke-width="10" fill="none" opacity="0" filter="url(#s2-glow-blood-fx)" />
-          <circle id="s2-shock-2" cx="960" cy="540" r="140" stroke="#E11D48" stroke-width="5" fill="none" opacity="0" />
-          <circle id="s2-shock-3" cx="960" cy="540" r="140" stroke="#FDA4AF" stroke-width="3" fill="none" opacity="0" />
-        </g>
-
-        <!-- Tapered Organic Symbiote Tendrils (sharp venomous silhouettes + glowing veins) -->
-        <g id="s2-tendrils-outer">
-          <!-- Thick-to-needle tapered liquid symbiote blades radiating from core -->
-          <g id="s2-blade-group" opacity="0">
-            <!-- Top-left curving whip -->
-            <path d="M 910 375 C 885 270, 770 198, 665 162 C 598 139, 540 120, 495 102 C 548 135, 608 164, 668 188 C 756 226, 845 288, 868 398 Z" fill="#881337" />
-            <path d="M 910 375 C 885 270, 770 198, 665 162 C 742 204, 838 268, 878 392 Z" fill="#E11D48" opacity="0.72" />
-            <!-- Top-right curving whip -->
-            <path d="M 1010 375 C 1035 270, 1150 198, 1255 162 C 1322 139, 1380 120, 1425 102 C 1372 135, 1312 164, 1252 188 C 1164 226, 1075 288, 1052 398 Z" fill="#881337" />
-            <path d="M 1010 375 C 1035 270, 1150 198, 1255 162 C 1178 204, 1082 268, 1042 392 Z" fill="#E11D48" opacity="0.72" />
-            <!-- Mid-right armored claw tendril -->
-            <path d="M 1110 475 C 1225 420, 1360 320, 1505 272 C 1600 242, 1690 228, 1785 222 C 1695 250, 1602 276, 1508 310 C 1365 362, 1245 450, 1126 520 Z" fill="#881337" />
-            <path d="M 1116 485 C 1235 432, 1370 335, 1510 286 C 1378 345, 1245 442, 1122 508 Z" fill="#FF2E54" opacity="0.65" />
-            <!-- Mid-left armored claw tendril -->
-            <path d="M 810 475 C 695 420, 560 320, 415 272 C 320 242, 230 228, 135 222 C 225 250, 318 276, 412 310 C 555 362, 675 450, 794 520 Z" fill="#881337" />
-            <path d="M 804 485 C 685 432, 550 335, 410 286 C 542 345, 675 442, 798 508 Z" fill="#FF2E54" opacity="0.65" />
-            <!-- Low-right scythe tendril -->
-            <path d="M 1120 582 C 1255 612, 1385 702, 1530 755 C 1618 788, 1705 802, 1790 806 C 1695 820, 1598 814, 1508 786 C 1368 740, 1242 652, 1098 626 Z" fill="#881337" />
-            <path d="M 1115 595 C 1245 628, 1375 718, 1515 768 C 1372 728, 1240 644, 1106 616 Z" fill="#E11D48" opacity="0.7" />
-            <!-- Low-left scythe tendril -->
-            <path d="M 800 582 C 665 612, 535 702, 390 755 C 302 788, 215 802, 130 806 C 225 820, 322 814, 412 786 C 552 740, 678 652, 822 626 Z" fill="#881337" />
-            <path d="M 805 595 C 675 628, 545 718, 405 768 C 548 728, 680 644, 814 616 Z" fill="#E11D48" opacity="0.7" />
-            <!-- Bottom-left & bottom-right flaring spurs (stay clear of bottom text label!) -->
-            <path d="M 855 676 C 780 760, 665 812, 560 855 C 495 882, 435 908, 378 938 C 446 922, 515 904, 580 878 C 692 834, 808 776, 895 696 Z" fill="#9F1239" />
-            <path d="M 1065 676 C 1140 760, 1255 812, 1360 855 C 1425 882, 1485 908, 1542 938 C 1474 922, 1405 904, 1340 878 C 1228 834, 1112 776, 1025 696 Z" fill="#9F1239" />
-          </g>
-
-          <!-- Razor glowing crimson vein filaments tracing out along the organic tendrils -->
-          <path id="t-vein-1" class="s2-tendril" pathLength="100" d="M 902 382 C 874 276, 766 208, 666 172 C 598 148, 544 128, 502 108" stroke="#FF2E54" stroke-width="3" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-          <path id="t-vein-2" class="s2-tendril" pathLength="100" d="M 1018 382 C 1046 276, 1154 208, 1254 172 C 1322 148, 1376 128, 1418 108" stroke="#FF2E54" stroke-width="3" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-          <path id="t-vein-3" class="s2-tendril" pathLength="100" d="M 1116 492 C 1232 436, 1362 340, 1506 290 C 1600 258, 1688 242, 1775 228" stroke="#FF6B8A" stroke-width="2.5" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-          <path id="t-vein-4" class="s2-tendril" pathLength="100" d="M 804 492 C 688 436, 558 340, 414 290 C 320 258, 232 242, 145 228" stroke="#FF6B8A" stroke-width="2.5" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-          <path id="t-vein-5" class="s2-tendril" pathLength="100" d="M 1114 602 C 1246 634, 1374 720, 1515 770 C 1602 800, 1688 810, 1775 808" stroke="#FF2E54" stroke-width="2.5" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-          <path id="t-vein-6" class="s2-tendril" pathLength="100" d="M 806 602 C 674 634, 546 720, 405 770 C 318 800, 232 810, 145 808" stroke="#FF2E54" stroke-width="2.5" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-          <path id="t-vein-7" class="s2-tendril" pathLength="100" d="M 874 686 C 794 768, 678 824, 570 866 C 504 892, 444 914, 390 934" stroke="#E11D48" stroke-width="2.5" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-          <path id="t-vein-8" class="s2-tendril" pathLength="100" d="M 1046 686 C 1126 768, 1242 824, 1350 866 C 1416 892, 1476 914, 1530 934" stroke="#E11D48" stroke-width="2.5" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-
-          <!-- Secondary electric crimson nerve whips -->
-          <path id="t-whip-1" class="s2-tendril" pathLength="100" d="M 1060 398 C 1140 315, 1218 272, 1300 220 C 1358 182, 1425 148, 1495 142" stroke="#FF6B8A" stroke-width="2" stroke-linecap="round" fill="none" />
-          <path id="t-whip-2" class="s2-tendril" pathLength="100" d="M 860 398 C 780 315, 702 272, 620 220 C 562 182, 495 148, 425 142" stroke="#FF6B8A" stroke-width="2" stroke-linecap="round" fill="none" />
-          <path id="t-whip-3" class="s2-tendril" pathLength="100" d="M 1140 540 C 1270 515, 1395 568, 1545 530 C 1625 508, 1700 492, 1775 512" stroke="#FF6B8A" stroke-width="2" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-          <path id="t-whip-4" class="s2-tendril" pathLength="100" d="M 780 540 C 650 565, 525 512, 375 550 C 295 572, 220 588, 145 568" stroke="#FF6B8A" stroke-width="2" stroke-linecap="round" fill="none" filter="url(#s2-glow-blood-fx)" />
-        </g>
-
-        <!-- Reactor Core morphing ORANGE -> CRIMSON BLOOD -->
-        <g id="s2-core-group">
-          <g id="s2-ring-outer-orange">
-            <circle cx="960" cy="540" r="258" stroke="#F97316" stroke-width="2" stroke-opacity="0.45" stroke-dasharray="14 10" />
-            <circle cx="960" cy="540" r="244" stroke="url(#s2-rust-metal)" stroke-width="3" stroke-dasharray="90 42 18 42" />
-          </g>
-          <g id="s2-ring-outer-blood" opacity="0">
-            <circle cx="960" cy="540" r="258" stroke="#FF2E54" stroke-width="2.5" stroke-opacity="0.65" stroke-dasharray="14 10" filter="url(#s2-glow-blood-fx)" />
-            <circle cx="960" cy="540" r="244" stroke="url(#s2-blood-metal)" stroke-width="4" stroke-dasharray="90 42 18 42" filter="url(#s2-glow-blood-fx)" />
-          </g>
-
-          <g id="s2-ring-mid-orange">
-            <circle cx="960" cy="540" r="204" stroke="#EA580C" stroke-width="10" stroke-dasharray="28 18" stroke-opacity="0.88" />
-            <circle cx="960" cy="540" r="186" stroke="#FDBA74" stroke-width="2" stroke-opacity="0.65" />
-          </g>
-          <g id="s2-ring-mid-blood" opacity="0">
-            <circle cx="960" cy="540" r="204" stroke="#E11D48" stroke-width="11" stroke-dasharray="28 18" filter="url(#s2-glow-blood-fx)" />
-            <circle cx="960" cy="540" r="186" stroke="#FF6B8A" stroke-width="2.5" />
-          </g>
-
-          <!-- Inner Octagon Shell (Orange -> Blood, generous interior breathing room) -->
-          <polygon id="s2-oct-orange" points="960,356 1090,410 1144,540 1090,670 960,724 830,670 776,540 830,410" fill="#0A0604" stroke="url(#s2-rust-metal)" stroke-width="4" />
-          <polygon id="s2-oct-blood" opacity="0" points="960,356 1090,410 1144,540 1090,670 960,724 830,670 776,540 830,410" fill="#0B0205" stroke="url(#s2-blood-metal)" stroke-width="5" filter="url(#s2-glow-crimson-wide)" />
-        </g>
-
-        <!-- Radial crimson blood splatter shards on impact -->
-        <g id="s2-splatter">
-          <circle id="sp-1" cx="960" cy="540" r="12" fill="#FF2E54" opacity="0" />
-          <circle id="sp-2" cx="960" cy="540" r="9" fill="#E11D48" opacity="0" />
-          <circle id="sp-3" cx="960" cy="540" r="14" fill="#FF2E54" opacity="0" />
-          <circle id="sp-4" cx="960" cy="540" r="8" fill="#FF6B8A" opacity="0" />
-          <circle id="sp-5" cx="960" cy="540" r="11" fill="#E11D48" opacity="0" />
-          <circle id="sp-6" cx="960" cy="540" r="7" fill="#FF2E54" opacity="0" />
-          <circle id="sp-7" cx="960" cy="540" r="13" fill="#E11D48" opacity="0" />
-          <circle id="sp-8" cx="960" cy="540" r="10" fill="#FF6B8A" opacity="0" />
-          <circle id="sp-9" cx="960" cy="540" r="8" fill="#FF2E54" opacity="0" />
-          <circle id="sp-10" cx="960" cy="540" r="6" fill="#FDA4AF" opacity="0" />
-        </g>
-
-        <!-- Glossy falling crimson blood droplets -->
-        <g id="s2-drop-hero" opacity="0">
-          <path d="M 960 -130 C 960 -130 1002 -56 1002 -20 C 1002 5 983 24 960 24 C 937 24 918 5 918 -20 C 918 -56 960 -130 960 -130 Z" fill="url(#s2-drop-grad)" filter="url(#s2-glow-blood-fx)" />
-          <ellipse cx="947" cy="-28" rx="9" ry="18" fill="#FFFFFF" fill-opacity="0.62" />
-          <circle cx="945" cy="-6" r="4" fill="#FFFFFF" fill-opacity="0.5" />
-        </g>
-        <g id="s2-drop-left" opacity="0">
-          <path d="M 852 -90 C 852 -90 878 -44 878 -22 C 878 -7 866 5 852 5 C 838 5 826 -7 826 -22 C 826 -44 852 -90 852 -90 Z" fill="url(#s2-drop-grad)" filter="url(#s2-glow-blood-fx)" />
-          <ellipse cx="844" cy="-26" rx="5" ry="10" fill="#FFFFFF" fill-opacity="0.6" />
-        </g>
-        <g id="s2-drop-right" opacity="0">
-          <path d="M 1068 -90 C 1068 -90 1094 -44 1094 -22 C 1094 -7 1082 5 1068 5 C 1054 5 1042 -7 1042 -22 C 1042 -44 1068 -90 1068 -90 Z" fill="url(#s2-drop-grad)" filter="url(#s2-glow-blood-fx)" />
-          <ellipse cx="1060" cy="-26" rx="5" ry="10" fill="#FFFFFF" fill-opacity="0.6" />
-        </g>
-
-        <!-- Imploding Singularity Diamond (bridge into Scene 3 Blippy Snap) -->
-        <g id="s2-singularity" opacity="0">
-          <polygon points="960,420 1080,540 960,660 840,540" fill="#FF2E54" filter="url(#s2-glow-crimson-wide)" />
-          <polygon points="960,468 1032,540 960,612 888,540" fill="#FFFFFF" />
-        </g>
-      </svg>
-
-      <!-- Impact flash -->
-      <div id="s2-flash" class="s2-flash-overlay" data-layout-ignore></div>
-
-      <!-- Center wordmark cross-morph: RUST -> BLOOD -->
-      <div id="s2-word-rust" class="s2-core-word">
-        <div class="s2-rust-text">RUST</div>
-        <div class="s2-rust-sub">NATIVE CORE</div>
-      </div>
-      <div id="s2-word-blood" class="s2-core-word" style="opacity: 0">
-        <div class="s2-blood-text">BLOOD</div>
-        <div class="s2-blood-sub">POWER VEINS</div>
-      </div>
-    </div>
-
-    <!-- Bottom Caption -->
-    <div id="s2-label-clip" class="clip s2-layer" data-start="0" data-duration="4.0">
       <div class="s2-label-wrap">
-        <div id="s2-label-row" class="s2-label-row" style="opacity: 0">
+        <div id="s2-label-row" class="s2-label-row">
           <span class="s2-rule-blood-l"></span>
           <span class="s2-bottom-label">SYMBIOTE METAMORPHOSIS</span>
           <span class="s2-rule-blood-r"></span>
         </div>
-        <div id="s2-sub-tag" class="s2-sub-tag" style="opacity: 0">ANOMALYCO / BLOOD · ZERO-OVERHEAD FFI</div>
+        <div id="s2-sub-tag" class="s2-sub-tag">RUST CAPTURE · BLOOD PURE MP4 MUX</div>
       </div>
     </div>
   </div>
 
   <script>
-    const tl = gsap.timeline({ paused: true });
+    (function () {
+      /* Seek-safe camera shake helper (adapted from registry camera-shake component) */
+      function csHash(i, seed) {
+        let h = Math.imul(i | 0, 374761393) + Math.imul(seed | 0, 668265263);
+        h = (h ^ (h >>> 13)) >>> 0;
+        h = Math.imul(h, 1274126177) >>> 0;
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+      }
+      function csNoise(x, seed) {
+        const i = Math.floor(x);
+        const f = x - i;
+        const u = f * f * f * (f * (f * 6 - 15) + 10);
+        return csHash(i, seed) * (1 - u) + csHash(i + 1, seed) * u;
+      }
 
-    // Carry continuous gear rotation from end of Scene 1
-    tl.fromTo(
-      "#s2-ring-outer-orange",
-      { rotation: 48, svgOrigin: "960 540" },
-      { rotation: 165, svgOrigin: "960 540", duration: 3.4, ease: "none" },
-      0
-    );
-    tl.fromTo(
-      "#s2-ring-outer-blood",
-      { rotation: 48, svgOrigin: "960 540" },
-      { rotation: 165, svgOrigin: "960 540", duration: 3.4, ease: "none" },
-      0
-    );
-    tl.fromTo(
-      "#s2-ring-mid-orange",
-      { rotation: -72, svgOrigin: "960 540" },
-      { rotation: -210, svgOrigin: "960 540", duration: 3.4, ease: "none" },
-      0
-    );
-    tl.fromTo(
-      "#s2-ring-mid-blood",
-      { rotation: -72, svgOrigin: "960 540" },
-      { rotation: -210, svgOrigin: "960 540", duration: 3.4, ease: "none" },
-      0
-    );
+      const tl = gsap.timeline({ paused: true });
+      const rigEl = document.getElementById("s2-cs-rig");
+      const D = 1400;
+      rigEl.querySelectorAll("[data-cs-z]").forEach((layer) => {
+        const z = Number(layer.getAttribute("data-cs-z")) || 0;
+        layer.style.transform = `translateZ(${z}px) scale(${(D - z) / D})`;
+      });
 
-    // 1. Glossy Blood Droplets plunge downward from above (zero tween overlap!)
-    tl.fromTo(
-      "#s2-drop-hero",
-      { y: 0, scaleY: 1.0, opacity: 1, svgOrigin: "960 0" },
-      { y: 545, scaleY: 1.38, opacity: 1, svgOrigin: "960 0", duration: 0.6, ease: "power3.in" },
-      0.08
-    );
-    tl.to("#s2-drop-hero", { opacity: 0, duration: 0.06 }, 0.69);
+      // Exact local droplet slam timestamps (global 3.85, 4.20, 4.65 -> local 0.65, 1.00, 1.45)
+      const SLAMS = [
+        { t: 0.65, ampX: 30, ampY: 28, ampR: 2.8, decay: 10 },
+        { t: 1.0, ampX: 38, ampY: 34, ampR: 3.5, decay: 9 },
+        { t: 1.45, ampX: 54, ampY: 46, ampR: 4.8, decay: 7.5 },
+      ];
+      const shakeDriver = { t: 0 };
+      Object.defineProperty(shakeDriver, "time", {
+        get: () => shakeDriver.t,
+        set: (t) => {
+          shakeDriver.t = t;
+          let x = (csNoise(t * 1.1 + 3.7, 11) - 0.5) * 14;
+          let y = (csNoise(t * 0.9 + 7.2, 12) - 0.5) * 12;
+          let roll = (csNoise(t * 0.7 + 2.1, 13) - 0.5) * 1.2;
 
-    tl.fromTo(
-      "#s2-drop-left",
-      { y: 0, scaleY: 1.0, opacity: 1, svgOrigin: "852 0" },
-      { y: 475, scaleY: 1.25, opacity: 1, svgOrigin: "852 0", duration: 0.52, ease: "power3.in" },
-      0.32
-    );
-    tl.to("#s2-drop-left", { opacity: 0, duration: 0.05 }, 0.85);
+          // Progressive tension buzz during 5.40-7.40s riser (local 2.20-4.20s)
+          if (t >= 2.2 && t <= 4.1) {
+            const p = (t - 2.2) / 1.9;
+            x += Math.sin(t * 58) * 5.5 * p;
+            y += Math.cos(t * 52) * 4.5 * p;
+          }
+          for (let i = 0; i < SLAMS.length; i++) {
+            const s = SLAMS[i];
+            const dt = t - s.t;
+            if (dt >= 0 && dt < 0.6) {
+              const env = Math.exp(-dt * s.decay);
+              x += Math.sin(dt * 92 + i) * s.ampX * env;
+              y += Math.cos(dt * 78 + i) * s.ampY * env;
+              roll += Math.sin(dt * 64 + i) * s.ampR * env;
+            }
+          }
+          gsap.set(rigEl, { x, y, rotation: roll, scale: 1.07 });
+        },
+      });
+      tl.to(shakeDriver, { time: 4.4, duration: 4.4, ease: "none" }, 0);
 
-    tl.fromTo(
-      "#s2-drop-right",
-      { y: 0, scaleY: 1.0, opacity: 1, svgOrigin: "1068 0" },
-      { y: 485, scaleY: 1.25, opacity: 1, svgOrigin: "1068 0", duration: 0.54, ease: "power3.in" },
-      0.42
-    );
-    tl.to("#s2-drop-right", { opacity: 0, duration: 0.05 }, 0.97);
-
-    // 2. Impact Flash + Shockwave Rings (at t=0.68s)
-    tl.fromTo(
-      "#s2-flash",
-      { opacity: 0 },
-      { opacity: 0.92, duration: 0.08, ease: "power2.out" },
-      0.66
-    );
-    tl.to("#s2-flash", { opacity: 0, duration: 0.45, ease: "power2.out" }, 0.74);
-
-    tl.fromTo(
-      "#s2-shock-1",
-      { scale: 0.15, opacity: 1, svgOrigin: "960 540" },
-      { scale: 4.8, opacity: 0, svgOrigin: "960 540", duration: 0.95, ease: "expo.out" },
-      0.68
-    );
-    tl.fromTo(
-      "#s2-shock-2",
-      { scale: 0.15, opacity: 0.95, svgOrigin: "960 540" },
-      { scale: 3.9, opacity: 0, svgOrigin: "960 540", duration: 0.88, ease: "expo.out" },
-      0.84
-    );
-    tl.fromTo(
-      "#s2-shock-3",
-      { scale: 0.25, opacity: 0.85, svgOrigin: "960 540" },
-      { scale: 5.4, opacity: 0, svgOrigin: "960 540", duration: 1.15, ease: "power2.out" },
-      1.2
-    );
-
-    // Deterministic splatter shards burst outward (frozen around t=1.8–2.4s as suspended blood beads)
-    const bursts = [
-      { id: "#sp-1", x: -310, y: -230, t: 0.68 },
-      { id: "#sp-2", x: 340, y: -200, t: 0.68 },
-      { id: "#sp-3", x: -430, y: 95, t: 0.69 },
-      { id: "#sp-4", x: 460, y: 120, t: 0.69 },
-      { id: "#sp-5", x: -245, y: 295, t: 0.70 },
-      { id: "#sp-6", x: 265, y: 310, t: 0.70 },
-      { id: "#sp-7", x: 110, y: -335, t: 0.71 },
-      { id: "#sp-8", x: -135, y: -315, t: 0.71 },
-      { id: "#sp-9", x: 525, y: -85, t: 0.72 },
-      { id: "#sp-10", x: -510, y: -90, t: 0.72 },
-    ];
-    for (const b of bursts) {
+      // 3D Camera choreography: mid-flight landing -> tilted core -> dramatic whip-orbit -> singularity plunge
       tl.fromTo(
-        b.id,
-        { x: 0, y: 0, scale: 0.4, opacity: 0, svgOrigin: "960 540" },
-        { x: b.x, y: b.y, scale: 1.0, opacity: 0.92, svgOrigin: "960 540", duration: 0.75, ease: "expo.out" },
-        b.t
+        "#s2-cam",
+        { scale: 2.05, rotationX: 16, rotationY: -18, rotationZ: 5.5 },
+        { scale: 1.0, rotationX: 8.5, rotationY: -11, rotationZ: 3.2, duration: 0.58, ease: "expo.out" },
+        0.0
       );
-      tl.to(b.id, { opacity: 0, scale: 0.3, duration: 0.45, ease: "power2.in" }, 2.75);
-    }
+      // Whip-orbit as symbiote overtakes RUST -> BLOOD (global 5.2 -> 6.8 = local 2.0 -> 3.6)
+      tl.to(
+        "#s2-cam",
+        { scale: 1.12, rotationX: -5.5, rotationY: 14, rotationZ: -3.8, duration: 1.48, ease: "power2.inOut" },
+        1.52
+      );
+      // Lock fierce hero angle around global 6.2s (local 3.0s) then whip-zoom into singularity
+      tl.to(
+        "#s2-cam",
+        { scale: 1.02, rotationX: 2, rotationY: -3, rotationZ: -1.5, duration: 0.72, ease: "expo.out" },
+        3.0
+      );
+      tl.to(
+        "#s2-cam",
+        { scale: 3.4, rotationX: 0, rotationY: 0, rotationZ: 0, duration: 0.58, ease: "power3.in" },
+        3.82
+      );
 
-    // 3. Organic Tapered Symbiote Blades expand outward + glowing vein filaments crawl over them
-    tl.fromTo(
-      "#s2-blade-group",
-      { opacity: 0, scale: 0.35, svgOrigin: "960 540", filter: "blur(6px)" },
-      { opacity: 1, scale: 1.0, svgOrigin: "960 540", filter: "blur(0px)", duration: 0.95, ease: "expo.out" },
-      0.72
-    );
-    const tendrilIds = [
-      ["#t-vein-1", 0.78, 1.15],
-      ["#t-vein-2", 0.8, 1.15],
-      ["#t-vein-3", 0.84, 1.2],
-      ["#t-vein-4", 0.84, 1.2],
-      ["#t-vein-5", 0.88, 1.2],
-      ["#t-vein-6", 0.88, 1.2],
-      ["#t-vein-7", 0.94, 1.15],
-      ["#t-vein-8", 0.94, 1.15],
-      ["#t-whip-1", 1.02, 1.1],
-      ["#t-whip-2", 1.02, 1.1],
-      ["#t-whip-3", 1.06, 1.1],
-      ["#t-whip-4", 1.06, 1.1],
-      ["#s2-vein-door-l", 1.1, 1.0],
-      ["#s2-vein-door-l2", 1.16, 0.96],
-      ["#s2-vein-door-r", 1.1, 1.0],
-      ["#s2-vein-door-r2", 1.16, 0.96],
-    ];
-    for (const [sel, start, dur] of tendrilIds) {
-      tl.to(sel, { strokeDashoffset: 0, duration: dur, ease: "power2.out", autoRound: false }, start);
-    }
+      // Continuous carried ring rotation
+      tl.fromTo("#s2-ring-outer-orange", { rotation: 62, svgOrigin: "960 540" }, { rotation: 210, svgOrigin: "960 540", duration: 3.85, ease: "none" }, 0);
+      tl.fromTo("#s2-ring-outer-blood", { rotation: 62, svgOrigin: "960 540" }, { rotation: 210, svgOrigin: "960 540", duration: 3.85, ease: "none" }, 0);
+      tl.fromTo("#s2-ring-mid-orange", { rotation: -84, svgOrigin: "960 540" }, { rotation: -260, svgOrigin: "960 540", duration: 3.85, ease: "none" }, 0);
+      tl.fromTo("#s2-ring-mid-blood", { rotation: -84, svgOrigin: "960 540" }, { rotation: -260, svgOrigin: "960 540", duration: 3.85, ease: "none" }, 0);
 
-    // 4. World & Core Color Morph: Orange #F97316 -> Crimson #E11D48 / #FF2E54
-    tl.to("#s2-grid-orange", { opacity: 0.1, duration: 1.1, ease: "power2.inOut" }, 0.78);
-    tl.to("#s2-grid-blood", { opacity: 0.88, duration: 1.1, ease: "power2.inOut" }, 0.78);
-    tl.to("#s2-glow-orange", { opacity: 0, duration: 0.95, ease: "power2.inOut" }, 0.72);
-    tl.fromTo(
-      "#s2-glow-blood",
-      { opacity: 0, scale: 0.82 },
-      { opacity: 1, scale: 1.14, duration: 1.15, ease: "expo.out" },
-      0.72
-    );
+      // 3 Crimson Droplet Plunges (hitting at exact local 0.65s, 1.00s, 1.45s!)
+      tl.fromTo("#s2-drop-1", { y: 0, scaleY: 1, opacity: 1, svgOrigin: "960 0" }, { y: 530, scaleY: 1.45, opacity: 1, svgOrigin: "960 0", duration: 0.45, ease: "power3.in" }, 0.2);
+      tl.to("#s2-drop-1", { opacity: 0, duration: 0.05 }, 0.66);
 
-    tl.to("#s2-ring-outer-orange", { opacity: 0, duration: 0.75, ease: "power2.inOut" }, 0.88);
-    tl.to("#s2-ring-outer-blood", { opacity: 1, duration: 0.75, ease: "power2.inOut" }, 0.88);
-    tl.to("#s2-ring-mid-orange", { opacity: 0, duration: 0.75, ease: "power2.inOut" }, 0.96);
-    tl.to("#s2-ring-mid-blood", { opacity: 1, duration: 0.75, ease: "power2.inOut" }, 0.96);
-    tl.to("#s2-oct-orange", { opacity: 0, duration: 0.7, ease: "power2.inOut" }, 0.92);
-    tl.to("#s2-oct-blood", { opacity: 1, duration: 0.7, ease: "power2.inOut" }, 0.92);
-    tl.to("#s2-bar-l-orange", { opacity: 0, duration: 0.55 }, 1.2);
-    tl.to("#s2-bar-l-blood", { opacity: 1, duration: 0.55 }, 1.2);
-    tl.to("#s2-bar-r-orange", { opacity: 0, duration: 0.55 }, 1.2);
-    tl.to("#s2-bar-r-blood", { opacity: 1, duration: 0.55 }, 1.2);
+      tl.fromTo("#s2-drop-2", { y: 0, scaleY: 1, opacity: 1, svgOrigin: "838 0" }, { y: 500, scaleY: 1.38, opacity: 1, svgOrigin: "838 0", duration: 0.42, ease: "power3.in" }, 0.58);
+      tl.to("#s2-drop-2", { opacity: 0, duration: 0.05 }, 1.01);
 
-    // Chrome + Wordmark transformation (fade inherited CLI/PPY door markings as veins overtake them)
-    tl.to("#s2-door-l-txt, #s2-door-r-txt", { opacity: 0.14, duration: 0.85, ease: "power2.inOut" }, 0.92);
-    tl.to("#s2-meta-orange", { opacity: 0, duration: 0.4 }, 0.72);
-    tl.to("#s2-meta-blood", { opacity: 0.95, duration: 0.45 }, 0.88);
+      tl.fromTo("#s2-drop-3", { y: 0, scaleY: 1, opacity: 1, svgOrigin: "1068 0" }, { y: 530, scaleY: 1.52, opacity: 1, svgOrigin: "1068 0", duration: 0.48, ease: "power3.in" }, 0.97);
+      tl.to("#s2-drop-3", { opacity: 0, duration: 0.05 }, 1.46);
 
-    tl.to("#s2-word-rust", { opacity: 0, scale: 1.18, filter: "blur(10px)", duration: 0.35, ease: "power2.in" }, 0.68);
-    tl.fromTo(
-      "#s2-word-blood",
-      { opacity: 0, scale: 0.78, filter: "blur(10px)" },
-      { opacity: 1, scale: 1.0, filter: "blur(0px)", duration: 0.55, ease: "expo.out" },
-      0.86
-    );
+      // Flash + Shockwaves synchronized to each slam
+      tl.fromTo("#s2-flash", { opacity: 0 }, { opacity: 0.58, duration: 0.05 }, 0.64);
+      tl.to("#s2-flash", { opacity: 0, duration: 0.24 }, 0.69);
+      tl.fromTo("#s2-shock-1", { scale: 0.18, opacity: 1, svgOrigin: "960 540" }, { scale: 4.5, opacity: 0, svgOrigin: "960 540", duration: 0.72, ease: "expo.out" }, 0.65);
 
-    tl.fromTo(
-      "#s2-label-row",
-      { opacity: 0, y: 12, filter: "blur(6px)" },
-      { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.48, ease: "power4.out" },
-      1.18
-    );
-    tl.fromTo("#s2-sub-tag", { opacity: 0 }, { opacity: 0.9, duration: 0.4, ease: "power2.out" }, 1.38);
+      tl.fromTo("#s2-flash", { opacity: 0 }, { opacity: 0.68, duration: 0.05, immediateRender: false }, 0.99);
+      tl.to("#s2-flash", { opacity: 0, duration: 0.26, immediateRender: false }, 1.04);
+      tl.fromTo("#s2-shock-2", { scale: 0.18, opacity: 1, svgOrigin: "850 500" }, { scale: 4.9, opacity: 0, svgOrigin: "850 500", duration: 0.78, ease: "expo.out" }, 1.0);
 
-    // 5. Peak hold around t=1.8–2.8s (snapshot at global 5.5s = local 2.0s!)
-    // 6. Implosion pull-in (t=3.05–3.95s) compressing into crimson singularity for Scene 3 snap
-    tl.to("#s2-label-row, #s2-sub-tag", { opacity: 0, filter: "blur(6px)", duration: 0.32, ease: "power2.in" }, 3.05);
-    tl.to("#s2-word-blood", { opacity: 0, scale: 0.45, filter: "blur(12px)", duration: 0.48, ease: "power3.in" }, 3.12);
-    tl.to("#s2-tendrils-outer", { scale: 0.12, opacity: 0, svgOrigin: "960 540", duration: 0.62, ease: "power3.in" }, 3.18);
-    tl.to("#s2-door-l", { x: 396, opacity: 0, duration: 0.55, ease: "power3.in" }, 3.22);
-    tl.to("#s2-door-r", { x: -396, opacity: 0, duration: 0.55, ease: "power3.in" }, 3.22);
-    tl.to("#s2-core-group", { scale: 0.18, opacity: 0, svgOrigin: "960 540", duration: 0.58, ease: "power3.in" }, 3.26);
-    tl.fromTo(
-      "#s2-singularity",
-      { scale: 0.08, opacity: 0, rotation: 0, svgOrigin: "960 540" },
-      { scale: 1.15, opacity: 1, rotation: 45, svgOrigin: "960 540", duration: 0.42, ease: "power3.in" },
-      3.52
-    );
+      tl.fromTo("#s2-flash", { opacity: 0 }, { opacity: 0.92, duration: 0.06, immediateRender: false }, 1.44);
+      tl.to("#s2-flash", { opacity: 0, duration: 0.42, immediateRender: false }, 1.5);
+      tl.fromTo("#s2-shock-3", { scale: 0.22, opacity: 1, svgOrigin: "960 540" }, { scale: 5.8, opacity: 0, svgOrigin: "960 540", duration: 0.98, ease: "expo.out" }, 1.45);
 
-    window.__timelines["scene2-symbiote"] = tl;
+      // Blood splatter burst suspended in 3D space
+      const sp = [
+        ["#sp-1", -360, -250],
+        ["#sp-2", 390, -210],
+        ["#sp-3", -490, 110],
+        ["#sp-4", 510, 130],
+        ["#sp-5", -280, 320],
+        ["#sp-6", 310, 330],
+        ["#sp-7", 140, -370],
+        ["#sp-8", -170, -340],
+      ];
+      sp.forEach(([sel, bx, by], idx) => {
+        tl.fromTo(
+          sel,
+          { x: 0, y: 0, scale: 0.4, opacity: 0, svgOrigin: "960 540" },
+          { x: bx, y: by, scale: 1.05, opacity: 0.94, svgOrigin: "960 540", duration: 0.85, ease: "expo.out" },
+          1.45 + idx * 0.015
+        );
+        tl.to(sel, { opacity: 0, scale: 0.3, duration: 0.38, ease: "power2.in" }, 3.55);
+      });
+
+      // Symbiote blades burst + glowing veins race outward
+      tl.fromTo(
+        "#s2-blade-group",
+        { opacity: 0, scale: 0.32, svgOrigin: "960 540" },
+        { opacity: 1, scale: 1.0, svgOrigin: "960 540", duration: 1.15, ease: "expo.out" },
+        1.48
+      );
+      [
+        ["#t-vein-1", 1.56, 1.3],
+        ["#t-vein-2", 1.58, 1.3],
+        ["#t-vein-3", 1.62, 1.35],
+        ["#t-vein-4", 1.62, 1.35],
+        ["#t-vein-5", 1.68, 1.35],
+        ["#t-vein-6", 1.68, 1.35],
+        ["#t-whip-1", 1.85, 1.25],
+        ["#t-whip-2", 1.85, 1.25],
+      ].forEach(([sel, st, dur]) => {
+        tl.to(sel, { strokeDashoffset: 0, duration: dur, ease: "power2.out", autoRound: false }, st);
+      });
+
+      // Progressive world mutation: RUST ORANGE -> BLOOD CRIMSON
+      tl.to("#s2-grid-orange", { opacity: 0.08, duration: 1.25, ease: "power2.inOut" }, 1.45);
+      tl.to("#s2-grid-blood", { opacity: 0.92, duration: 1.25, ease: "power2.inOut" }, 1.45);
+      tl.to("#s2-glow-orange", { opacity: 0, duration: 1.05, ease: "power2.inOut" }, 1.45);
+      tl.fromTo("#s2-glow-blood", { opacity: 0, scale: 0.78 }, { opacity: 1, scale: 1.16, duration: 1.2, ease: "expo.out" }, 1.45);
+
+      tl.to("#s2-ring-outer-orange, #s2-ring-mid-orange, #s2-oct-orange", { opacity: 0, duration: 0.85, ease: "power2.inOut" }, 1.45);
+      tl.to("#s2-ring-outer-blood, #s2-ring-mid-blood, #s2-oct-blood", { opacity: 1, duration: 0.85, ease: "power2.inOut" }, 1.45);
+
+      tl.to("#s2-meta-orange", { opacity: 0, duration: 0.35 }, 1.45);
+      tl.to("#s2-meta-blood", { opacity: 0.96, duration: 0.42 }, 1.62);
+
+      // Wordmark mutation: RUST -> BLOOD (locks dead still once landed!)
+      tl.to("#s2-word-rust", { opacity: 0, scale: 1.28, filter: "blur(10px)", duration: 0.32, ease: "power2.in" }, 1.42);
+      tl.fromTo("#s2-word-blood", { opacity: 0, scale: 1.32, filter: "blur(10px)" }, { opacity: 1, scale: 1.0, filter: "blur(0px)", duration: 0.42, ease: "expo.out" }, 1.56);
+
+      tl.fromTo("#s2-label-row", { opacity: 0, y: 12, filter: "blur(6px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.42, ease: "power4.out" }, 1.9);
+      tl.fromTo("#s2-sub-tag", { opacity: 0 }, { opacity: 0.92, duration: 0.35, ease: "power2.out" }, 2.1);
+
+      // Singularity implosion -> Scene 3 slam
+      tl.to("#s2-label-row, #s2-sub-tag, #s2-meta-blood", { opacity: 0, filter: "blur(6px)", duration: 0.25, ease: "power2.in" }, 3.68);
+      tl.to("#s2-tendrils-outer", { scale: 0.14, opacity: 0, svgOrigin: "960 540", duration: 0.48, ease: "power3.in" }, 3.74);
+      tl.to("#s2-core-group, #s2-word-blood", { scale: 0.22, opacity: 0, svgOrigin: "960 540", duration: 0.46, ease: "power3.in" }, 3.76);
+      tl.fromTo("#s2-singularity", { scale: 0.1, opacity: 0, rotation: 0, svgOrigin: "960 540" }, { scale: 1.45, opacity: 1, rotation: 45, svgOrigin: "960 540", duration: 0.42, ease: "power3.in" }, 3.96);
+
+      window.__timelines["scene2-symbiote"] = tl;
+    })();
   </script>
 </template>

@@ -12,7 +12,26 @@
       inset: 0;
       background: #000000;
       overflow: hidden;
-      font-family: "Electrolize", "Inter", sans-serif;
+      font-family: "Electrolize", sans-serif;
+    }
+    /* Camera rig structure integrated from registry component: camera-shake */
+    .camera-shake-frame {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      perspective: 1400px;
+    }
+    .camera-shake-rig {
+      position: absolute;
+      inset: 0;
+      transform-style: preserve-3d;
+      will-change: transform;
+    }
+    .s1-cam-world {
+      position: absolute;
+      inset: 0;
+      transform-style: preserve-3d;
+      will-change: transform;
     }
     .s1-layer {
       position: absolute;
@@ -20,95 +39,78 @@
     }
     .s1-grid {
       position: absolute;
-      inset: 0;
+      inset: -140px;
       background-image:
-        linear-gradient(to right, rgba(249, 115, 22, 0.08) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(249, 115, 22, 0.08) 1px, transparent 1px);
+        linear-gradient(to right, rgba(249, 115, 22, 0.11) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(249, 115, 22, 0.11) 1px, transparent 1px);
       background-size: 96px 96px;
+      opacity: 0.55;
+    }
+    .s1-horizon-glow {
+      position: absolute;
+      left: 380px;
+      top: 40px;
+      width: 1160px;
+      height: 1000px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgba(249, 115, 22, 0.36) 0%,
+        rgba(234, 88, 12, 0.15) 36%,
+        rgba(154, 52, 18, 0.05) 60%,
+        rgba(0, 0, 0, 0) 76%
+      );
       opacity: 0;
     }
     .s1-vignette {
       position: absolute;
       inset: 0;
       background: radial-gradient(
-        ellipse 62% 58% at 50% 48%,
+        ellipse 66% 62% at 50% 48%,
         rgba(0, 0, 0, 0) 15%,
-        rgba(0, 0, 0, 0.85) 72%,
+        rgba(0, 0, 0, 0.78) 72%,
         #000000 100%
       );
+      pointer-events: none;
     }
-    .s1-ember-glow {
-      position: absolute;
-      left: 510px;
-      top: 90px;
-      width: 900px;
-      height: 900px;
-      border-radius: 50%;
-      background: radial-gradient(
-        circle,
-        rgba(249, 115, 22, 0.34) 0%,
-        rgba(234, 88, 12, 0.14) 36%,
-        rgba(154, 52, 18, 0.04) 60%,
-        rgba(0, 0, 0, 0) 76%
-      );
-      opacity: 0;
-    }
-    .s1-stage {
-      position: absolute;
-      inset: 0;
-    }
-    .s1-core-svg {
+    .s1-svg {
       position: absolute;
       left: 0;
       top: 0;
       width: 1920px;
       height: 1080px;
+      overflow: visible;
     }
     .s1-draw-line {
       stroke-dasharray: 100 120;
       stroke-dashoffset: 110;
     }
-    .s1-label-wrap {
+    .s1-core-word {
       position: absolute;
       left: 0;
       right: 0;
-      top: 868px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 14px;
-    }
-    .s1-label-row {
-      display: flex;
-      align-items: center;
-      gap: 18px;
+      top: 484px;
+      text-align: center;
       opacity: 0;
     }
-    .s1-label-rule {
-      width: 56px;
-      height: 2px;
-      background: linear-gradient(90deg, rgba(249, 115, 22, 0), #f97316);
+    .s1-rust-text {
+      font-family: "Electrolize", sans-serif;
+      font-size: 78px;
+      letter-spacing: 0.14em;
+      padding-left: 0.14em;
+      color: #ffffff;
+      text-shadow:
+        0 0 32px rgba(249, 115, 22, 0.95),
+        0 0 72px rgba(234, 88, 12, 0.62);
+      line-height: 1;
     }
-    .s1-label-rule-r {
-      width: 56px;
-      height: 2px;
-      background: linear-gradient(90deg, #f97316, rgba(249, 115, 22, 0));
-    }
-    .s1-origin-label {
-      font-family: "Electrolize", "Inter", sans-serif;
-      font-size: 28px;
-      letter-spacing: 0.28em;
-      color: #f4f4f5;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-    .s1-sub-tag {
+    .s1-rust-sub {
+      margin-top: 12px;
       font-family: "JetBrains Mono", "Space Mono", monospace;
       font-size: 18px;
-      letter-spacing: 0.22em;
-      color: #fb923c;
-      opacity: 0;
-      white-space: nowrap;
+      letter-spacing: 0.34em;
+      padding-left: 0.34em;
+      color: #fdba74;
     }
     .s1-top-meta {
       position: absolute;
@@ -120,7 +122,7 @@
       align-items: center;
       font-family: "JetBrains Mono", "Space Mono", monospace;
       font-size: 16px;
-      letter-spacing: 0.2em;
+      letter-spacing: 0.22em;
       color: #a1a1aa;
       opacity: 0;
     }
@@ -133,351 +135,244 @@
       margin-right: 12px;
       vertical-align: middle;
     }
-    .s1-core-word {
+    .s1-label-wrap {
       position: absolute;
       left: 0;
       right: 0;
-      top: 488px;
-      text-align: center;
+      top: 868px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .s1-label-row {
+      display: flex;
+      align-items: center;
+      gap: 20px;
       opacity: 0;
     }
-    .s1-rust-text {
-      font-family: "Electrolize", "Inter", sans-serif;
-      font-size: 76px;
-      letter-spacing: 0.14em;
-      padding-left: 0.14em;
-      color: #ffffff;
-      text-shadow:
-        0 0 28px rgba(249, 115, 22, 0.9),
-        0 0 60px rgba(234, 88, 12, 0.55);
-      line-height: 1;
+    .s1-rule-l {
+      width: 68px;
+      height: 2px;
+      background: linear-gradient(90deg, rgba(249, 115, 22, 0), #f97316);
     }
-    .s1-rust-sub {
-      margin-top: 10px;
+    .s1-rule-r {
+      width: 68px;
+      height: 2px;
+      background: linear-gradient(90deg, #f97316, rgba(249, 115, 22, 0));
+    }
+    .s1-origin-label {
+      font-family: "Electrolize", sans-serif;
+      font-size: 30px;
+      letter-spacing: 0.28em;
+      color: #f4f4f5;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .s1-sub-tag {
       font-family: "JetBrains Mono", "Space Mono", monospace;
-      font-size: 16px;
-      letter-spacing: 0.3em;
-      padding-left: 0.3em;
-      color: #fdba74;
+      font-size: 17px;
+      letter-spacing: 0.26em;
+      color: #fb923c;
+      opacity: 0;
+      white-space: nowrap;
+    }
+    .s1-flash {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(
+        circle at 50% 50%,
+        rgba(255, 237, 213, 0.92) 0%,
+        rgba(249, 115, 22, 0.52) 28%,
+        rgba(0, 0, 0, 0) 64%
+      );
+      opacity: 0;
+      pointer-events: none;
     }
   </style>
 
   <div id="root" data-composition-id="scene1-origin" data-width="1920" data-height="1080">
-    <!-- Subtle architectural grid + OLED ember backdrop -->
-    <div id="s1-bg-clip" class="clip s1-layer" data-start="0" data-duration="3.5" data-layout-ignore>
-      <div id="s1-grid" class="s1-grid"></div>
-      <div class="s1-vignette"></div>
-      <div id="s1-ember" class="s1-ember-glow"></div>
+    <!-- Persistent OLED vignette framing -->
+    <div id="s1-frame-clip" class="clip s1-layer" data-start="0" data-duration="3.2" data-layout-allow-overflow>
+      <div id="s1-cs-frame" class="camera-shake-frame">
+        <div id="s1-cs-rig" class="camera-shake-rig" data-layout-allow-overflow>
+          <div id="s1-cam" class="s1-cam-world" data-layout-allow-overflow>
+            <!-- Depth Plane -560px: Industrial grid + reactor depth aura -->
+            <div class="s1-layer" data-cs-z="-520" data-layout-allow-overflow data-layout-ignore>
+              <div id="s1-grid" class="s1-grid"></div>
+              <div id="s1-ember" class="s1-horizon-glow"></div>
+            </div>
+
+            <!-- Depth Plane -140px: Glowing RUST Reactor Core -->
+            <div class="s1-layer" data-cs-z="-140" data-layout-allow-overflow>
+              <svg class="s1-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <radialGradient id="s1-core-bg" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#FB923C" stop-opacity="0.38" />
+                    <stop offset="48%" stop-color="#F97316" stop-opacity="0.16" />
+                    <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+                  </radialGradient>
+                  <linearGradient id="s1-rust-metal" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#FDBA74" />
+                    <stop offset="45%" stop-color="#F97316" />
+                    <stop offset="100%" stop-color="#9A3412" />
+                  </linearGradient>
+                  <filter id="s1-glow-orange" x="-30%" y="-30%" width="160%" height="160%">
+                    <feGaussianBlur stdDeviation="9" result="b" />
+                    <feMerge>
+                      <feMergeNode in="b" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                  <filter id="s1-glow-soft" x="-40%" y="-40%" width="180%" height="180%">
+                    <feGaussianBlur stdDeviation="16" result="b" />
+                    <feMerge>
+                      <feMergeNode in="b" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+
+                <g id="s1-core-group" opacity="0">
+                  <circle cx="960" cy="540" r="360" fill="url(#s1-core-bg)" />
+                  <g id="s1-ring-outer">
+                    <circle cx="960" cy="540" r="278" stroke="#F97316" stroke-width="2" stroke-opacity="0.52" stroke-dasharray="14 10" />
+                    <circle cx="960" cy="540" r="260" stroke="url(#s1-rust-metal)" stroke-width="3.5" stroke-dasharray="96 42 20 42" filter="url(#s1-glow-orange)" />
+                    <rect x="954" y="250" width="12" height="22" rx="2" fill="#FB923C" />
+                    <rect x="954" y="808" width="12" height="22" rx="2" fill="#FB923C" />
+                    <rect x="670" y="534" width="22" height="12" rx="2" fill="#FB923C" />
+                    <rect x="1228" y="534" width="22" height="12" rx="2" fill="#FB923C" />
+                  </g>
+                  <g id="s1-ring-mid">
+                    <circle cx="960" cy="540" r="214" stroke="#EA580C" stroke-width="11" stroke-dasharray="30 18" stroke-opacity="0.92" />
+                    <circle cx="960" cy="540" r="194" stroke="#FDBA74" stroke-width="2" stroke-opacity="0.72" />
+                  </g>
+                  <polygon
+                    points="960,348 1096,404 1152,540 1096,676 960,732 824,676 768,540 824,404"
+                    fill="#0A0604"
+                    stroke="url(#s1-rust-metal)"
+                    stroke-width="4.5"
+                    filter="url(#s1-glow-orange)"
+                  />
+                  <polygon
+                    points="960,368 1082,418 1132,540 1082,662 960,712 838,662 788,540 838,418"
+                    fill="none"
+                    stroke="#FB923C"
+                    stroke-width="1.5"
+                    stroke-opacity="0.48"
+                  />
+                </g>
+              </svg>
+
+              <div id="s1-core-word" class="s1-core-word">
+                <div class="s1-rust-text">RUST</div>
+                <div class="s1-rust-sub">NATIVE CORE</div>
+              </div>
+            </div>
+
+            <!-- Depth Plane 0px: Armored CLIPPY Vault Doors + Laser Rip Seam -->
+            <div class="s1-layer" data-cs-z="0" data-layout-allow-overflow>
+              <svg class="s1-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="s1-armor-l" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#26262E" />
+                    <stop offset="55%" stop-color="#111116" />
+                    <stop offset="100%" stop-color="#060608" />
+                  </linearGradient>
+                  <linearGradient id="s1-armor-r" x1="100%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="#26262E" />
+                    <stop offset="55%" stop-color="#111116" />
+                    <stop offset="100%" stop-color="#060608" />
+                  </linearGradient>
+                </defs>
+
+                <!-- Technical rails -->
+                <g id="s1-rails" opacity="0">
+                  <line x1="180" y1="540" x2="500" y2="540" stroke="#F97316" stroke-opacity="0.34" stroke-width="1.5" />
+                  <line x1="1420" y1="540" x2="1740" y2="540" stroke="#F97316" stroke-opacity="0.34" stroke-width="1.5" />
+                  <line x1="960" y1="120" x2="960" y2="230" stroke="#F97316" stroke-opacity="0.28" stroke-width="1.5" />
+                </g>
+
+                <!-- Armored Clippy Hatch -->
+                <g id="s1-hatch-wrap">
+                  <g id="s1-door-left">
+                    <path d="M 526 254 L 958 254 L 958 826 L 526 826 L 486 786 L 486 294 Z" fill="url(#s1-armor-l)" stroke="#3B3B46" stroke-width="2.5" />
+                    <path d="M 538 274 L 942 274 L 942 806 L 538 806 L 506 774 L 506 306 Z" fill="none" stroke="#52525E" stroke-width="1" stroke-opacity="0.72" />
+                    <rect x="946" y="330" width="8" height="420" rx="2" fill="#F97316" />
+                    <rect x="536" y="302" width="26" height="4" fill="#F97316" fill-opacity="0.85" />
+                    <rect x="536" y="774" width="26" height="4" fill="#F97316" fill-opacity="0.85" />
+                    <text x="938" y="556" text-anchor="end" fill="#FFFFFF" font-family="Electrolize, sans-serif" font-size="94" letter-spacing="18">CLI</text>
+                    <text x="920" y="616" text-anchor="end" fill="#A1A1AA" font-family="JetBrains Mono, Space Mono, monospace" font-size="18" letter-spacing="6">WIN32 ·</text>
+                    <polygon points="958,494 942,510 942,570 958,586" fill="#F97316" />
+                  </g>
+
+                  <g id="s1-door-right">
+                    <path d="M 962 254 L 1394 254 L 1434 294 L 1434 786 L 1394 826 L 962 826 Z" fill="url(#s1-armor-r)" stroke="#3B3B46" stroke-width="2.5" />
+                    <path d="M 978 274 L 1382 274 L 1414 306 L 1414 774 L 1382 806 L 978 806 Z" fill="none" stroke="#52525E" stroke-width="1" stroke-opacity="0.72" />
+                    <rect x="966" y="330" width="8" height="420" rx="2" fill="#F97316" />
+                    <rect x="1358" y="302" width="26" height="4" fill="#F97316" fill-opacity="0.85" />
+                    <rect x="1358" y="774" width="26" height="4" fill="#F97316" fill-opacity="0.85" />
+                    <text x="984" y="556" text-anchor="start" fill="#FFFFFF" font-family="Electrolize, sans-serif" font-size="94" letter-spacing="18">PPY</text>
+                    <text x="990" y="616" text-anchor="start" fill="#A1A1AA" font-family="JetBrains Mono, Space Mono, monospace" font-size="18" letter-spacing="6">REPLAY</text>
+                    <polygon points="962,494 978,510 978,570 962,586" fill="#F97316" />
+                  </g>
+                </g>
+
+                <!-- Glowing vertical crack/laser rip seam -->
+                <path
+                  id="s1-seam-flash"
+                  class="s1-draw-line"
+                  pathLength="100"
+                  d="M 960 250 L 952 385 L 968 465 L 950 545 L 970 630 L 954 725 L 960 832"
+                  stroke="#FDBA74"
+                  stroke-width="6"
+                  stroke-linecap="round"
+                  fill="none"
+                  filter="url(#s1-glow-soft)"
+                />
+              </svg>
+            </div>
+
+            <!-- Depth Plane +130px: Flying metallic armor shards + foreground brackets -->
+            <div class="s1-layer" data-cs-z="130" data-layout-allow-overflow>
+              <svg class="s1-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <g id="s1-shards">
+                  <polygon id="sh-1" points="950,390 985,375 972,418" fill="#F97316" opacity="0" />
+                  <polygon id="sh-2" points="940,510 975,492 968,538" fill="#FDBA74" opacity="0" />
+                  <polygon id="sh-3" points="962,610 996,625 954,648" fill="#3B3B46" opacity="0" />
+                  <polygon id="sh-4" points="932,440 960,468 920,476" fill="#26262E" opacity="0" />
+                  <polygon id="sh-5" points="958,690 990,715 944,724" fill="#F97316" opacity="0" />
+                  <polygon id="sh-6" points="942,320 972,340 936,356" fill="#FDBA74" opacity="0" />
+                  <polygon id="sh-7" points="970,540 1014,552 982,584" fill="#3B3B46" opacity="0" />
+                  <polygon id="sh-8" points="916,568 954,548 946,594" fill="#F97316" opacity="0" />
+                </g>
+                <g id="s1-brackets" opacity="0">
+                  <path d="M 272 232 L 232 232 L 232 308" stroke="#F97316" stroke-width="3.5" fill="none" />
+                  <path d="M 272 848 L 232 848 L 232 772" stroke="#F97316" stroke-width="3.5" fill="none" />
+                  <path d="M 1648 232 L 1688 232 L 1688 308" stroke="#F97316" stroke-width="3.5" fill="none" />
+                  <path d="M 1648 848 L 1688 848 L 1688 772" stroke="#F97316" stroke-width="3.5" fill="none" />
+                </g>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="s1-vignette" data-layout-ignore></div>
+      <div id="s1-flash" class="s1-flash" data-layout-ignore></div>
     </div>
 
-    <!-- Top subtle technical chrome -->
-    <div id="s1-chrome-clip" class="clip s1-layer" data-start="0" data-duration="3.5">
+    <!-- HUD Chrome (static title-safe layer outside camera roll) -->
+    <div id="s1-hud-clip" class="clip s1-layer" data-start="0" data-duration="3.2">
       <div id="s1-top-meta" class="s1-top-meta">
         <span><span class="s1-meta-dot"></span>01 // ORIGIN</span>
-        <span>ENGINE · X86-64</span>
+        <span>WINDOWS · X86-64</span>
       </div>
-    </div>
-
-    <!-- Main Armored Clippy Hatch + Glowing Rust Core SVG -->
-    <div id="s1-hero-clip" class="clip s1-stage" data-start="0" data-duration="3.5" data-layout-allow-overflow>
-      <svg
-        id="s1-svg"
-        class="s1-core-svg"
-        viewBox="0 0 1920 1080"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <defs>
-          <radialGradient id="s1-core-bg" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#FB923C" stop-opacity="0.32" />
-            <stop offset="48%" stop-color="#F97316" stop-opacity="0.14" />
-            <stop offset="100%" stop-color="#000000" stop-opacity="0" />
-          </radialGradient>
-          <linearGradient id="s1-rust-metal" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#FDBA74" />
-            <stop offset="45%" stop-color="#F97316" />
-            <stop offset="100%" stop-color="#9A3412" />
-          </linearGradient>
-          <linearGradient id="s1-armor-grad-l" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#1A1A20" />
-            <stop offset="60%" stop-color="#0C0C10" />
-            <stop offset="100%" stop-color="#060608" />
-          </linearGradient>
-          <linearGradient id="s1-armor-grad-r" x1="100%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stop-color="#1A1A20" />
-            <stop offset="60%" stop-color="#0C0C10" />
-            <stop offset="100%" stop-color="#060608" />
-          </linearGradient>
-          <filter id="s1-glow-orange" x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="8" result="b" />
-            <feMerge>
-              <feMergeNode in="b" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-          <filter id="s1-glow-soft" x="-40%" y="-40%" width="180%" height="180%">
-            <feGaussianBlur stdDeviation="16" result="b" />
-            <feMerge>
-              <feMergeNode in="b" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-
-        <!-- Background crosshair rails (frame stays alive) -->
-        <g id="s1-rails" opacity="0">
-          <line x1="210" y1="540" x2="540" y2="540" stroke="#F97316" stroke-opacity="0.28" stroke-width="1.5" />
-          <line x1="1380" y1="540" x2="1710" y2="540" stroke="#F97316" stroke-opacity="0.28" stroke-width="1.5" />
-          <line x1="960" y1="140" x2="960" y2="230" stroke="#F97316" stroke-opacity="0.25" stroke-width="1.5" />
-          <line x1="960" y1="850" x2="960" y2="910" stroke="#F97316" stroke-opacity="0.18" stroke-width="1.5" />
-          <rect x="200" y="130" width="28" height="2" fill="#F97316" fill-opacity="0.6" />
-          <rect x="200" y="130" width="2" height="28" fill="#F97316" fill-opacity="0.6" />
-          <rect x="1692" y="130" width="28" height="2" fill="#F97316" fill-opacity="0.6" />
-          <rect x="1718" y="130" width="2" height="28" fill="#F97316" fill-opacity="0.6" />
-        </g>
-
-        <!-- Inner Glowing RUST Reactor Core (revealed when hatch splits) -->
-        <g id="s1-core-group" opacity="0">
-          <!-- Soft chamber aura -->
-          <circle cx="960" cy="540" r="320" fill="url(#s1-core-bg)" />
-
-          <!-- Outer precision ring -->
-          <g id="s1-ring-outer">
-            <circle
-              cx="960"
-              cy="540"
-              r="258"
-              stroke="#F97316"
-              stroke-width="2"
-              stroke-opacity="0.45"
-              stroke-dasharray="14 10"
-            />
-            <circle
-              cx="960"
-              cy="540"
-              r="244"
-              stroke="url(#s1-rust-metal)"
-              stroke-width="3"
-              stroke-dasharray="90 42 18 42"
-              filter="url(#s1-glow-orange)"
-            />
-            <!-- Machined outer teeth -->
-            <rect x="954" y="266" width="12" height="20" rx="2" fill="#FB923C" />
-            <rect x="954" y="794" width="12" height="20" rx="2" fill="#FB923C" />
-            <rect x="686" y="534" width="20" height="12" rx="2" fill="#FB923C" />
-            <rect x="1214" y="534" width="20" height="12" rx="2" fill="#FB923C" />
-            <rect x="1146" y="346" width="12" height="20" rx="2" fill="#F97316" transform="rotate(45 1152 356)" />
-            <rect x="762" y="714" width="12" height="20" rx="2" fill="#F97316" transform="rotate(45 768 724)" />
-            <rect x="762" y="346" width="12" height="20" rx="2" fill="#F97316" transform="rotate(-45 768 356)" />
-            <rect x="1146" y="714" width="12" height="20" rx="2" fill="#F97316" transform="rotate(-45 1152 724)" />
-          </g>
-
-          <!-- Counter-rotating gear / circuit ring -->
-          <g id="s1-ring-mid">
-            <circle
-              cx="960"
-              cy="540"
-              r="204"
-              stroke="#EA580C"
-              stroke-width="10"
-              stroke-dasharray="28 18"
-              stroke-opacity="0.88"
-            />
-            <circle
-              cx="960"
-              cy="540"
-              r="186"
-              stroke="#FDBA74"
-              stroke-width="2"
-              stroke-opacity="0.65"
-            />
-            <!-- Circuit node spokes -->
-            <line x1="960" y1="354" x2="960" y2="386" stroke="#FB923C" stroke-width="3" />
-            <circle cx="960" cy="354" r="5" fill="#FDBA74" />
-            <line x1="960" y1="694" x2="960" y2="726" stroke="#FB923C" stroke-width="3" />
-            <circle cx="960" cy="726" r="5" fill="#FDBA74" />
-            <line x1="774" y1="540" x2="806" y2="540" stroke="#FB923C" stroke-width="3" />
-            <circle cx="774" cy="540" r="5" fill="#FDBA74" />
-            <line x1="1114" y1="540" x2="1146" y2="540" stroke="#FB923C" stroke-width="3" />
-            <circle cx="1146" cy="540" r="5" fill="#FDBA74" />
-            <line x1="829" y1="409" x2="852" y2="432" stroke="#F97316" stroke-width="2.5" />
-            <circle cx="829" cy="409" r="4" fill="#FB923C" />
-            <line x1="1068" y1="648" x2="1091" y2="671" stroke="#F97316" stroke-width="2.5" />
-            <circle cx="1091" cy="671" r="4" fill="#FB923C" />
-            <line x1="1091" y1="409" x2="1068" y2="432" stroke="#F97316" stroke-width="2.5" />
-            <circle cx="1091" cy="409" r="4" fill="#FB923C" />
-            <line x1="829" y1="671" x2="852" y2="648" stroke="#F97316" stroke-width="2.5" />
-            <circle cx="829" cy="671" r="4" fill="#FB923C" />
-          </g>
-
-          <!-- Inner glowing octagon core frame (generous interior breathing room) -->
-          <polygon
-            points="960,356 1090,410 1144,540 1090,670 960,724 830,670 776,540 830,410"
-            fill="#0A0604"
-            stroke="url(#s1-rust-metal)"
-            stroke-width="4"
-            filter="url(#s1-glow-orange)"
-          />
-          <polygon
-            points="960,374 1077,423 1126,540 1077,657 960,706 843,657 794,540 843,423"
-            fill="none"
-            stroke="#FB923C"
-            stroke-width="1.5"
-            stroke-opacity="0.45"
-          />
-
-          <!-- Top & bottom circuit conduits feeding the core -->
-          <path
-            d="M 960 286 L 960 330"
-            stroke="#FB923C"
-            stroke-width="3"
-            filter="url(#s1-glow-orange)"
-          />
-          <path
-            d="M 960 750 L 960 794"
-            stroke="#FB923C"
-            stroke-width="3"
-            filter="url(#s1-glow-orange)"
-          />
-        </g>
-
-        <!-- Vertical energy seam flash right before hatch splits -->
-        <line
-          id="s1-seam-flash"
-          class="s1-draw-line"
-          pathLength="100"
-          x1="960"
-          y1="265"
-          x2="960"
-          y2="815"
-          stroke="#FB923C"
-          stroke-width="5"
-          filter="url(#s1-glow-soft)"
-        />
-
-        <!-- Armored CLIPPY Hatch (4 quadrants / left+right heavy doors) -->
-        <g id="s1-hatch-wrap">
-          <!-- LEFT armored door -->
-          <g id="s1-door-left">
-            <path
-              d="M 556 268 L 958 268 L 958 812 L 556 812 L 520 776 L 520 304 Z"
-              fill="url(#s1-armor-grad-l)"
-              stroke="#2E2E38"
-              stroke-width="2.5"
-            />
-            <!-- Inner bevel accent -->
-            <path
-              d="M 566 286 L 942 286 L 942 794 L 566 794 L 538 766 L 538 314 Z"
-              fill="none"
-              stroke="#3F3F4A"
-              stroke-width="1"
-              stroke-opacity="0.7"
-            />
-            <!-- Orange edge lock bar -->
-            <rect x="948" y="340" width="6" height="400" rx="2" fill="#F97316" fill-opacity="0.9" />
-            <!-- Corner rivets / hazard ticks -->
-            <rect x="562" y="316" width="22" height="4" fill="#F97316" fill-opacity="0.75" />
-            <rect x="562" y="760" width="22" height="4" fill="#F97316" fill-opacity="0.75" />
-            <!-- Subtle geometric trace on armor -->
-            <path
-              d="M 572 440 L 620 440 L 650 470 L 650 610 L 620 640 L 572 640"
-              stroke="#2C2C36"
-              stroke-width="2"
-              fill="none"
-            />
-            <!-- Left half of CLIPPY typography (clipped cleanly) -->
-            <text
-              x="952"
-              y="552"
-              text-anchor="end"
-              fill="#FFFFFF"
-              font-family="Electrolize, Inter, sans-serif"
-              font-size="88"
-              letter-spacing="18"
-            >CLI</text>
-            <text
-              x="930"
-              y="608"
-              text-anchor="end"
-              fill="#A1A1AA"
-              font-family="JetBrains Mono, Space Mono, monospace"
-              font-size="18"
-              letter-spacing="5"
-            >REPLAY ·</text>
-            <!-- Left seam accent notch -->
-            <polygon points="958,500 944,514 944,566 958,580" fill="#F97316" />
-          </g>
-
-          <!-- RIGHT armored door -->
-          <g id="s1-door-right">
-            <path
-              d="M 962 268 L 1364 268 L 1400 304 L 1400 776 L 1364 812 L 962 812 Z"
-              fill="url(#s1-armor-grad-r)"
-              stroke="#2E2E38"
-              stroke-width="2.5"
-            />
-            <path
-              d="M 978 286 L 1354 286 L 1382 314 L 1382 766 L 1354 794 L 978 794 Z"
-              fill="none"
-              stroke="#3F3F4A"
-              stroke-width="1"
-              stroke-opacity="0.7"
-            />
-            <rect x="966" y="340" width="6" height="400" rx="2" fill="#F97316" fill-opacity="0.9" />
-            <rect x="1336" y="316" width="22" height="4" fill="#F97316" fill-opacity="0.75" />
-            <rect x="1336" y="760" width="22" height="4" fill="#F97316" fill-opacity="0.75" />
-            <path
-              d="M 1348 440 L 1300 440 L 1270 470 L 1270 610 L 1300 640 L 1348 640"
-              stroke="#2C2C36"
-              stroke-width="2"
-              fill="none"
-            />
-            <!-- Right half of CLIPPY typography -->
-            <text
-              x="984"
-              y="552"
-              text-anchor="start"
-              fill="#FFFFFF"
-              font-family="Electrolize, Inter, sans-serif"
-              font-size="88"
-              letter-spacing="18"
-            >PPY</text>
-            <text
-              x="988"
-              y="608"
-              text-anchor="start"
-              fill="#A1A1AA"
-              font-family="JetBrains Mono, Space Mono, monospace"
-              font-size="18"
-              letter-spacing="5"
-            >BUFFER</text>
-            <polygon points="962,500 976,514 976,566 962,580" fill="#F97316" />
-          </g>
-        </g>
-
-        <!-- Glowing perimeter brackets that frame the open hatch -->
-        <g id="s1-outer-brackets" opacity="0">
-          <path d="M 310 268 L 280 268 L 280 340" stroke="#F97316" stroke-width="3" fill="none" />
-          <path d="M 310 812 L 280 812 L 280 740" stroke="#F97316" stroke-width="3" fill="none" />
-          <path d="M 1610 268 L 1640 268 L 1640 340" stroke="#F97316" stroke-width="3" fill="none" />
-          <path d="M 1610 812 L 1640 812 L 1640 740" stroke="#F97316" stroke-width="3" fill="none" />
-        </g>
-      </svg>
-
-      <!-- Crisp HTML wordmark centered inside the glowing RUST core -->
-      <div id="s1-core-word" class="s1-core-word">
-        <div class="s1-rust-text">RUST</div>
-        <div class="s1-rust-sub">NATIVE CORE</div>
-      </div>
-    </div>
-
-    <!-- Bottom Origin Label -->
-    <div id="s1-label-clip" class="clip s1-layer" data-start="0" data-duration="3.5">
       <div class="s1-label-wrap">
         <div id="s1-label-row" class="s1-label-row">
-          <span class="s1-label-rule"></span>
-          <span id="s1-origin-text" class="s1-origin-label" data-var-text="originLabel">CLIPPY · ORIGINAL ENGINE</span>
-          <span class="s1-label-rule-r"></span>
+          <span class="s1-rule-l"></span>
+          <span class="s1-origin-label" data-var-text="originLabel">CLIPPY · ORIGINAL ENGINE</span>
+          <span class="s1-rule-r"></span>
         </div>
         <div id="s1-sub-tag" class="s1-sub-tag">SANTIREMEDI / CLIPPY · GPL-3.0</div>
       </div>
@@ -485,99 +380,143 @@
   </div>
 
   <script>
-    const tl = gsap.timeline({ paused: true });
+    (function () {
+      /* Seek-safe camera shake helper (adapted from registry compositions/components/camera-shake.html) */
+      const RAD = Math.PI / 180;
+      function csHash(i, seed) {
+        let h = Math.imul(i | 0, 374761393) + Math.imul(seed | 0, 668265263);
+        h = (h ^ (h >>> 13)) >>> 0;
+        h = Math.imul(h, 1274126177) >>> 0;
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+      }
+      function csNoise(x, seed) {
+        const i = Math.floor(x);
+        const f = x - i;
+        const u = f * f * f * (f * (f * 6 - 15) + 10);
+        return csHash(i, seed) * (1 - u) + csHash(i + 1, seed) * u;
+      }
 
-    // Background grid + ember wake up
-    tl.fromTo("#s1-grid", { opacity: 0 }, { opacity: 0.72, duration: 0.9, ease: "power2.out" }, 0.0);
-    tl.fromTo("#s1-ember", { opacity: 0, scale: 0.75 }, { opacity: 0.55, scale: 1.0, duration: 0.9, ease: "power2.out" }, 0.05);
-    tl.fromTo("#s1-top-meta", { opacity: 0, y: -12 }, { opacity: 0.92, y: 0, duration: 0.5, ease: "power3.out" }, 0.12);
-    tl.fromTo("#s1-rails", { opacity: 0 }, { opacity: 1, duration: 0.55, ease: "power2.out" }, 0.15);
+      const tl = gsap.timeline({ paused: true });
 
-    // Armored Clippy card enters sharply as a locked unit
-    tl.fromTo(
-      "#s1-hatch-wrap",
-      { opacity: 0, scale: 0.88, svgOrigin: "960 540", filter: "blur(8px)" },
-      { opacity: 1, scale: 1.0, svgOrigin: "960 540", filter: "blur(0px)", duration: 0.62, ease: "expo.out" },
-      0.12
-    );
+      // Rig parallax + damped rip impact shake at t=1.60s (synchronized to sfx.wav)
+      const rigEl = document.getElementById("s1-cs-rig");
+      const depthLayers = rigEl.querySelectorAll("[data-cs-z]");
+      const D = 1400;
+      depthLayers.forEach((layer) => {
+        const z = Number(layer.getAttribute("data-cs-z")) || 0;
+        layer.style.transform = `translateZ(${z}px) scale(${(D - z) / D})`;
+      });
 
-    // Subtle label resolves below
-    tl.fromTo(
-      "#s1-label-row",
-      { opacity: 0, y: 14, filter: "blur(6px)" },
-      { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.48, ease: "power4.out" },
-      0.42
-    );
-    tl.fromTo(
-      "#s1-sub-tag",
-      { opacity: 0 },
-      { opacity: 0.85, duration: 0.4, ease: "power2.out" },
-      0.62
-    );
+      const shakeDriver = { t: 0 };
+      Object.defineProperty(shakeDriver, "time", {
+        get: () => shakeDriver.t,
+        set: (t) => {
+          shakeDriver.t = t;
+          // Continuous subtle handheld rig breath
+          let x = (csNoise(t * 0.9 + 1.1, 1) - 0.5) * 14;
+          let y = (csNoise(t * 0.75 + 4.3, 2) - 0.5) * 10;
+          let roll = (csNoise(t * 0.6 + 8.7, 3) - 0.5) * 1.1;
 
-    // Glowing vertical laser seam cuts down the center
-    tl.to("#s1-seam-flash", { strokeDashoffset: 0, duration: 0.42, ease: "power3.inOut", autoRound: false }, 0.68);
-    tl.to("#s1-seam-flash", { opacity: 0, duration: 0.22, ease: "power2.out" }, 1.15);
+          // Violent damped impact shake on armor rip @ t=1.60s
+          const dt = t - 1.6;
+          if (dt >= 0 && dt < 0.55) {
+            const env = Math.exp(-dt * 9.5);
+            x += Math.sin(dt * 86) * 44 * env;
+            y += Math.cos(dt * 74) * 30 * env;
+            roll += Math.sin(dt * 68) * 3.8 * env;
+          }
+          gsap.set(rigEl, { x, y, rotation: roll, scale: 1.06 });
+        },
+      });
+      tl.to(shakeDriver, { time: 3.2, duration: 3.2, ease: "none" }, 0);
 
-    // Reveal inner RUST core glow right as the armored doors begin to slide open
-    tl.fromTo(
-      "#s1-core-group",
-      { opacity: 0, scale: 0.86, svgOrigin: "960 540" },
-      { opacity: 1, scale: 1.0, svgOrigin: "960 540", duration: 0.65, ease: "expo.out" },
-      1.08
-    );
-    tl.fromTo(
-      "#s1-ember",
-      { opacity: 0.55, scale: 1.0 },
-      { opacity: 0.95, scale: 1.22, duration: 0.75, ease: "power2.out", immediateRender: false },
-      1.08
-    );
+      // Real 3D dutch-angle camera choreography
+      tl.fromTo(
+        "#s1-cam",
+        { scale: 0.76, rotationZ: -12, rotationY: -22, rotationX: 11, x: -95, y: 55 },
+        { scale: 1.0, rotationZ: -4.2, rotationY: -8, rotationX: 3.5, x: 0, y: 0, duration: 0.92, ease: "expo.out" },
+        0.0
+      );
+      // Tension tighten before armor rip
+      tl.to(
+        "#s1-cam",
+        { scale: 1.06, rotationZ: -2.4, rotationY: -3, rotationX: 1.5, duration: 0.65, ease: "power2.inOut" },
+        0.92
+      );
+      // Post-rip hero bank angle (locks cleanly!)
+      tl.to(
+        "#s1-cam",
+        { scale: 1.02, rotationZ: 1.8, rotationY: 8.5, rotationX: -2.5, duration: 0.72, ease: "expo.out" },
+        1.6
+      );
+      // Dolly zoom-through straight into the RUST core (3.10s climax -> Scene 2!)
+      tl.to(
+        "#s1-cam",
+        { scale: 3.85, rotationZ: 0, rotationY: 0, rotationX: 0, duration: 0.56, ease: "power3.in" },
+        2.64
+      );
 
-    // Armored hatch splits horizontally outward (wide clear gap around the RUST core by t=1.5s)
-    tl.fromTo(
-      "#s1-door-left",
-      { x: 0 },
-      { x: -396, duration: 0.68, ease: "power4.inOut" },
-      0.92
-    );
-    tl.fromTo(
-      "#s1-door-right",
-      { x: 0 },
-      { x: 396, duration: 0.68, ease: "power4.inOut" },
-      0.92
-    );
-    tl.fromTo(
-      "#s1-outer-brackets",
-      { opacity: 0 },
-      { opacity: 0.85, duration: 0.45, ease: "power2.out" },
-      1.15
-    );
+      // Ambient world lighting
+      tl.fromTo("#s1-grid", { opacity: 0 }, { opacity: 0.68, duration: 0.7, ease: "power2.out" }, 0.0);
+      tl.fromTo("#s1-ember", { opacity: 0, scale: 0.7 }, { opacity: 0.62, scale: 1.0, duration: 0.8, ease: "power2.out" }, 0.05);
+      tl.fromTo("#s1-rails", { opacity: 0 }, { opacity: 1, duration: 0.45, ease: "power2.out" }, 0.16);
+      tl.fromTo("#s1-top-meta", { opacity: 0, y: -12 }, { opacity: 0.92, y: 0, duration: 0.42, ease: "power3.out" }, 0.18);
 
-    // RUST wordmark snaps sharp inside the glowing core
-    tl.fromTo(
-      "#s1-core-word",
-      { opacity: 0, scale: 0.84, filter: "blur(8px)" },
-      { opacity: 1, scale: 1.0, filter: "blur(0px)", duration: 0.44, ease: "expo.out" },
-      1.1
-    );
+      // Armored hatch entrance
+      tl.fromTo(
+        "#s1-hatch-wrap",
+        { opacity: 0, scale: 0.92, svgOrigin: "960 540" },
+        { opacity: 1, scale: 1.0, svgOrigin: "960 540", duration: 0.5, ease: "expo.out" },
+        0.04
+      );
 
-    // Continuous deterministic precision gear/circuit rotation across scene
-    tl.fromTo(
-      "#s1-ring-outer",
-      { rotation: -22, svgOrigin: "960 540" },
-      { rotation: 48, svgOrigin: "960 540", duration: 2.5, ease: "none" },
-      1.0
-    );
-    tl.fromTo(
-      "#s1-ring-mid",
-      { rotation: 18, svgOrigin: "960 540" },
-      { rotation: -72, svgOrigin: "960 540", duration: 2.5, ease: "none" },
-      1.0
-    );
+      // Laser crack slices down seam (0.95 -> 1.56s)
+      tl.to("#s1-seam-flash", { strokeDashoffset: 0, duration: 0.58, ease: "power3.inOut", autoRound: false }, 0.95);
+      tl.to("#s1-seam-flash", { opacity: 0, duration: 0.18, ease: "power2.out" }, 1.6);
 
-    // Subtle energy intensification before Scene 2 impact
-    tl.to("#s1-ember", { opacity: 1, scale: 1.28, duration: 0.45, ease: "power2.in" }, 3.05);
+      // 1.60s ARMOR RIP IMPACT!
+      tl.fromTo("#s1-flash", { opacity: 0 }, { opacity: 0.88, duration: 0.06, ease: "power2.out" }, 1.58);
+      tl.to("#s1-flash", { opacity: 0, duration: 0.38, ease: "power2.out" }, 1.64);
 
-    window.__timelines["scene1-origin"] = tl;
+      tl.fromTo("#s1-door-left", { x: 0, rotation: 0, svgOrigin: "500 540" }, { x: -455, rotation: -3.5, svgOrigin: "500 540", duration: 0.56, ease: "power4.out" }, 1.6);
+      tl.fromTo("#s1-door-right", { x: 0, rotation: 0, svgOrigin: "1420 540" }, { x: 455, rotation: 3.5, svgOrigin: "1420 540", duration: 0.56, ease: "power4.out" }, 1.6);
+
+      // Shards explode outward in 3D space
+      const shards = [
+        ["#sh-1", -240, -290, -140],
+        ["#sh-2", 260, -140, 190],
+        ["#sh-3", 380, 210, 160],
+        ["#sh-4", -390, 90, -210],
+        ["#sh-5", -210, 320, 120],
+        ["#sh-6", 160, -340, -180],
+        ["#sh-7", 450, -40, 260],
+        ["#sh-8", -460, 210, -250],
+      ];
+      shards.forEach(([sel, dx, dy, rot]) => {
+        tl.fromTo(
+          sel,
+          { x: 0, y: 0, rotation: 0, scale: 0.7, opacity: 1, svgOrigin: "960 540" },
+          { x: dx, y: dy, rotation: rot, scale: 1.55, opacity: 0, svgOrigin: "960 540", duration: 0.68, ease: "expo.out", immediateRender: false },
+          1.6
+        );
+      });
+
+      // Reveal inner RUST core roaring behind ripped doors
+      tl.fromTo("#s1-core-group", { opacity: 0, scale: 0.78, svgOrigin: "960 540" }, { opacity: 1, scale: 1.0, svgOrigin: "960 540", duration: 0.48, ease: "expo.out" }, 1.58);
+      tl.fromTo("#s1-ember", { opacity: 0.62, scale: 1.0 }, { opacity: 1, scale: 1.32, duration: 0.55, ease: "power2.out", immediateRender: false }, 1.6);
+      tl.fromTo("#s1-brackets", { opacity: 0 }, { opacity: 0.9, duration: 0.35, ease: "power2.out" }, 1.68);
+      tl.fromTo("#s1-core-word", { opacity: 0, scale: 1.25, filter: "blur(8px)" }, { opacity: 1, scale: 1.0, filter: "blur(0px)", duration: 0.36, ease: "expo.out" }, 1.62);
+
+      // Continuous counter-rotation of the Rust reactor rings
+      tl.fromTo("#s1-ring-outer", { rotation: -20, svgOrigin: "960 540" }, { rotation: 62, svgOrigin: "960 540", duration: 1.62, ease: "none" }, 1.58);
+      tl.fromTo("#s1-ring-mid", { rotation: 24, svgOrigin: "960 540" }, { rotation: -84, svgOrigin: "960 540", duration: 1.62, ease: "none" }, 1.58);
+
+      // Origin label lands dead still and clears cleanly for dolly zoom-through
+      tl.fromTo("#s1-label-row", { opacity: 0, y: 12, filter: "blur(6px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.38, ease: "power4.out" }, 0.44);
+      tl.fromTo("#s1-sub-tag", { opacity: 0 }, { opacity: 0.88, duration: 0.32, ease: "power2.out" }, 0.64);
+      tl.to("#s1-label-row, #s1-sub-tag, #s1-top-meta", { opacity: 0, filter: "blur(6px)", duration: 0.25, ease: "power2.in" }, 2.66);
+
+      window.__timelines["scene1-origin"] = tl;
+    })();
   </script>
 </template>
