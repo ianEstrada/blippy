@@ -3,112 +3,54 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/blippy-horizontal-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/blippy-horizontal-light.svg">
-  <img alt="Blippy" src="docs/assets/brand/blippy-horizontal-dark.svg" width="400">
+  <img alt="Blippy" src="docs/assets/brand/blippy-horizontal-dark.svg" width="420">
 </picture>
 
-**Instant replay recorder for Windows**
+<br>
 
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-E11D48.svg?style=flat-square)](LICENSE)
-[![Blood](https://img.shields.io/badge/Language-Blood-E11D48.svg?style=flat-square)](https://blood-lang.org)
-[![Platform](https://img.shields.io/badge/Platform-Windows-0078D6.svg?style=flat-square)]()
-[![Download](https://img.shields.io/badge/⬇%20Download-Blippy.exe-E11D48?style=for-the-badge&logo=windows)](https://github.com/ianEstrada/blippy/releases/latest/download/Blippy.exe)
+[![Latest Release / Download](https://img.shields.io/badge/Download-Latest%20Release-E11D48?style=flat-square&logo=windows&logoColor=white)](https://github.com/ianEstrada/blippy/releases/latest)
+![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=flat-square)
+![GPUs: NVIDIA · AMD · Intel](https://img.shields.io/badge/GPUs-NVIDIA%20%C2%B7%20AMD%20%C2%B7%20Intel-1F1F24?style=flat-square)
+![Built with Blood + Rust + C11](https://img.shields.io/badge/Built%20with-Blood%20%2B%20Rust%20%2B%20C11-E11D48?style=flat-square)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-52525B?style=flat-square)](LICENSE)
 
-**[View all releases](https://github.com/ianEstrada/blippy/releases)**
+</div>
+
+<p align="center">
+  Hit a crazy play and forgot to record? Blippy keeps a lightweight instant-replay buffer in RAM and saves your last moments as MP4 with a single keypress — zero bloat, zero FPS tax.
+</p>
+
+---
+
+## Download & Play
+
+1. Download the latest release zip from **[Releases](https://github.com/ianEstrada/blippy/releases/latest)** and extract it.
+2. Keep `Blippy.exe` and `blippy_mp4_mux.dll` together in the same folder.
+3. Run `Blippy.exe` and press **`F9`** anytime to save your clip.
+
+## Why Blippy?
+
+- **Zero-lag background recording** with VFR capture and Direct NVENC on NVIDIA GPUs.
+- **Works on every GPU** with automatic AMD, Intel, and CPU fallback.
+- **Instant `< 1s` clip saves** powered by a zero-alloc Blood MP4 muxer.
+- **Built-in clip editor** to trim, browse, and review your plays without leaving the app.
+- **`3.5 MB` idle RAM** in Games Only mode — virtually invisible until you launch a game.
+
+<div align="center">
+
+![Blippy vs Clippy Performance](docs/assets/comparison.svg)
 
 </div>
 
 ---
 
-## Download
-
-<div align="center">
-
-| | |
-|---|---|
-| **[⬇ Download Blippy.exe](https://github.com/ianEstrada/blippy/releases/latest/download/Blippy.exe)** | Windows executable (x86-64), no installation required |
-
-</div>
-
-## What is it?
-
-Blippy records continuously in the background (in RAM) and with one key (F9) saves the last few seconds as MP4. All video goes through the GPU (DXGI → D3D11 → hardware H.264 encoder).
-
-## Performance
-
-### Idle consumption (rest mode)
-
-| Metric | Clippy (original) | Blippy (optimized) | Improvement |
-|--------|-------------------|---------------------|-------------|
-| **RAM in idle** (buffer 30s to 10s) | ~180 MB | ~70 MB | **-61%** |
-| **CPU in idle** (polling 250ms to 1000ms) | ~3-5% | ~0% | **-100%** |
-| **Capture in idle** (60fps to 2fps) | active | paused | **-97%** |
-| **Game detection polling** | 250ms | 1000ms | 4x less |
-
-> In idle (no game detected), Blippy reduces the buffer to 10s, pauses video capture, and reduces polling to 1/s. CPU usage drops to ~0%.
-
-
-<div align="center">
-
-![Comparison](docs/assets/comparison.svg)
-
-</div>
-
-| Metric | Original (Rust) | Blippy (Blood) | Improvement |
-|--------|-----------------|----------------|-------------|
-| **CPU** (1080p60 recording) | ~12% | ~5% | **-58%** |
-| **RAM** (minimal process) | ~180 MB | ~70 MB | **-61%** |
-| **Load time** (cold start) | ~140 ms | ~45 ms | **-68%** |
-| **scene_diff** (10k px) | 5288 ns | 272 ns | **19.4x** |
-| **sanitize** (config) | 434 ns | 0.42 ns | **~1000x** |
-
-> Full details: [docs/benchmarks.md](docs/benchmarks.md)
-
-## Features
-
-| | Feature | Description |
-|---|---|---|
-| 🎮 | **Game detector** | Automatic scoring (signature, path, keywords, fullscreen) |
-| 🎬 | **Auto highlights** | Audio peaks + scene changes → auto-save clips |
-| 💾 | **Adaptive buffer** | Adjusts duration/quality based on free RAM |
-| 🖥️ | **Multi-monitor** | Records the game's monitor automatically |
-| 📐 | **Tile view** | 4-column mosaic view with hover preview |
-| ⚡ | **Zero-copy** | GPU capture without CPU readback (72% memory savings) |
-| 😴 | **Idle mode** | Reduces buffer to 10s, pauses capture, CPU to ~0% in rest |
-
-## Architecture
-
-<div align="center">
-
-![Architecture](docs/assets/architecture.svg)
-
-</div>
-
-**Rust** (capture, encoding, UI) + **Blood** (pure logic, 10 modules, 96 tests) via FFI.
-
-> Details: [docs/architecture.md](docs/architecture.md)
-
-## Technical documentation
-
-| Document | Description |
-|----------|-------------|
-| [Architecture](docs/architecture.md) | System (Rust + Blood + egui) |
-| [Benchmarks](docs/benchmarks.md) | Full before/after comparison |
-| [Comparison](docs/comparison.md) | Clippy vs Blippy (idle, action, foreground, background, save) |
-| [Migration](docs/migration.md) | Migration plan to Blood (9 modules) |
-
-## Build
-
-```bash
-cargo build --release
-```
-
-The exe is at `target/release/blippy.exe`.
-
 ## Credits
 
-Based on [Clippy](https://github.com/santiremedi/clippy) by @santiremedi (GPL-3.0-or-later).
+- Built on **[Clippy](https://github.com/santiremedi/clippy)** by `santiremedi/clippy` (GPL-3.0-or-later).
+- MP4 muxer powered by **[Blood](https://github.com/anomalyco/blood)** by `anomalyco/blood`.
 
-## License
+## Technical Docs
 
-GPL-3.0-or-later. The name "Clippy" and its icon belong to the original project.
+[Comparison](docs/comparison.md) · [Benchmarks](docs/benchmarks.md) · [Architecture](docs/architecture.md) · [Migration](docs/migration.md)
 
+<sub>Licensed under <a href="LICENSE">GPL-3.0-or-later</a>.</sub>

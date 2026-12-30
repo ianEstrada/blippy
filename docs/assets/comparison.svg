@@ -1,55 +1,131 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 400" width="700" height="400">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 430" width="880" height="430" role="img" aria-labelledby="chart-title chart-desc">
+  <title id="chart-title">Blippy vs Clippy Performance</title>
+  <desc id="chart-desc">Horizontal bar chart comparing verified Benchmark v2 results between Clippy 0.5.1 and Blippy. Lower is better.</desc>
+
   <defs>
-    <linearGradient id="rust" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#f39c12"/>
-      <stop offset="100%" stop-color="#e67e22"/>
+    <linearGradient id="blippy-bar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#FF2E54"/>
     </linearGradient>
-    <linearGradient id="blood" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#e94560"/>
-      <stop offset="100%" stop-color="#c0392b"/>
+    <linearGradient id="top-accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E11D48" stop-opacity="0"/>
+      <stop offset="25%" stop-color="#E11D48" stop-opacity="0.9"/>
+      <stop offset="75%" stop-color="#FF2E54" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FF2E54" stop-opacity="0"/>
     </linearGradient>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    </style>
   </defs>
-  <rect width="700" height="400" fill="#1a1a2e" rx="12"/>
-  <text x="350" y="35" text-anchor="middle" font-family="Arial,sans-serif" font-size="20" font-weight="bold" fill="white">Rust (original) vs Blood (migrado)</text>
-  <text x="350" y="55" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#aaa">Consumo de recursos (menor es mejor)</text>
 
-  <!-- Y axis -->
-  <line x1="80" y1="80" x2="80" y2="340" stroke="#555" stroke-width="1"/>
-  <line x1="80" y1="340" x2="660" y2="340" stroke="#555" stroke-width="1"/>
+  <!-- Card background -->
+  <rect x="1" y="1" width="878" height="428" rx="14" fill="#050507" stroke="#1F1F24" stroke-width="1.5"/>
+  <rect x="40" y="1" width="800" height="2" rx="1" fill="url(#top-accent)"/>
 
-  <!-- CPU Usage (%) -->
-  <text x="70" y="100" text-anchor="end" font-family="Arial,sans-serif" font-size="12" fill="#aaa">CPU %</text>
-  <rect x="100" y="85" width="120" height="20" fill="url(#rust)" rx="4"/>
-  <text x="225" y="100" font-family="Arial,sans-serif" font-size="11" fill="white">Rust: 12%</text>
-  <rect x="100" y="110" width="50" height="20" fill="url(#blood)" rx="4"/>
-  <text x="155" y="125" font-family="Arial,sans-serif" font-size="11" fill="white">Blood: 5%</text>
-
-  <!-- RAM (MB) -->
-  <text x="70" y="170" text-anchor="end" font-family="Arial,sans-serif" font-size="12" fill="#aaa">RAM MB</text>
-  <rect x="100" y="155" width="180" height="20" fill="url(#rust)" rx="4"/>
-  <text x="285" y="170" font-family="Arial,sans-serif" font-size="11" fill="white">Rust: 180 MB</text>
-  <rect x="100" y="180" width="70" height="20" fill="url(#blood)" rx="4"/>
-  <text x="175" y="195" font-family="Arial,sans-serif" font-size="11" fill="white">Blood: 70 MB</text>
-
-  <!-- Load time (ms) -->
-  <text x="70" y="240" text-anchor="end" font-family="Arial,sans-serif" font-size="12" fill="#aaa">Carga ms</text>
-  <rect x="100" y="225" width="140" height="20" fill="url(#rust)" rx="4"/>
-  <text x="245" y="240" font-family="Arial,sans-serif" font-size="11" fill="white">Rust: 140 ms</text>
-  <rect x="100" y="250" width="45" height="20" fill="url(#blood)" rx="4"/>
-  <text x="150" y="265" font-family="Arial,sans-serif" font-size="11" fill="white">Blood: 45 ms</text>
-
-  <!-- Frame processing (ns) -->
-  <text x="70" y="310" text-anchor="end" font-family="Arial,sans-serif" font-size="12" fill="#aaa">Frame ns</text>
-  <rect x="100" y="295" width="200" height="20" fill="url(#rust)" rx="4"/>
-  <text x="305" y="310" font-family="Arial,sans-serif" font-size="11" fill="white">Rust: 5328 ns</text>
-  <rect x="100" y="320" width="65" height="20" fill="url(#blood)" rx="4"/>
-  <text x="170" y="335" font-family="Arial,sans-serif" font-size="11" fill="white">Blood: 1704 ns</text>
+  <!-- Header -->
+  <text x="36" y="40" class="sans" font-size="22" font-weight="700" fill="#F9FAFB" letter-spacing="-0.3">Blippy vs Clippy</text>
+  <text x="36" y="62" class="sans" font-size="13" font-weight="400" fill="#9CA3AF">Real-world performance &#183; Lower is better</text>
 
   <!-- Legend -->
-  <rect x="480" y="100" width="16" height="16" fill="url(#rust)" rx="3"/>
-  <text x="502" y="113" font-family="Arial,sans-serif" font-size="12" fill="white">Rust (original)</text>
-  <rect x="480" y="125" width="16" height="16" fill="url(#blood)" rx="3"/>
-  <text x="502" y="138" font-family="Arial,sans-serif" font-size="12" fill="white">Blood (migrado)</text>
+  <rect x="640" y="34" width="11" height="11" rx="3" fill="#6B7280"/>
+  <text x="657" y="44" class="sans" font-size="12.5" font-weight="500" fill="#9CA3AF">Clippy 0.5.1</text>
+  <rect x="760" y="34" width="11" height="11" rx="3" fill="url(#blippy-bar)"/>
+  <text x="777" y="44" class="sans" font-size="12.5" font-weight="600" fill="#F9FAFB">Blippy</text>
 
-  <text x="350" y="385" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" fill="#666">Valores aproximados basados en benchmarks del proyecto</text>
+  <!-- Header divider -->
+  <line x1="36" y1="82" x2="844" y2="82" stroke="#1F1F24" stroke-width="1"/>
+
+  <!-- Row 1: Games Only · Idle RAM (164.4 MB vs 3.5 MB, −98%) -->
+  <g transform="translate(0, 82)">
+    <text x="36" y="24" class="sans" font-size="10.5" font-weight="600" fill="#71717A" letter-spacing="0.6">GAMES ONLY</text>
+    <text x="36" y="43" class="sans" font-size="13.5" font-weight="600" fill="#E4E4E7">Idle RAM</text>
+
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#6B7280"/>
+    <text x="640" y="25" class="sans" font-size="11.5" font-weight="500" fill="#9CA3AF">164.4 MB</text>
+
+    <rect x="284" y="34" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="34" width="7.4" height="12" rx="3.7" fill="url(#blippy-bar)"/>
+    <text x="301" y="44" class="sans" font-size="11.5" font-weight="700" fill="#FFFFFF">3.5 MB</text>
+
+    <rect x="750" y="17.5" width="94" height="26" rx="13" fill="#1F0B10" stroke="#E11D48" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="797" y="34.5" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#FB7185">&#8722;98%</text>
+  </g>
+  <line x1="36" y1="143" x2="844" y2="143" stroke="#141418" stroke-width="1"/>
+
+  <!-- Row 2: Games Only · Idle CPU (65.0M cyc/s vs 0.15M cyc/s, 433× less) -->
+  <g transform="translate(0, 143)">
+    <text x="36" y="24" class="sans" font-size="10.5" font-weight="600" fill="#71717A" letter-spacing="0.6">GAMES ONLY</text>
+    <text x="36" y="43" class="sans" font-size="13.5" font-weight="600" fill="#E4E4E7">Idle CPU</text>
+
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#6B7280"/>
+    <text x="640" y="25" class="sans" font-size="11.5" font-weight="500" fill="#9CA3AF">65.0M cyc/s</text>
+
+    <rect x="284" y="34" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="34" width="3" height="12" rx="1.5" fill="url(#blippy-bar)"/>
+    <text x="297" y="44" class="sans" font-size="11.5" font-weight="700" fill="#FFFFFF">0.15M cyc/s</text>
+
+    <rect x="750" y="17.5" width="94" height="26" rx="13" fill="#1F0B10" stroke="#E11D48" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="797" y="34.5" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#FB7185">433&#215; less</text>
+  </g>
+  <line x1="36" y1="204" x2="844" y2="204" stroke="#141418" stroke-width="1"/>
+
+  <!-- Row 3: Recording 1080p60 · CPU (106.7M cyc/s vs 70.6M cyc/s, −34%) -->
+  <g transform="translate(0, 204)">
+    <text x="36" y="24" class="sans" font-size="10.5" font-weight="600" fill="#71717A" letter-spacing="0.6">RECORDING 1080P60</text>
+    <text x="36" y="43" class="sans" font-size="13.5" font-weight="600" fill="#E4E4E7">CPU</text>
+
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#6B7280"/>
+    <text x="640" y="25" class="sans" font-size="11.5" font-weight="500" fill="#9CA3AF">106.7M cyc/s</text>
+
+    <rect x="284" y="34" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="34" width="229" height="12" rx="4" fill="url(#blippy-bar)"/>
+    <text x="523" y="44" class="sans" font-size="11.5" font-weight="700" fill="#FFFFFF">70.6M cyc/s</text>
+
+    <rect x="750" y="17.5" width="94" height="26" rx="13" fill="#1F0B10" stroke="#E11D48" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="797" y="34.5" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#FB7185">&#8722;34%</text>
+  </g>
+  <line x1="36" y1="265" x2="844" y2="265" stroke="#141418" stroke-width="1"/>
+
+  <!-- Row 4: Recording 1080p60 · Context Switches (873 /s vs 539 /s, −38%) -->
+  <g transform="translate(0, 265)">
+    <text x="36" y="24" class="sans" font-size="10.5" font-weight="600" fill="#71717A" letter-spacing="0.6">RECORDING 1080P60</text>
+    <text x="36" y="43" class="sans" font-size="13.5" font-weight="600" fill="#E4E4E7">Context Switches</text>
+
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#6B7280"/>
+    <text x="640" y="25" class="sans" font-size="11.5" font-weight="500" fill="#9CA3AF">873 /s</text>
+
+    <rect x="284" y="34" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="34" width="214" height="12" rx="4" fill="url(#blippy-bar)"/>
+    <text x="508" y="44" class="sans" font-size="11.5" font-weight="700" fill="#FFFFFF">539 /s</text>
+
+    <rect x="750" y="17.5" width="94" height="26" rx="13" fill="#1F0B10" stroke="#E11D48" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="797" y="34.5" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#FB7185">&#8722;38%</text>
+  </g>
+  <line x1="36" y1="326" x2="844" y2="326" stroke="#141418" stroke-width="1"/>
+
+  <!-- Row 5: Recording 1080p60 · Private RAM (212.1 MB vs 175.0 MB, −18%) -->
+  <g transform="translate(0, 326)">
+    <text x="36" y="24" class="sans" font-size="10.5" font-weight="600" fill="#71717A" letter-spacing="0.6">RECORDING 1080P60</text>
+    <text x="36" y="43" class="sans" font-size="13.5" font-weight="600" fill="#E4E4E7">Private RAM</text>
+
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="15" width="346" height="12" rx="4" fill="#6B7280"/>
+    <text x="640" y="25" class="sans" font-size="11.5" font-weight="500" fill="#9CA3AF">212.1 MB</text>
+
+    <rect x="284" y="34" width="346" height="12" rx="4" fill="#121216"/>
+    <rect x="284" y="34" width="285.5" height="12" rx="4" fill="url(#blippy-bar)"/>
+    <text x="580" y="44" class="sans" font-size="11.5" font-weight="700" fill="#FFFFFF">175.0 MB</text>
+
+    <rect x="750" y="17.5" width="94" height="26" rx="13" fill="#1F0B10" stroke="#E11D48" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="797" y="34.5" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#FB7185">&#8722;18%</text>
+  </g>
+
+  <!-- Footer -->
+  <line x1="36" y1="387" x2="844" y2="387" stroke="#1F1F24" stroke-width="1"/>
+  <text x="36" y="410" class="sans" font-size="11.5" fill="#71717A">Windows 11 &#183; Ryzen 5 7500F &#183; RTX 2080 &#183; Direct NVENC + VFR + Blood MP4 Muxer</text>
+  <text x="844" y="410" text-anchor="end" class="sans" font-size="11" font-weight="500" fill="#52525B">Benchmark v2</text>
 </svg>
