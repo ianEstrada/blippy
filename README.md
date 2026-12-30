@@ -92,6 +92,10 @@ Esta versión migra la lógica pura de Rust al nuevo lenguaje **[Blood](https://
 
 > Valores aproximados basados en benchmarks del proyecto. Los benchmarks individuales están en `docs/migration-plan.md`.
 
+## Arquitectura
+
+![Arquitectura](docs/assets/architecture.svg)
+
 ## Qué cambió
 
 ### Migración a Blood (9 módulos)
