@@ -38,9 +38,10 @@
 
 - **Zero-lag background recording** with VFR capture and Direct NVENC on NVIDIA GPUs.
 - **Works on every GPU** with automatic AMD, Intel, and CPU fallback.
-- **Instant `< 1s` clip saves** powered by a zero-alloc Blood MP4 muxer.
+- **Ultra-low RAM audio** powered by a pure-Rust QOA live ring (`-35.7%` recording RAM at 60s).
+- **Instant `< 1s` clip saves** powered by a zero-alloc Blood MP4 muxer inside a single `2.67 MB` `.exe`.
 - **Built-in 4K-capable clip editor** with native-resolution preview, trilinear mipmaps, and zero scrollbars.
-- **`3.5 MB` idle RAM** in Games Only mode — virtually invisible until you launch a game.
+- **`3.5 MB` idle RAM** (`0.08M` cycles/s) in Games Only mode — virtually invisible until you launch a game.
 
 ## Performance
 
@@ -50,7 +51,7 @@
 
 <br>
 
-![Verified Benchmark v2 Matrix](docs/assets/perf-matrix.svg)
+![Verified 5-Round Benchmark Matrix: Blippy vs Clippy 0.5.1](docs/assets/perf-matrix.svg)
 
 </div>
 
