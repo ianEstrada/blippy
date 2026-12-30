@@ -1,19 +1,19 @@
-# Documentación técnica — Blippy
+# Technical documentation — Blippy
 
-| Documento | Descripción |
-|-----------|-------------|
-| [architecture.md](architecture.md) | Arquitectura del sistema (Rust + Blood + egui) |
-| [benchmarks.md](benchmarks.md) | Benchmarks antes/después (todas las variantes) |
-| [migration.md](migration.md) | Plan de migración a Blood (9 módulos) |
+| Document | Description |
+|----------|-------------|
+| [architecture.md](architecture.md) | System architecture (Rust + Blood + egui) |
+| [benchmarks.md](benchmarks.md) | Full before/after benchmarks (all variants) |
+| [migration.md](migration.md) | Migration plan to Blood (9 modules) |
 
-## Estructura del repo
+## Repository structure
 
 ```
 blippy/
-├── src/              # Código Rust (captura, encoding, UI, settings)
-├── blood/            # Módulos Blood (lógica pura, 10 módulos)
-├── docs/             # Documentación técnica
-├── examples/         # Benchmarks de Rust
-├── Cargo.toml        # Configuración Rust
-└── README.md         # Página principal (usuario final)
+├── src/              # Rust code (capture, encoding, UI, settings)
+├── blood/            # Blood modules (pure logic, 10 modules)
+├── docs/             # Technical documentation
+├── examples/         # Rust benchmarks
+├── Cargo.toml        # Rust configuration
+└── README.md         # Main page (end user)
 ```

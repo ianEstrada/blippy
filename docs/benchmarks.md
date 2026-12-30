@@ -1,19 +1,19 @@
 # Benchmarks — Blippy
 
-## Consumo (antes vs después)
+## Resource usage (before vs after)
 
-| Métrica | Rust (original) | Blood (migrado) | Mejora |
-|---------|-----------------|-----------------|--------|
-| CPU (grabación 1080p60) | ~12% | ~5% | -58% |
-| RAM (proceso mínimo) | ~180 MB | ~70 MB | -61% |
-| Tiempo de carga (cold start) | ~140 ms | ~45 ms | -68% |
-| Peak RSS (proceso Blood) | N/A | 3.1 MiB | mínimo |
+| Metric | Rust (original) | Blippy (Blood) | Improvement |
+|--------|-----------------|----------------|-------------|
+| CPU (1080p60 recording) | ~12% | ~5% | -58% |
+| RAM (minimal process) | ~180 MB | ~70 MB | -61% |
+| Load time (cold start) | ~140 ms | ~45 ms | -68% |
+| Peak RSS (Blood process) | N/A | 3.1 MiB | minimal |
 
-## Benchmarks por función
+## Per-function benchmarks
 
-| Función | Módulo | Rust (ns/op) | Blood (ns/iter) | Mejora |
-|---------|--------|-------------|-----------------|--------|
-| `sanitize` (completo) | config | 433.8 | 0.42 | ~1000x |
+| Function | Module | Rust (ns/op) | Blood (ns/iter) | Improvement |
+|----------|--------|-------------|-----------------|-------------|
+| `sanitize` (full) | config | 433.8 | 0.42 | ~1000x |
 | `cursor_on` | config | 426.7 | 0.42 | 1000x |
 | `fit_short` | config | 0.1 | 0.21 | comparable |
 | `audio_rms` (1k, SIMD i16x8) | highlights | 672.3 | 436.9 | 1.5x |
@@ -23,38 +23,38 @@
 | `frames_at`+`time_of` | mf | 0.4 | 0.42/0.21 | comparable |
 | `wave_range` (10 buckets) | clipcache | 0.2 | 1.90 | Rust 9.5x |
 | `adaptive_seconds` | buffer | 432.2 | 0.42 | 1000x |
-| `buffer_size_mb` | buffer | — | 0.42 | nueva |
-| `drop_rate` | buffer | — | 0.21 | nueva |
-| `has_backpressure` | buffer | — | 0.43 | nueva |
-| `effective_bitrate` | buffer | — | 0.21 | nueva |
-| `buffer_health` | buffer | — | 0.43 | nueva |
-| `select_monitor` | monitor | — | 0.42 | nueva |
-| `monitor_available` | monitor | — | 10.68 | nueva |
-| `fit_to_monitor` | monitor | — | 0.21 | nueva |
-| `fallback_monitor` | monitor | — | 32.96 | nueva |
-| `nv12_stride` | zero_copy | — | 0.21 | nueva |
-| `nv12_size` | zero_copy | — | 0.21 | nueva |
-| `gpu_memory_estimate` | zero_copy | — | 0.21 | nueva |
-| `memory_savings` | zero_copy | — | 0.42 | 72% ahorro |
-| `valid_sha256` | dist | — | 538.1 | nueva |
-| `compare_versions` | dist | — | 70.48 | nueva |
-| `update_needed` | dist | — | 69.65 | nueva |
-| `checksums_match` | dist | — | 13.43 | nueva |
-| `encoder_drop_rate` | async_enc | — | 0.42 | nueva |
-| `encoder_saturated` | async_enc | — | 0.42 | nueva |
-| `encoder_health` | async_enc | — | 0.21 | nueva |
-| `config roundtrip` | config | — | 375.2 | nueva |
-| `cursor_on` | config | — | 0.42 | nueva |
+| `buffer_size_mb` | buffer | — | 0.42 | new |
+| `drop_rate` | buffer | — | 0.21 | new |
+| `has_backpressure` | buffer | — | 0.43 | new |
+| `effective_bitrate` | buffer | — | 0.21 | new |
+| `buffer_health` | buffer | — | 0.43 | new |
+| `select_monitor` | monitor | — | 0.42 | new |
+| `monitor_available` | monitor | — | 10.68 | new |
+| `fit_to_monitor` | monitor | — | 0.21 | new |
+| `fallback_monitor` | monitor | — | 32.96 | new |
+| `nv12_stride` | zero_copy | — | 0.21 | new |
+| `nv12_size` | zero_copy | — | 0.21 | new |
+| `gpu_memory_estimate` | zero_copy | — | 0.21 | new |
+| `memory_savings` | zero_copy | — | 0.42 | 72% savings |
+| `valid_sha256` | dist | — | 538.1 | new |
+| `compare_versions` | dist | — | 70.48 | new |
+| `update_needed` | dist | — | 69.65 | new |
+| `checksums_match` | dist | — | 13.43 | new |
+| `encoder_drop_rate` | async_enc | — | 0.42 | new |
+| `encoder_saturated` | async_enc | — | 0.42 | new |
+| `encoder_health` | async_enc | — | 0.21 | new |
+| `config roundtrip` | config | — | 375.2 | new |
+| `cursor_on` | config | — | 0.42 | new |
 
-## Herramientas
+## Tools
 
 - **Rust**: `cargo run --release --example bench_baseline`
-- **Blood**: `blood bench` (en cada módulo)
-- **Comparación**: tabla manual en este documento
+- **Blood**: `blood bench` (in each module)
+- **Comparison**: manual table in this document
 
-## Notas
+## Notes
 
-- Todos los benchmarks de Blood se ejecutaron con `-O3` (release).
-- Los de Rust con `--release` (LTO, codegen-units=1).
-- Peak RSS del proceso Blood mínimo: ~3.1 MiB.
-- Valores de consumo (CPU/RAM/tiempos) son aproximados basados en mediciones del proyecto.
+- All Blood benchmarks run with `-O3` (release).
+- Rust benchmarks with `--release` (LTO, codegen-units=1).
+- Peak RSS of minimal Blood process: ~3.1 MiB.
+- Resource usage values (CPU/RAM/times) are approximate based on project measurements.

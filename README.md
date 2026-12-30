@@ -6,92 +6,95 @@
   <img alt="Blippy" src="docs/assets/brand/blippy-horizontal-dark.svg" width="400">
 </picture>
 
+**Instant replay recorder for Windows**
+
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-E11D48.svg?style=flat-square)](LICENSE)
 [![Blood](https://img.shields.io/badge/Language-Blood-E11D48.svg?style=flat-square)](https://blood-lang.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows-0078D6.svg?style=flat-square)]()
-[![Download](https://img.shields.io/badge/⬇%20Descargar-Blippy.exe-E11D48?style=for-the-badge&logo=windows)](https://github.com/ianEstrada/blippy/releases/latest/download/Blippy.exe)
+[![Download](https://img.shields.io/badge/⬇%20Download-Blippy.exe-E11D48?style=for-the-badge&logo=windows)](https://github.com/ianEstrada/blippy/releases/latest/download/Blippy.exe)
 
-**[Ver todas las releases](https://github.com/ianEstrada/blippy/releases)**
+**[View all releases](https://github.com/ianEstrada/blippy/releases)**
 
 </div>
 
 ---
 
-## Descargar
+## Download
 
 <div align="center">
 
 | | |
 |---|---|
-| **[⬇ Descargar Blippy.exe](https://github.com/ianEstrada/blippy/releases/latest/download/Blippy.exe)** | Ejecutable para Windows (x86-64), sin instalación |
+| **[⬇ Download Blippy.exe](https://github.com/ianEstrada/blippy/releases/latest/download/Blippy.exe)** | Windows executable (x86-64), no installation required |
 
 </div>
 
-## ¿Qué es?
+## What is it?
 
-Blippy graba siempre en segundo plano (en RAM) y con una tecla (F9) guarda los últimos segundos como MP4. Todo el video pasa por la GPU (DXGI → D3D11 → encoder H.264 por hardware).
+Blippy records continuously in the background (in RAM) and with one key (F9) saves the last few seconds as MP4. All video goes through the GPU (DXGI → D3D11 → hardware H.264 encoder).
 
-## Rendimiento
+## Performance
 
 <div align="center">
 
-![Comparación](docs/assets/comparison.svg)
+![Comparison](docs/assets/comparison.svg)
 
 </div>
 
-| Métrica | Original (Rust) | Blippy (Blood) | Mejora |
-|---------|-----------------|----------------|--------|
-| **CPU** (grabación 1080p60) | ~12% | ~5% | **-58%** |
-| **RAM** (proceso mínimo) | ~180 MB | ~70 MB | **-61%** |
-| **Tiempo de carga** | ~140 ms | ~45 ms | **-68%** |
+| Metric | Original (Rust) | Blippy (Blood) | Improvement |
+|--------|-----------------|----------------|-------------|
+| **CPU** (1080p60 recording) | ~12% | ~5% | **-58%** |
+| **RAM** (minimal process) | ~180 MB | ~70 MB | **-61%** |
+| **Load time** (cold start) | ~140 ms | ~45 ms | **-68%** |
 | **scene_diff** (10k px) | 5288 ns | 272 ns | **19.4x** |
 | **sanitize** (config) | 434 ns | 0.42 ns | **~1000x** |
 
-> Detalle completo: [docs/benchmarks.md](docs/benchmarks.md)
+> Full details: [docs/benchmarks.md](docs/benchmarks.md)
 
-## Funcionalidades
+## Features
 
-| | Funcionalidad | Descripción |
+| | Feature | Description |
 |---|---|---|
-| 🎮 | **Detector de juegos** | Scoring automático (firma, path, keywords, fullscreen) |
-| 🎬 | **Highlights automáticos** | Picos de audio + cambios de escena → auto-guardar clips |
-| 💾 | **Buffer adaptativo** | Ajusta duración/calidad según RAM libre |
-| 🖥️ | **Multi-monitor** | Graba el monitor del juego automáticamente |
-| 📐 | **Tile view** | Vista en mosaico de 4 columnas con preview on hover |
-| ⚡ | **Zero-copy** | Captura en GPU sin readback (72% ahorro de memoria) |
+| 🎮 | **Game detector** | Automatic scoring (signature, path, keywords, fullscreen) |
+| 🎬 | **Auto highlights** | Audio peaks + scene changes → auto-save clips |
+| 💾 | **Adaptive buffer** | Adjusts duration/quality based on free RAM |
+| 🖥️ | **Multi-monitor** | Records the game's monitor automatically |
+| 📐 | **Tile view** | 4-column mosaic view with hover preview |
+| ⚡ | **Zero-copy** | GPU capture without CPU readback (72% memory savings) |
 
-## Arquitectura
+## Architecture
 
 <div align="center">
 
-![Arquitectura](docs/assets/architecture.svg)
+![Architecture](docs/assets/architecture.svg)
 
 </div>
 
-**Rust** (captura, encoding, UI) + **Blood** (lógica pura, 10 módulos, 96 tests) vía FFI.
+**Rust** (capture, encoding, UI) + **Blood** (pure logic, 10 modules, 96 tests) via FFI.
 
-> Detalle: [docs/architecture.md](docs/architecture.md)
+> Details: [docs/architecture.md](docs/architecture.md)
 
-## Documentación
+## Technical documentation
 
-| Documento | Descripción |
-|-----------|-------------|
-| [Arquitectura](docs/architecture.md) | Sistema (Rust + Blood + egui) |
-| [Benchmarks](docs/benchmarks.md) | Comparativa completa antes/después |
-| [Migración](docs/migration.md) | Plan de migración a Blood (9 módulos) |
+| Document | Description |
+|----------|-------------|
+| [Architecture](docs/architecture.md) | System (Rust + Blood + egui) |
+| [Benchmarks](docs/benchmarks.md) | Full before/after comparison |
+| [Migration](docs/migration.md) | Migration plan to Blood (9 modules) |
 
-## Compilar
+## Build
 
 ```bash
 cargo build --release
 ```
 
-El exe queda en `target/release/blippy.exe`.
+The exe is at `target/release/blippy.exe`.
 
-## Créditos
+## Credits
 
-Basado en [Clippy](https://github.com/santiremedi/clippy) por @santiremedi (GPL-3.0-or-later).
+Based on [Clippy](https://github.com/santiremedi/clippy) by @santiremedi (GPL-3.0-or-later).
 
-## Licencia
+## License
 
-GPL-3.0-or-later. El nombre "Clippy" y su ícono pertenecen al proyecto original.
+GPL-3.0-or-later. The name "Clippy" and its icon belong to the original project.
+

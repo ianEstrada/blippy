@@ -1,8 +1,8 @@
-# Arquitectura — Blippy
+# Architecture — Blippy
 
-## Visión general
+## Overview
 
-Blippy es un grabador de repeticiones instantáneas para Windows. La arquitectura se divide en 3 capas:
+Blippy is an instant replay recorder for Windows. The architecture is divided into 3 layers:
 
 ```
 ┌─────────────────────────────────────────────────┐
@@ -12,7 +12,7 @@ Blippy es un grabador de repeticiones instantáneas para Windows. La arquitectur
 │  Recorder (capture loop)                        │
 │       │ FFI (cdylib)                            │
 │  ┌────┴────────────────────────────────────┐    │
-│  │         Blood (lógica pura)             │    │
+│  │         Blood (pure logic)              │    │
 │  │  config, game, mf, clipcache,           │    │
 │  │  highlights, buffer, monitor,           │    │
 │  │  zero_copy, dist, async_enc            │    │
@@ -25,40 +25,40 @@ Blippy es un grabador de repeticiones instantáneas para Windows. La arquitectur
 └─────────────────────────────────────────────────┘
 ```
 
-## Capas
+## Layers
 
-### 1. Rust (host) — Windows API, captura, encoding, UI
+### 1. Rust (host) — Windows API, capture, encoding, UI
 - **capture.rs**: DXGI Desktop Duplication, D3D11 textures.
-- **encoder.rs**: H.264 por hardware (NVENC/AMF/QSV) o CPU (Media Foundation).
-- **audio.rs**: WASAPI loopback, captura de micrófono.
-- **recorder.rs**: Hilo de grabación: captura → encoder → buffer → guardar.
-- **game.rs**: Detector de juegos (ventanas, procesos, firma Authenticode).
-- **editor/**: Editor de clips (egui, timeline, export).
-- **settings/**: Ventana de ajustes (egui, i18n, config).
-- **ui_kit/**: Tema, widgets, ventanas nativas, íconos.
+- **encoder.rs**: Hardware H.264 (NVENC/AMF/QSV) or CPU (Media Foundation).
+- **audio.rs**: WASAPI loopback, microphone capture.
+- **recorder.rs**: Capture thread: capture → encoder → buffer → save.
+- **game.rs**: Game detector (windows, processes, Authenticode signature).
+- **editor/**: Clip editor (egui, timeline, export).
+- **settings/**: Settings window (egui, i18n, config).
+- **ui_kit/**: Theme, widgets, native windows, icons.
 
-### 2. Blood (lógica pura) — 10 módulos, 96 tests, ~30 benchmarks
-- **config**: parse/serialize JSON, sanitización, validación.
-- **game**: detección de juegos (heurísticas, NOT_GAMES, scoring).
-- **mf**: conversión de frames de audio (frames_at, time_of).
-- **clipcache**: cálculo de forma de onda (wave_range).
-- **highlights**: detección de highlights (RMS, peak, scene diff SIMD, score).
-- **buffer**: buffer adaptativo (adaptive_seconds, effective_bitrate, buffer_health).
-- **monitor**: selección de monitor (prioridad, fallback, fit).
-- **zero_copy**: cálculos NV12 (stride, tamaño, ahorro de memoria).
-- **dist**: verificación de checksums y versiones.
-- **async_enc**: métricas del encoder asíncrono.
+### 2. Blood (pure logic) — 10 modules, 96 tests, ~30 benchmarks
+- **config**: JSON parse/serialize, sanitization, validation.
+- **game**: game detection (heuristics, NOT_GAMES, scoring).
+- **mf**: audio frame conversion (frames_at, time_of).
+- **clipcache**: waveform calculation (wave_range).
+- **highlights**: highlight detection (RMS, peak, SIMD scene diff, score).
+- **buffer**: adaptive buffer (adaptive_seconds, effective_bitrate, buffer_health).
+- **monitor**: monitor selection (priority, fallback, fit).
+- **zero_copy**: NV12 calculations (stride, size, memory savings).
+- **dist**: checksum and version verification.
+- **async_enc**: async encoder metrics.
 
 ### 3. UI (egui/eframe)
-- Ventana de ajustes con menú lateral.
-- Editor de clips con timeline, biblioteca, tile view.
-- Tema OLED negro (#000000) + crimson (#E11D48).
+- Settings window with side navigation.
+- Clip editor with timeline, library, tile view.
+- OLED black theme (#000000) + crimson (#E11D48).
 
-## Decisiones de arquitectura
-- **UI**: egui (maduro, nativo, animaciones custom).
-- **Capture/encoder**: Rust (DXGI/D3D11/MF) — no se puede migrar a Blood (API de Windows).
-- **Lógica pura**: Blood (effects, refinement types, verificación integrada, SIMD).
-- **FFI**: Blood compila como cdylib, Rust llama por FFI.
+## Architecture decisions
+- **UI**: egui (mature, native, custom animations).
+- **Capture/encoder**: Rust (DXGI/D3D11/MF) — cannot be migrated to Blood (Windows API).
+- **Pure logic**: Blood (effects, refinement types, built-in verification, SIMD).
+- **FFI**: Blood compiles as cdylib, Rust calls via FFI.
 
-## Diagrama
-![Arquitectura](assets/architecture.svg)
+## Diagram
+![Architecture](assets/architecture.svg)
