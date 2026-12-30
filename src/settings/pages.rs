@@ -47,7 +47,7 @@ pub(super) fn page_title(ui: &mut egui::Ui, title: &str, sub: &str) {
             window_controls(ui);
         });
     });
-    ui.add_space(12.0);
+    ui.add_space(8.0);
 }
 
 /// Controles planos de ventana dentro de la página: minimizar (`_`), maximizar (`□`) y cerrar (`×`).
@@ -113,7 +113,7 @@ impl SettingsApp {
             .frame(egui::Frame::none().inner_margin(Margin { top: 14.0, ..Default::default() }))
             .show_separator_line(false)
             .show_inside(ui, |ui| self.nav_footer(ui));
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.nav_top(ui));
+        self.nav_top(ui);
     }
 
     /// Lo de arriba de la barra lateral: logo, estado de la grabación y secciones.
@@ -214,7 +214,7 @@ impl SettingsApp {
         page_title(ui, tr!("Inicio", "Home", "Início"), tr!("Cómo se graban tus clips.", "How your clips are recorded.", "Como seus clipes são gravados."));
         // Lo primero que se busca: con qué tecla se guarda un clip. Va arriba a todo ancho y se cambia ahí mismo.
         self.clip_key_hero(ui);
-        ui.add_space(16.0);
+        ui.add_space(10.0);
         let avail = ui.available_width();
         if avail >= 920.0 {
             let gap = 22.0;
@@ -229,14 +229,14 @@ impl SettingsApp {
                 ui.allocate_ui_with_layout(egui::vec2(right_w, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(right_w);
                     self.audio_section(ui, true);
-                    ui.add_space(14.0);
+                    ui.add_space(10.0);
                     self.editor_hero(ui);
                 });
             });
         } else {
             self.recording_section(ui);
             self.audio_section(ui, false);
-            ui.add_space(12.0);
+            ui.add_space(10.0);
             self.editor_hero(ui);
         }
     }

@@ -27,7 +27,7 @@ const LABEL_W: f32 = 168.0;
 const MIN_SIZE: [f32; 2] = [760.0, 520.0];
 /// Aire alrededor del contenido de cada página. El de arriba y abajo va dentro de lo que se desplaza, así el
 /// contenido llega hasta el borde de la ventana en vez de cortarse antes.
-const PAGE_MARGIN: egui::Vec2 = egui::vec2(24.0, 18.0);
+const PAGE_MARGIN: egui::Vec2 = egui::vec2(24.0, 16.0);
 /// Ayuda mientras se espera una tecla nueva (Inicio y Atajos).
 fn capture_hint() -> &'static str {
     tr!(
@@ -329,17 +329,13 @@ impl Drop for SettingsApp {
 impl eframe::App for SettingsApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         maximize_once(ctx, &mut self.maximized, &Window::Settings.title());
-        // Zoom adaptativo sutil para pantallas grandes (sin oscilación).
+        // Zoom adaptativo por ancho y alto para que todo entre siempre sin barras de desplazamiento.
         let native_ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
-        let phys_w = ctx.input(|i| i.screen_rect().width()) * ctx.pixels_per_point();
-        let base_w = phys_w / native_ppp;
-        let target_zoom = if base_w >= 1700.0 {
-            1.12
-        } else if base_w >= 1480.0 {
-            1.06
-        } else {
-            1.0
-        };
+        let sr = ctx.input(|i| i.screen_rect());
+        let ppp = ctx.pixels_per_point();
+        let base_w = (sr.width() * ppp) / native_ppp;
+        let base_h = (sr.height() * ppp) / native_ppp;
+        let target_zoom = (base_w / 1460.0).min(base_h / 950.0).clamp(0.60, 1.15);
         if (ctx.zoom_factor() - target_zoom).abs() > 0.005 {
             ctx.set_zoom_factor(target_zoom);
         }
@@ -358,47 +354,45 @@ impl eframe::App for SettingsApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG).inner_margin(Margin::symmetric(PAGE_MARGIN.x, 0.0)))
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.add_space(PAGE_MARGIN.y);
-                    if self.page == Page::Home {
-                        ui.set_width(ui.available_width());
+                ui.add_space(PAGE_MARGIN.y);
+                if self.page == Page::Home {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    self.home_page(ui);
+                } else {
+                    centered(ui, 980.0, |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                        self.home_page(ui);
-                    } else {
-                        centered(ui, 980.0, |ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                            match self.page {
-                                Page::Home => unreachable!(),
-                                Page::Keys => {
-                                    page_title(
-                                        ui,
-                                        tr!("Atajos", "Shortcuts", "Atalhos"),
-                                        tr!(
-                                            "Teclas que funcionan en cualquier momento, incluso dentro del juego.",
-                                            "Keys that work at any time, even inside the game.",
-                                            "Teclas que funcionam a qualquer momento, até dentro do jogo."
-                                        ),
-                                    );
-                                    self.global_keys_section(ui);
-                                }
-                                Page::General => {
-                                    page_title(
-                                        ui,
-                                        tr!("General", "General", "Geral"),
-                                        tr!(
-                                            "Idioma, inicio con Windows, sonidos y datos de la app.",
-                                            "Language, start with Windows, sounds and app data.",
-                                            "Idioma, iniciar com o Windows, sons e dados do app."
-                                        ),
-                                    );
-                                    self.general_section(ui);
-                                    self.about_section(ui);
-                                }
+                        match self.page {
+                            Page::Home => unreachable!(),
+                            Page::Keys => {
+                                page_title(
+                                    ui,
+                                    tr!("Atajos", "Shortcuts", "Atalhos"),
+                                    tr!(
+                                        "Teclas que funcionan en cualquier momento, incluso dentro del juego.",
+                                        "Keys that work at any time, even inside the game.",
+                                        "Teclas que funcionam a qualquer momento, até dentro do jogo."
+                                    ),
+                                );
+                                self.global_keys_section(ui);
                             }
-                        });
-                    }
-                    ui.add_space(PAGE_MARGIN.y);
-                });
+                            Page::General => {
+                                page_title(
+                                    ui,
+                                    tr!("General", "General", "Geral"),
+                                    tr!(
+                                        "Idioma, inicio con Windows, sonidos y datos de la app.",
+                                        "Language, start with Windows, sounds and app data.",
+                                        "Idioma, iniciar com o Windows, sons e dados do app."
+                                    ),
+                                );
+                                self.general_section(ui);
+                                self.about_section(ui);
+                            }
+                        }
+                    });
+                }
+                ui.add_space(PAGE_MARGIN.y);
             });
 
         if self.cfg != self.prev {
