@@ -22,9 +22,86 @@ use crate::ui_kit::window::open_folder;
 use super::{capture_hint, Page, SettingsApp, LABEL_W};
 
 pub(super) fn page_title(ui: &mut egui::Ui, title: &str, sub: &str) {
-    ui.label(RichText::new(title).family(bold()).size(26.0).color(TEXT));
-    ui.label(RichText::new(sub).color(MUTED));
-    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new(title).family(bold()).size(26.0).color(TEXT));
+            ui.label(RichText::new(sub).color(MUTED));
+        });
+        // Espacio libre entre el título y los botones: sirve para arrastrar o hacer doble clic y maximizar.
+        let controls_w = 32.0 * 3.0 + 6.0 * 2.0;
+        let drag_w = (ui.available_width() - controls_w).max(0.0);
+        if drag_w > 0.0 {
+            let (drag_rect, drag_resp) = ui.allocate_exact_size(egui::vec2(drag_w, 40.0), egui::Sense::click_and_drag());
+            if drag_resp.drag_started_by(egui::PointerButton::Primary) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if drag_resp.double_clicked() {
+                let is_max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+            }
+            let _ = drag_rect;
+        }
+        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            window_controls(ui);
+        });
+    });
+    ui.add_space(12.0);
+}
+
+/// Controles planos de ventana dentro de la página: minimizar (`_`), maximizar (`□`) y cerrar (`×`).
+fn window_controls(ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let btn_size = egui::vec2(30.0, 26.0);
+    let hover_crimson = BRAND_CRIMSON.gamma_multiply(0.16);
+    let hover_neutral = egui::Color32::from_rgb(0x1a, 0x1a, 0x1f);
+
+    // Cerrar (×) — derecha
+    let (r, resp) = ui.allocate_exact_size(btn_size, egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 5.0, hover_crimson);
+    }
+    let c = r.center();
+    let s = 6.5;
+    let st_close = egui::Stroke::new(1.4_f32, BRAND_CRIMSON);
+    ui.painter().line_segment([c + egui::vec2(-s, -s), c + egui::vec2(s, s)], st_close);
+    ui.painter().line_segment([c + egui::vec2(-s, s), c + egui::vec2(s, -s)], st_close);
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Cerrar", "Close", "Fechar")).clicked() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    // Maximizar / Restaurar (□) — centro
+    let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let (r, resp) = ui.allocate_exact_size(btn_size, egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 5.0, hover_crimson);
+    }
+    let sq = egui::Rect::from_center_size(r.center(), egui::vec2(12.5, 12.5));
+    ui.painter().rect_stroke(sq, 0.5, egui::Stroke::new(1.3_f32, BRAND_CRIMSON));
+    let max_tip = if is_max {
+        tr!("Restaurar", "Restore", "Restaurar")
+    } else {
+        tr!("Maximizar", "Maximize", "Maximizar")
+    };
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(max_tip).clicked() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+    }
+
+    // Minimizar (_) — izquierda
+    let (r, resp) = ui.allocate_exact_size(btn_size, egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 5.0, hover_neutral);
+    }
+    let mc = r.center();
+    let min_col = if resp.hovered() { TEXT } else { MUTED };
+    ui.painter().line_segment(
+        [mc + egui::vec2(-7.0, 5.5), mc + egui::vec2(7.0, 5.5)],
+        egui::Stroke::new(1.5_f32, min_col),
+    );
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Minimizar", "Minimize", "Minimizar")).clicked() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    }
 }
 
 impl SettingsApp {
@@ -41,10 +118,17 @@ impl SettingsApp {
 
     /// Lo de arriba de la barra lateral: logo, estado de la grabación y secciones.
     fn nav_top(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            app_mark(ui, 28.0);
-            ui.label(RichText::new("Blippy").family(bold()).size(20.0).color(TEXT));
-        });
+        if let Some(tex) = &self.logo {
+            let w = ui.available_width();
+            let aspect = tex.aspect_ratio().max(0.1);
+            let size = egui::vec2(w, w / aspect);
+            ui.image(egui::load::SizedTexture::new(tex.id(), size));
+        } else {
+            ui.horizontal(|ui| {
+                app_mark(ui, 28.0);
+                ui.label(RichText::new("Blippy").family(bold()).size(20.0).color(TEXT));
+            });
+        }
         ui.add_space(16.0);
 
         egui::Frame::none().fill(BG).stroke(egui::Stroke::new(1.0_f32, LINE)).rounding(8.0).inner_margin(Margin::same(12.0)).show(ui, |ui| {

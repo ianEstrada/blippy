@@ -54,9 +54,15 @@ pub fn maximize_once(ctx: &egui::Context, done: &mut bool, title: &str) {
         }
         let wa = mi.rcWork;
         let dpi = GetDpiForWindow(h).max(96);
-        // Una ventana maximizada se extiende el grosor del borde por fuera del área de trabajo.
-        let f = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
         let style = GetWindowLongPtrW(h, GWL_STYLE);
+        let decorated = (style & WS_CAPTION.0 as isize) != 0;
+        // Una ventana maximizada con bordes nativos se extiende el grosor del borde por fuera del área de trabajo;
+        // una sin bordes ocupa exactamente rcWork para no recortar controles.
+        let f = if decorated {
+            GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+        } else {
+            0
+        };
         SetWindowLongPtrW(h, GWL_STYLE, style | WS_MAXIMIZE.0 as isize);
         let _ = SetWindowPos(
             h,
@@ -84,6 +90,13 @@ pub fn window_options(title: &str, min: [f32; 2]) -> eframe::NativeOptions {
         None => viewport,
     };
     eframe::NativeOptions { viewport, ..Default::default() }
+}
+
+/// Opciones para ventana sin marco nativo (los botones de minimizar, maximizar y cerrar viven dentro de la UI).
+pub fn window_options_borderless(title: &str, min: [f32; 2]) -> eframe::NativeOptions {
+    let mut opts = window_options(title, min);
+    opts.viewport = opts.viewport.with_decorations(false);
+    opts
 }
 
 /// Prueba (CLIPPY_TEST_WINDOW=<ancho>x<alto>): la ventana se abre de ese tamaño y sin maximizar (lo más chico es su

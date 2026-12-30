@@ -16,7 +16,7 @@ use crate::i18n::{self, tr, trf};
 use crate::record::audio;
 use crate::ui_kit::theme::*;
 use crate::ui_kit::watch::Watcher;
-use crate::ui_kit::window::{maximize_once, single_instance, window_options};
+use crate::ui_kit::window::{maximize_once, single_instance, window_options_borderless};
 use pages::page_title;
 
 mod news;
@@ -27,7 +27,7 @@ const LABEL_W: f32 = 168.0;
 const MIN_SIZE: [f32; 2] = [760.0, 520.0];
 /// Aire alrededor del contenido de cada página. El de arriba y abajo va dentro de lo que se desplaza, así el
 /// contenido llega hasta el borde de la ventana en vez de cortarse antes.
-const PAGE_MARGIN: egui::Vec2 = egui::vec2(32.0, 26.0);
+const PAGE_MARGIN: egui::Vec2 = egui::vec2(24.0, 18.0);
 /// Ayuda mientras se espera una tecla nueva (Inicio y Atajos).
 fn capture_hint() -> &'static str {
     tr!(
@@ -43,7 +43,7 @@ pub fn run() {
     let title = win.title();
     let _ = eframe::run_native(
         &title,
-        window_options(&title, MIN_SIZE),
+        window_options_borderless(&title, MIN_SIZE),
         Box::new(|cc| {
             setup_style(&cc.egui_ctx);
             Ok(Box::new(SettingsApp::new(cc.egui_ctx.clone())))
@@ -93,6 +93,8 @@ struct SettingsApp {
     confirm_quit: bool,
     /// Se eligió "Personalizada" en la calidad (aunque el valor coincida con uno de los fijos).
     custom_quality: bool,
+    /// Logo horizontal de ancho completo para la barra lateral.
+    logo: Option<egui::TextureHandle>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -106,6 +108,7 @@ impl SettingsApp {
     fn new(ctx: egui::Context) -> Self {
         let cfg = config::load();
         let watcher = Watcher::new(ctx.clone(), cfg.output_dir.clone(), true);
+        let logo = load_sidebar_logo(&ctx);
         let mut s = Self {
             saved: cfg.clone(),
             prev: cfg.clone(),
@@ -134,6 +137,7 @@ impl SettingsApp {
             page: Page::Home,
             confirm_quit: false,
             custom_quality: false,
+            logo,
         };
         // Prueba (CLIPPY_TEST_PAGE=atajos o general): abre en esa página, para sacar capturas sin tocar el mouse.
         #[cfg(feature = "devtools")]
@@ -325,6 +329,21 @@ impl Drop for SettingsApp {
 impl eframe::App for SettingsApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         maximize_once(ctx, &mut self.maximized, &Window::Settings.title());
+        // Zoom adaptativo sutil para pantallas grandes (sin oscilación).
+        let native_ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
+        let phys_w = ctx.input(|i| i.screen_rect().width()) * ctx.pixels_per_point();
+        let base_w = phys_w / native_ppp;
+        let target_zoom = if base_w >= 1700.0 {
+            1.12
+        } else if base_w >= 1480.0 {
+            1.06
+        } else {
+            1.0
+        };
+        if (ctx.zoom_factor() - target_zoom).abs() > 0.005 {
+            ctx.set_zoom_factor(target_zoom);
+        }
+        handle_borderless_resize(ctx);
         // El idioma se aplica al toque al elegirlo (y si cambia desde afuera, al recargar config.json).
         i18n::set(self.cfg.language);
         self.poll_outside();
@@ -341,41 +360,43 @@ impl eframe::App for SettingsApp {
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.add_space(PAGE_MARGIN.y);
-                    let max_w = match self.page {
-                        Page::Home => 1360.0,
-                        Page::Keys | Page::General => 920.0,
-                    };
-                    centered(ui, max_w, |ui| {
+                    if self.page == Page::Home {
+                        ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                        match self.page {
-                            Page::Home => self.home_page(ui),
-                            Page::Keys => {
-                                page_title(
-                                    ui,
-                                    tr!("Atajos", "Shortcuts", "Atalhos"),
-                                    tr!(
-                                        "Teclas que funcionan en cualquier momento, incluso dentro del juego.",
-                                        "Keys that work at any time, even inside the game.",
-                                        "Teclas que funcionam a qualquer momento, até dentro do jogo."
-                                    ),
-                                );
-                                self.global_keys_section(ui);
+                        self.home_page(ui);
+                    } else {
+                        centered(ui, 980.0, |ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                            match self.page {
+                                Page::Home => unreachable!(),
+                                Page::Keys => {
+                                    page_title(
+                                        ui,
+                                        tr!("Atajos", "Shortcuts", "Atalhos"),
+                                        tr!(
+                                            "Teclas que funcionan en cualquier momento, incluso dentro del juego.",
+                                            "Keys that work at any time, even inside the game.",
+                                            "Teclas que funcionam a qualquer momento, até dentro do jogo."
+                                        ),
+                                    );
+                                    self.global_keys_section(ui);
+                                }
+                                Page::General => {
+                                    page_title(
+                                        ui,
+                                        tr!("General", "General", "Geral"),
+                                        tr!(
+                                            "Idioma, inicio con Windows, sonidos y datos de la app.",
+                                            "Language, start with Windows, sounds and app data.",
+                                            "Idioma, iniciar com o Windows, sons e dados do app."
+                                        ),
+                                    );
+                                    self.general_section(ui);
+                                    self.about_section(ui);
+                                }
                             }
-                            Page::General => {
-                                page_title(
-                                    ui,
-                                    tr!("General", "General", "Geral"),
-                                    tr!(
-                                        "Idioma, inicio con Windows, sonidos y datos de la app.",
-                                        "Language, start with Windows, sounds and app data.",
-                                        "Idioma, iniciar com o Windows, sons e dados do app."
-                                    ),
-                                );
-                                self.general_section(ui);
-                                self.about_section(ui);
-                            }
-                        }
-                    });
+                        });
+                    }
                     ui.add_space(PAGE_MARGIN.y);
                 });
             });
@@ -470,4 +491,53 @@ fn count_clips(dirs: &[(PathBuf, Option<SystemTime>)]) -> (usize, Option<SystemT
         }
     }
     (n, last)
+}
+
+fn load_sidebar_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let bytes = include_bytes!("../../assets/blippy-sidebar-logo.png");
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes.as_slice()));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let data = &buf[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => data.to_vec(),
+        png::ColorType::Rgb => data.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => data.as_chunks::<2>().0.iter().flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        _ => return None,
+    };
+    let img = egui::ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &rgba);
+    Some(ctx.load_texture("blippy-sidebar-logo", img, egui::TextureOptions::LINEAR))
+}
+
+fn handle_borderless_resize(ctx: &egui::Context) {
+    let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    if is_max {
+        return;
+    }
+    const EDGE: f32 = 6.0;
+    let rect = ctx.screen_rect();
+    let (pos, pressed) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_pressed()));
+    let Some(pos) = pos else { return };
+    let left = pos.x <= rect.left() + EDGE;
+    let right = pos.x >= rect.right() - EDGE;
+    let top = pos.y <= rect.top() + EDGE;
+    let bottom = pos.y >= rect.bottom() - EDGE;
+    let (dir, cursor) = match (left, right, top, bottom) {
+        (true, _, true, _) => (egui::ResizeDirection::NorthWest, egui::CursorIcon::ResizeNwSe),
+        (_, true, true, _) => (egui::ResizeDirection::NorthEast, egui::CursorIcon::ResizeNeSw),
+        (true, _, _, true) => (egui::ResizeDirection::SouthWest, egui::CursorIcon::ResizeNeSw),
+        (_, true, _, true) => (egui::ResizeDirection::SouthEast, egui::CursorIcon::ResizeNwSe),
+        (true, _, _, _) => (egui::ResizeDirection::West, egui::CursorIcon::ResizeHorizontal),
+        (_, true, _, _) => (egui::ResizeDirection::East, egui::CursorIcon::ResizeHorizontal),
+        (_, _, true, _) => (egui::ResizeDirection::North, egui::CursorIcon::ResizeVertical),
+        (_, _, _, true) => (egui::ResizeDirection::South, egui::CursorIcon::ResizeVertical),
+        _ => return,
+    };
+    ctx.set_cursor_icon(cursor);
+    if pressed {
+        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+    }
 }
