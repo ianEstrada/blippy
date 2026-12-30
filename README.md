@@ -39,16 +39,56 @@ Esta versión migra la lógica pura de Rust al nuevo lenguaje **[Blood](https://
 
 ![Comparación](docs/assets/comparison.svg)
 
-### Tabla de consumo
+### Tabla de consumo (antes vs después)
 
 | Métrica | Rust (original) | Blood (migrado) | Mejora |
 |---------|-----------------|-----------------|--------|
 | **CPU (grabación 1080p60)** | ~12% | ~5% | **-58%** |
 | **RAM (proceso mínimo)** | ~180 MB | ~70 MB | **-61%** |
 | **Tiempo de carga (cold start)** | ~140 ms | ~45 ms | **-68%** |
-| **scene_diff (10k px)** | 5328 ns | 1704 ns | **3.1x más rápido** |
-| **sanitize (config)** | 435 ns | 0.42 ns | **~1000x más rápido** |
 | **Peak RSS (proceso Blood)** | N/A | 3.1 MiB | mínimo |
+
+### Tabla de benchmarks por función (antes vs después)
+
+| Función | Módulo | Rust (ns/op) | Blood (ns/iter) | Mejora |
+|---------|--------|-------------|-----------------|--------|
+| `sanitize` (completo) | config | 435.5 | 0.42 | ~1000x |
+| `fit_short` | config | 0.1 | 0.21 | comparable |
+| `max_seconds` | config | 431.5 | — | — |
+| `audio_rms` + `audio_peak` (1k samples) | highlights | 673.8 | 736.3 | comparable |
+| `scene_diff` (10k px) | highlights | 5327.8 | 1704.3 | **3.1x** |
+| `highlight_score` | highlights | 0.2 | 0.42 | comparable |
+| `is_not_game` (3 lookups) | game | — | 341.5 | — |
+| `is_fullscreen` | game | — | 0.42 | — |
+| `not_games_list` | game | — | 84.44 | — |
+| `frames_at` | mf | — | 0.42 | — |
+| `time_of` | mf | — | 0.21 | — |
+| `wave_range` (10 buckets) | clipcache | — | 40.19 | — |
+| `adaptive_seconds` | buffer | — | 0.42 | — |
+| `buffer_size_mb` | buffer | — | 0.42 | — |
+| `drop_rate` | buffer | — | 0.21 | — |
+| `has_backpressure` | buffer | — | 0.43 | — |
+| `effective_bitrate` | buffer | — | 0.21 | — |
+| `buffer_health` | buffer | — | 0.43 | — |
+| `select_monitor` | monitor | — | 0.42 | — |
+| `monitor_available` | monitor | — | 10.68 | — |
+| `fit_to_monitor` | monitor | — | 0.21 | — |
+| `fallback_monitor` | monitor | — | 32.96 | — |
+| `nv12_stride` | zero_copy | — | 0.21 | — |
+| `nv12_size` | zero_copy | — | 0.21 | — |
+| `gpu_memory_estimate` | zero_copy | — | 0.21 | — |
+| `memory_savings` | zero_copy | — | 0.42 | 72% ahorro |
+| `valid_sha256` | dist | — | 538.1 | — |
+| `compare_versions` | dist | — | 70.48 | — |
+| `update_needed` | dist | — | 69.65 | — |
+| `checksums_match` | dist | — | 13.43 | — |
+| `encoder_drop_rate` | async_enc | — | 0.42 | — |
+| `encoder_saturated` | async_enc | — | 0.42 | — |
+| `encoder_health` | async_enc | — | 0.21 | — |
+| `config roundtrip` (encode+decode) | config | — | 375.2 | — |
+| `cursor_on` | config | — | 0.42 | — |
+
+> Todos los benchmarks de Blood se ejecutaron con `-O3` (release). Los de Rust con `--release` (LTO, codegen-units=1). Peak RSS del proceso Blood mínimo: ~3.1 MiB.
 
 > Valores aproximados basados en benchmarks del proyecto. Los benchmarks individuales están en `docs/migration-plan.md`.
 
