@@ -36,12 +36,23 @@
 
 ## Why Blippy?
 
-- **Zero-lag background recording** with VFR capture and Direct NVENC on NVIDIA GPUs.
+- **Zero-lag background recording** with VFR capture and Direct NVENC (BGRA) on NVIDIA GPUs.
 - **Works on every GPU** with automatic AMD, Intel, and CPU fallback.
-- **Ultra-low RAM audio** powered by a pure-Rust QOA live ring (`-35.7%` recording RAM at 60s).
-- **Instant `< 1s` clip saves** powered by a zero-alloc Blood MP4 muxer inside a single `2.67 MB` `.exe`.
+- **Pure-Rust QOA live audio ring** with adaptive ±2 scalefactor search, 0-byte silence markers, and streaming AAC transcode on save (`-35.7%` recording RAM at 60s, zero Media Foundation overhead while playing).
+- **Zero-alloc contiguous `VideoRing`** with wrap re-linearization, smooth `+25%` growth, and instant `< 1s` clip saves via an embedded **Blood** MP4 muxer inside a single `2.67 MB` `.exe`.
+- **Rock-solid stability** with single-lock WASAPI capture, bounded QPC gap protection (prevents RAM spikes after long silence/sleep), and Direct NVENC texture keepalive without session restarts.
+- **Virtually invisible idle mode** (`3.5 MB` Private RAM, `0.08M` cycles/s, `414×` fewer context switches/s than Clippy) in Games Only mode — zero page-fault thrashing while waiting for a game.
 - **Built-in 4K-capable clip editor** with native-resolution preview, trilinear mipmaps, and zero scrollbars.
-- **`3.5 MB` idle RAM** (`0.08M` cycles/s) in Games Only mode — virtually invisible until you launch a game.
+
+## What's Inside the Engine
+
+| Layer | How Blippy Keeps It Lightweight |
+|---|---|
+| **Capture & Game Detection** | VFR on-change capture, `SetWinEventHook` foreground tracking (`1500 ms` fallback poll, no idle thrashing), and DirectX texture keepalive (up to 4 textures, no needless restarts). |
+| **Video Encoding** | Direct NVENC C11 host (`maxNumRefFrames=1`, tuned VBV, zero-double-memcpy callback) with automatic AMD, Intel, and CPU Media Foundation fallback. |
+| **Video Buffer** | Contiguous circular `VideoRing` — 0 per-frame heap allocations in steady state, GOP-aligned trimming, wrap re-linearization before growing (`+25%` steps). |
+| **Live Audio** | Single-thread WASAPI `AudioHub` (1 mutex per cycle per side), bounded 5 s QPC gap reset, and pure-Rust stereo **QOA** ring (`2.39 MB / 60 s`) decoded in ~8 KB stack chunks straight to AAC on save. |
+| **MP4 Muxing** | Zero-alloc **Blood** MP4 muxer `cdylib` embedded directly inside `Blippy.exe` with automatic `IMFSinkWriter` fallback. |
 
 ## Performance
 
