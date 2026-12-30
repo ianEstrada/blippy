@@ -2,15 +2,20 @@
 
 ## Current Integration Status
 
-Blippy currently ships as a **pure Rust** binary (`59aaac6`, `3,854,336` B / `3.68` MB release exe). None of the `clippy/blood/*` packages are referenced from `src/`, `Cargo.toml`, or `build.rs`.
+Blippy (`f8e4fe7`) now ships as a **hybrid** build:
+- **Rust host** (`blippy.exe`, `3,905,536` B / `3.72` MB release exe)
+- **Linked Blood `cdylib`** (`blippy_mp4_mux.dll`, `107,008` B / `104.50` KB) — zero-alloc ISO BMFF MP4 muxer from `blood/mp4_mux` (`@budget(max_heap_allocs: 0)`), built by `build.rs` and bridged via `src/record/mux.rs` with `IMFSinkWriter` fallback and partial-file cleanup (`aed1c8f`)
+- **Self-contained Direct NVENC C11 host** (`native/nvenc_host.{h,c}`, ABI v12.1 verified on driver API 13.1 / RTX 2080) bypassing Media Foundation MFT on NVIDIA (`f8e4fe7`)
 
 ## `clippy/blood/*` Inventory
 
-- **11 standalone pure-logic packages**: `async_enc`, `buffer`, `clipcache`, `config`, `dist`, `game`, `highlights`, `idle`, `mf`, `monitor`, `zero_copy`
-- **Totals**: `1,767` lines, `94` tests, `38` benches
-- **FFI exports**: `2` `@export` symbols (`default_seconds`, `sanitize_fps_ffi`)
-- **Platform bindings**: `0` Win32, COM, DXGI, D3D11, MediaFoundation, or WASAPI bindings
-- **Rust integration**: `0` references from `src/`, `Cargo.toml`, or `build.rs`
+- **Integrated package (1)**:
+  - `blood/mp4_mux` — zero-alloc ISO BMFF MP4 muxer (`@budget(max_heap_allocs: 0)`), compiled to `blippy_mp4_mux.dll` (`107,008` B) and verified end-to-end in `cargo test` (`blood_mp4_mux_produces_valid_boxes`) and live RTX 2080 save smoke tests (both `video+aac` and `video-only`).
+- **Standalone pure-logic packages (11, not linked)**: `async_enc`, `buffer`, `clipcache`, `config`, `dist`, `game`, `highlights`, `idle`, `mf`, `monitor`, `zero_copy`
+  - Totals: `1,767` lines, `94` tests, `38` benches
+  - FFI exports: `2` `@export` symbols (`default_seconds`, `sanitize_fps_ffi`)
+  - Platform bindings: `0` Win32, COM, DXGI, D3D11, MediaFoundation, or WASAPI bindings
+  - Rust integration: `0` references from `src/`, `Cargo.toml`, or `build.rs`
 
 (The earlier revision of this document listed 10 modules / 96 tests and claimed `1000x` Blood speedups based on unverified micro-benchmarks; those claims have been removed.)
 
@@ -36,12 +41,12 @@ Blippy currently ships as a **pure Rust** binary (`59aaac6`, `3,854,336` B / `3.
 
 | Scope | Decision | Basis |
 |-------|----------|-------|
-| Pure-logic `cdylib` modules | **GO** | Toolchain builds cleanly on Windows and produces a small `64` KB UCRT-only DLL with generated C header and import library. |
+| Pure-logic / zero-alloc `cdylib` modules | **GO (shipped for `blood/mp4_mux`)** | Toolchain builds cleanly on Windows into small UCRT-only DLLs (`test_cfg.dll` `64` KB; production `blippy_mp4_mux.dll` `104.50` KB) with generated C headers and import libraries. |
 | Full native Blood replacement on Windows | **NO-GO (for now)** | Windows x86-64 is experimental in `0.x`. `pkg/ui` (D3D12 + DirectWrite + DirectComposition, 60 `blood_ui_*` host functions in `blood/pkg/ui/win/`) and the C ABI proof suite have not been re-run in CI since the store rewrite. DXGI, D3D11, MediaFoundation, and WASAPI capture still require a custom C/COM host layer. |
 
-## Next Steps Before Revisiting Migration
+## Next Steps Before Revisiting Full Migration
 
-1. Keep the optimized Rust engine (`59aaac6`) for shipping.
+1. Ship and maintain the hybrid engine (`f8e4fe7`: Rust host + Direct NVENC C11 host + `blood/mp4_mux` `cdylib`), next minimizing binary size (`T13`) and updating user-facing GitHub README/assets (`T14`–`T15`).
 2. Wait until Windows `pkg/ui` and the Windows C ABI proof suite pass in CI on a current Blood release (and install `pwsh` 7 locally to run `run_proof_windows.ps1`).
-3. Only then evaluate a thin C/COM capture host paired with Blood core/UI modules.
+3. Only then evaluate replacing additional Rust modules or moving the UI onto Blood.
 4. For any future FFI integration, benchmark end-to-end workloads (not isolated pure functions) and track binary size and runtime overhead honestly in [benchmarks.md](benchmarks.md) and [comparison.md](comparison.md).
