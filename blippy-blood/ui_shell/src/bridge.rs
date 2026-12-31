@@ -12,26 +12,6 @@ extern "C" {
     pub fn bb_sanitize_vk(vk: u32) -> u32;
     pub fn bb_sanitize_mods(mods: u32) -> u32;
     pub fn bb_sanitize_vol(vol: u32, max_v: u32) -> u32;
-    pub fn bb_wave_bucket_hns() -> i64;
-    pub fn bb_mf_frames_at(t: i64) -> i64;
-    pub fn bb_mf_time_of(frames: i64) -> i64;
-    pub fn bb_ed_src_at(start: i64, src_in: i64, speed: f64, t: i64) -> i64;
-    pub fn bb_ed_canvas_w(first_w: u32, first_h: u32, ratio_w: u32, ratio_h: u32, use_ratio: i32, short_h: u32) -> u32;
-    pub fn bb_ed_canvas_h(first_w: u32, first_h: u32, ratio_w: u32, ratio_h: u32, use_ratio: i32, short_h: u32) -> u32;
-    pub fn bb_ed_same_shape(aw: u32, ah: u32, bw: u32, bh: u32) -> i32;
-    pub fn bb_ed_ramp(d: i64, f: i64) -> f32;
-    pub fn bb_ed_curve_shape(curve: u32, x: f32) -> f32;
-    pub fn bb_ed_bits_per_pixel(quality: u32) -> f64;
-    pub fn bb_ed_export_bitrate(
-        src_w: u32, src_h: u32, src_fps: f64, ratio_w: u32, ratio_h: u32,
-        use_ratio: i32, total_hns: i64, out_short_h: u32, out_fps: u32,
-        quality: u32, size_mb: u32,
-    ) -> u32;
-    pub fn bb_ed_export_constant(
-        src_w: u32, src_h: u32, src_fps: f64, ratio_w: u32, ratio_h: u32,
-        use_ratio: i32, total_hns: i64, out_short_h: u32, out_fps: u32,
-        quality: u32, size_mb: u32,
-    ) -> i32;
 
     pub fn bb_total_ram_bytes() -> u64;
     pub fn bb_user_lang_id() -> i32;

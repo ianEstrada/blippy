@@ -604,12 +604,6 @@ uint32_t win_wasapi_drain_at(int16_t *out_pcm, size_t out_cap, uint32_t dst_offs
     return drain;
 }
 
-// Mixes up to max_frames stereo i16 from active WASAPI channels into out_pcm.
-// out_cap is the element count (int16_t) of out_pcm.
-uint32_t win_wasapi_drain(int16_t *out_pcm, size_t out_cap, uint32_t max_frames) {
-    return win_wasapi_drain_at(out_pcm, out_cap, 0u, max_frames);
-}
-
 // Direct raw-byte stereo i16 drain at byte offset + fast 64-bit exact digital-zero check (zero mic gating).
 uint32_t win_wasapi_drain_bytes_at(
     uint8_t *dst_bytes, size_t dst_cap, size_t dst_off_bytes, uint32_t max_frames, int32_t *out_all_zero) {

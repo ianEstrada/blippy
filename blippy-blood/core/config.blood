@@ -78,7 +78,7 @@ pub fn sanitize(cfg: Config) -> Config {
 pub fn typical_ram_mb(cfg: Config) -> u32 {
     let sc = sanitize(cfg)
     let audio: u64 = if audio_on(sc) { (sc.seconds.to_u64() * PCM_BYTES_PER_SEC + 999999u64) / 1000000u64 } else { 0u64 }
-    let video: u64 = (sc.bitrate_mbps.to_u64() * sc.seconds.to_u64() * 3u64) / 80u64
+    let video: u64 = (sc.bitrate_mbps.to_u64() * sc.seconds.to_u64()) / 40u64
     ceil_10(active_base_ram_mb(sc).to_u64() + audio + video).to_u32()
 }
 
@@ -109,12 +109,12 @@ pub fn should_idle(mode: CaptureMode, game_found: bool, no_game_elapsed: i64, gr
 test "measured RAM range matches Blippy-Blood PCM calibration" {
     let def_cfg = Config {}
     assert active_base_ram_mb(def_cfg) == 10u32
-    assert typical_ram_mb(def_cfg) == 50u32
+    assert typical_ram_mb(def_cfg) == 40u32
     assert high_motion_ram_mb(def_cfg) == 130u32
 
     let high_cfg = Config { seconds: 60u32, bitrate_mbps: 60u32, mic_audio: true }
     assert active_base_ram_mb(high_cfg) == 12u32
-    assert typical_ram_mb(high_cfg) == 160u32
+    assert typical_ram_mb(high_cfg) == 120u32
     assert high_motion_ram_mb(high_cfg) == 480u32
     assert max_seconds(high_cfg, 16u64 * 1024u64 * 1024u64 * 1024u64) == 555u32
     let odd_fps = sanitize(Config { fps: 75u32 })

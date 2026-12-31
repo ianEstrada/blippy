@@ -44,7 +44,6 @@ extern service WinHost {
     fn wasapi_set_audio_opts(enable_desk: i32, desk_vol: u32, mic_vol: u32) = "win_wasapi_set_audio_opts"
     fn wasapi_start(enable_mic: i32) -> i32 = "win_wasapi_start"
     fn wasapi_stop() = "win_wasapi_stop"
-    fn wasapi_drain_at(mut out_pcm: [i16], dst_offset_elems: u32, max_frames: u32) -> u32 = "win_wasapi_drain_at"
     fn wasapi_drain_bytes_at(mut dst_bytes: [u8], dst_off_bytes: u64, max_frames: u32, mut out_all_zero: i32) -> u32 = "win_wasapi_drain_bytes_at"
     fn wasapi_last_qpc_hns(ch: i32) -> i64 = "win_wasapi_last_qpc_hns"
     fn abs_to_session_100ns(abs_hns: u64) -> i64 = "win_abs_to_session_100ns"
@@ -89,7 +88,6 @@ extern service WinMf {
 
 shareable extern service WinSaveMf {
     fn aac_open(sample_rate: u32, channels: u32, bitrate_bps: u32, mut out_handle: u64) -> i32 = "win_mf_aac_open"
-    fn aac_push(handle: u64, pcm: [i16], pts_100ns: i64) -> i32 = "win_mf_aac_push"
     fn aac_push_bytes(handle: u64, pcm_bytes: [u8], pts_100ns: i64) -> i32 = "win_mf_aac_push_bytes"
     fn aac_finish(handle: u64) -> i32 = "win_mf_aac_finish"
     fn aac_data_len(handle: u64) -> u64 = "win_mf_aac_data_len"
@@ -104,10 +102,6 @@ extern service Nvenc {
         d3d11_device: u64, width: u32, height: u32, fps: u32, bitrate_bps: u32, use_bgra: i32,
         mut out_session: u64
     ) -> i32 = "nvenc_create"
-    fn encode(
-        session: u64, d3d11_tex: u64, pts_100ns: i64, force_idr: i32,
-        mut out_data: u64, mut out_len: u32, mut out_pts: i64, mut out_is_idr: i32
-    ) -> i32 = "nvenc_encode"
     fn destroy(session: u64) = "nvenc_destroy"
 }
 

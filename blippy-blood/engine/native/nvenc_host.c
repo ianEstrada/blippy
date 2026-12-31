@@ -579,8 +579,6 @@ struct NvencSession {
     uint64_t                use_tick;
     int                     tex_cache_cap;
     TexCacheEntry           tex_cache[NVENC_TEX_CACHE_CAP];
-    uint8_t                *out_buf;
-    uint32_t                out_cap;
 };
 
 static int nvenc_effective_tex_cache_cap(const NvencSession *s) {
@@ -909,71 +907,6 @@ static int nvenc_unlock_and_unmap(NvencSession *s, NV_ENC_INPUT_PTR mapped) {
     return 0;
 }
 
-int nvenc_encode(NvencSession *s, void *d3d11_tex, int64_t pts_100ns, int force_idr,
-                 const uint8_t **out_data, uint32_t *out_len, int64_t *out_pts, int *out_is_idr) {
-    if (s == NULL || d3d11_tex == NULL || out_data == NULL || out_len == NULL ||
-        out_pts == NULL || out_is_idr == NULL) {
-        return -1;
-    }
-
-    *out_data = NULL;
-    *out_len = 0;
-    *out_pts = 0;
-    *out_is_idr = 0;
-
-    NV_ENC_INPUT_PTR mapped = NULL;
-    NvEncLockBitstream lock;
-    int rc = nvenc_encode_locked(s, d3d11_tex, pts_100ns, force_idr, &mapped, &lock);
-    if (rc != 0) {
-        return rc;
-    }
-
-    uint32_t size = lock.bitstreamSizeInBytes;
-    int64_t pts = (int64_t)lock.outputTimeStamp;
-    int is_idr = (lock.pictureType == NV_ENC_PIC_TYPE_IDR) ? 1 : 0;
-    uint8_t *copy_ptr = NULL;
-    uint32_t copy_len = 0;
-    if (size > 0 && lock.bitstreamBufferPtr != NULL) {
-        if (size > s->out_cap) {
-            uint32_t new_cap = size;
-            uint8_t *grown = (uint8_t *)realloc(s->out_buf, new_cap);
-            if (grown == NULL) {
-                (void)nvenc_unlock_and_unmap(s, mapped);
-                return -2;
-            }
-            s->out_buf = grown;
-            s->out_cap = new_cap;
-        }
-        memcpy(s->out_buf, lock.bitstreamBufferPtr, size);
-        copy_ptr = s->out_buf;
-        copy_len = size;
-    }
-
-    int urc = nvenc_unlock_and_unmap(s, mapped);
-    if (urc != 0) {
-        *out_data = NULL;
-        *out_len = 0;
-        *out_pts = 0;
-        *out_is_idr = 0;
-        return urc;
-    }
-    if (s->out_buf != NULL && s->out_cap > (512u * 1024u) && copy_len <= (256u * 1024u)) {
-        uint8_t *shrunk = (uint8_t *)realloc(s->out_buf, 256u * 1024u);
-        if (shrunk != NULL) {
-            s->out_buf = shrunk;
-            s->out_cap = 256u * 1024u;
-            if (copy_len > 0) {
-                copy_ptr = s->out_buf;
-            }
-        }
-    }
-    *out_data = copy_ptr;
-    *out_len = copy_len;
-    *out_pts = pts;
-    *out_is_idr = is_idr;
-    return 0;
-}
-
 int nvenc_encode_cb(NvencSession *s, void *d3d11_tex, int64_t pts_100ns, int force_idr,
                     nvenc_packet_cb cb, void *user) {
     if (s == NULL || d3d11_tex == NULL || cb == NULL) {
@@ -1056,10 +989,6 @@ void nvenc_destroy(NvencSession *s) {
         com_release(s->d3d11_device);
         s->d3d11_device = NULL;
     }
-
-    free(s->out_buf);
-    s->out_buf = NULL;
-    s->out_cap = 0;
 
     if (s->dll != NULL) {
         FreeLibrary(s->dll);

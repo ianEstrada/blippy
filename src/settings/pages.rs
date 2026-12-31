@@ -550,20 +550,18 @@ impl SettingsApp {
             }
             divider(ui);
             row(ui, tr!("Memoria", "Memory", "Memória"), label_w, |ui| {
-                let base_mb = self.cfg.active_base_ram_mb();
                 let ram_mb = self.cfg.typical_ram_mb();
-                let high_mb = self.cfg.high_motion_ram_mb();
                 let txt = if self.cfg.capture_mode == CaptureMode::GamesOnly {
                     trf!(
-                        "~11 MB en espera · ~{ram_mb} MB (hasta {high_mb})",
-                        "~11 MB idle · ~{ram_mb} MB (up to {high_mb})",
-                        "~11 MB em espera · ~{ram_mb} MB (até {high_mb})"
+                        "~1.6 MB en espera · ~{ram_mb} MB grabando",
+                        "~1.6 MB idle · ~{ram_mb} MB recording",
+                        "~1.6 MB em espera · ~{ram_mb} MB gravando"
                     )
                 } else {
                     trf!(
-                        "~{ram_mb} MB típicos ({base_mb}–{high_mb} MB)",
-                        "~{ram_mb} MB typical ({base_mb}–{high_mb} MB)",
-                        "~{ram_mb} MB típicos ({base_mb}–{high_mb} MB)"
+                        "~{ram_mb} MB promedio",
+                        "~{ram_mb} MB average",
+                        "~{ram_mb} MB em média"
                     )
                 };
                 ui.add(egui::Label::new(RichText::new(txt).family(bold()).color(TEXT)).wrap());
@@ -572,9 +570,9 @@ impl SettingsApp {
                 ui,
                 hint_indent,
                 tr!(
-                    "Working Set aproximado (Admin. de tareas). En espera: ~2.7 MB privada (~10.5 MB WS). Con movimiento intenso o picos VBR puede superar el máximo.",
-                    "Approximate Working Set (Task Manager). Idle: ~2.7 MB private (~10.5 MB WS). Intense motion or VBR spikes can exceed the upper bound.",
-                    "Working Set aproximado (Gerenciador de Tarefas). Em espera: ~2.7 MB privada (~10.5 MB WS). Movimento intenso ou picos VBR podem passar do limite."
+                    "Estimación promedio grabando (puede subir con mucho movimiento o picos de bitrate). En espera: ~1.6 MB WS (~3.4 MB privada).",
+                    "Average estimate while recording (may rise with heavy motion or bitrate spikes). Idle: ~1.6 MB WS (~3.4 MB private).",
+                    "Estimativa média durante a gravação (pode subir com muito movimento ou picos de bitrate). Em espera: ~1.6 MB WS (~3.4 MB privada)."
                 ),
             );
             divider(ui);

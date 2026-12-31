@@ -351,7 +351,7 @@ static size_t skip_unc_root(const wchar_t *p, size_t len, size_t pos) {
 }
 
 // Returns the byte offset after the filesystem root (drive, \\?\C:\, \\server\share\, \\?\UNC\server\share\).
-size_t win_io_dir_root_offset(const wchar_t *p, size_t len) {
+static size_t win_io_dir_root_offset(const wchar_t *p, size_t len) {
     if (!p || len == 0u) return 0u;
     if (has_extended_prefix(p, len)) {
         if (len >= 8u &&
@@ -558,29 +558,6 @@ void win_file_abort(uint64_t handle) {
     free(fs->wpath);
     free(fs->tpath);
     free(fs);
-}
-
-int32_t win_write_file_utf8(const uint8_t *path_utf8, size_t path_len, const uint8_t *data, size_t data_len) {
-    if (!path_utf8 || path_len == 0 || path_len > (size_t)INT_MAX) {
-        return -1;
-    }
-    if (memchr(path_utf8, 0, path_len) != NULL) {
-        return -1;
-    }
-    if (data_len > 0 && !data) {
-        return -1;
-    }
-    uint64_t handle = 0;
-    int32_t rc = win_file_open_tmp(path_utf8, path_len, &handle);
-    if (rc != 0) {
-        return rc;
-    }
-    rc = win_file_write(handle, data, data_len);
-    if (rc != 0) {
-        win_file_abort(handle);
-        return rc;
-    }
-    return win_file_commit(handle);
 }
 
 int32_t win_read_seq_header(uint64_t nvenc_session, uint8_t *dst, size_t dst_cap, uint32_t *out_len) {

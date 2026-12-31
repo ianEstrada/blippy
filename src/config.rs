@@ -262,6 +262,7 @@ impl Config {
 
     /// RAM estimada con movimiento continuo sostenido (100 % del bitrate nominal en `VideoRing`),
     /// redondeada hacia arriba de a 10 MB. Picos breves de VBR pueden superarla.
+    #[cfg(test)]
     pub fn high_motion_ram_mb(&self) -> u32 {
         let audio = if self.audio_on() { (self.seconds as u64 * QOA_BYTES_PER_SEC) / 1_000_000 } else { 0 } as u32;
         let video = (self.bitrate_mbps * self.seconds).div_ceil(8);

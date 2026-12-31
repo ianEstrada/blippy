@@ -227,7 +227,7 @@ static uint32_t normalize_target_short(uint32_t target_short) {
 }
 
 // Pure aspect-preserving downscale math (even width/height >= 2, never upscales).
-void win_dxgi_calc_scaled_dims(uint32_t src_w, uint32_t src_h, uint32_t target_short,
+static void win_dxgi_calc_scaled_dims(uint32_t src_w, uint32_t src_h, uint32_t target_short,
                                uint32_t *out_w, uint32_t *out_h) {
     if (!out_w || !out_h) return;
     uint32_t w = src_w & ~1u;
