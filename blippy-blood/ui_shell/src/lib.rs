@@ -27,11 +27,14 @@ mod ui_kit;
 /// - `mode == 1`: Settings window (`settings::run()`). Returns `0`.
 /// - `mode == 2`: Editor window (`editor::run(file)`), with optional UTF-8 path
 ///   slice `(path_ptr, path_len)`. Returns `0`.
+/// - `mode == 4`: Apply update (`app::update::apply(target)`), with required UTF-8
+///   target path slice `(path_ptr, path_len)`. Returns `0` on success, non-zero on error.
 /// - Any other `mode`: Returns `-1` without side effects.
 #[no_mangle]
 pub extern "C" fn blippy_ui_run(mode: i32, path_ptr: *const u8, path_len: usize) -> i32 {
     match mode {
         1 => {
+            app::update::cleanup();
             config::load();
             settings::run();
             0
@@ -46,6 +49,16 @@ pub extern "C" fn blippy_ui_run(mode: i32, path_ptr: *const u8, path_len: usize)
             config::load();
             editor::run(file);
             0
+        }
+        4 => {
+            if path_ptr.is_null() || path_len == 0 || path_len > isize::MAX as usize {
+                return -1;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(path_ptr, path_len) };
+            let Some(target) = std::str::from_utf8(bytes).ok().map(PathBuf::from) else {
+                return -1;
+            };
+            app::update::apply(&target)
         }
         _ => -1,
     }

@@ -576,7 +576,7 @@ int32_t bb_https_get(const uint8_t *url, size_t url_len, uint8_t *dst, size_t ca
     uc.lpszUrlPath = path;  uc.dwUrlPathLength = 1024;
     if (!pCrack(wurl, (DWORD)wurl_len, 0, &uc) || uc.nScheme != INTERNET_SCHEME_HTTPS) { rc = -4; goto done; }
 
-    hSes = pOpen(L"Blippy/0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    hSes = pOpen(L"Blippy/1.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSes) { rc = -5; goto done; }
     if (pTimeouts) (void)pTimeouts(hSes, 10000, 10000, 15000, 30000);
     hCon = pConnect(hSes, host, uc.nPort ? uc.nPort : INTERNET_DEFAULT_HTTPS_PORT, 0);

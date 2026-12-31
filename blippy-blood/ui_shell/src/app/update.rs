@@ -193,6 +193,12 @@ pub fn apply(target: &Path) -> i32 {
         log("actualizar: no se encontró el programa descargado");
         return 1;
     };
+    if let (Ok(me_c), Ok(target_c)) = (std::fs::canonicalize(&me), std::fs::canonicalize(target)) {
+        if me_c == target_c {
+            log("actualizar: origen y destino son el mismo archivo");
+            return 1;
+        }
+    }
     let old = old_path(target);
     let _ = std::fs::remove_file(&old);
     if let Err(e) = std::fs::rename(target, &old) {

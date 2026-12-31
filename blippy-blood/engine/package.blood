@@ -1,6 +1,6 @@
 Package {
     name: "blippy_engine"
-    version: "0.1.0"
+    version: "1.1.0"
     entry: "blippy_engine.main"
     windows: Windows {
         icon: "assets/blippy.ico"

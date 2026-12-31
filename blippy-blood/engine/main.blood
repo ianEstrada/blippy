@@ -1313,6 +1313,13 @@ pub fn main() -> u8 needs { std.sys.Env } {
             return if rc == 0i32 { 0u8 } else { 1u8 }
         }
     }
+    if args.len() >= 2u64 && args[0u64] == "--apply-update" {
+        provide { RustUi } {
+            let pbytes = std.bytes.of_str(args[1u64])
+            let rc = RustUi.run(4i32, pbytes)
+            return if rc == 0i32 { 0u8 } else { 1u8 }
+        }
+    }
 
     provide { WinHost } {
         // Dedicated capture child process: exiting frees 100% of NVIDIA's ~43 MB D3D11 driver commit.
