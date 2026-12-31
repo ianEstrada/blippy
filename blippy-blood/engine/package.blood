@@ -5,7 +5,7 @@ Package {
     windows: Windows {
         icon: "assets/blippy.ico"
         product: "Blippy"
-        description: "Lightweight instant replay recorder (Blood + Rust UI)"
+        description: "Blippy"
         company: "Blippy"
         copyright: "GPL-3.0-or-later"
     }

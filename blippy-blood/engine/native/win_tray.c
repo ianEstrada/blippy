@@ -59,7 +59,10 @@ static void CALLBACK on_foreground_event(
 static LRESULT CALLBACK blippy_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_BLIPPY_TRAY:
-        if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
+        if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) {
+            InterlockedOr(&g_ui_request, 1);
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+        } else if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
             POINT pt;
             if (!GetCursorPos(&pt)) {
                 return 0;
@@ -188,7 +191,7 @@ int32_t win_init_tray(int32_t show_icon) {
         if (!g_nid.hIcon) {
             g_nid.hIcon = LoadIconW(NULL, IDI_APPLICATION);
         }
-        lstrcpynW(g_nid.szTip, L"Blippy (Blood) - Idle", 128);
+        lstrcpynW(g_nid.szTip, L"Blippy - Idle", 128);
         g_tray_added = Shell_NotifyIconW(NIM_ADD, &g_nid) ? 1 : 0;
     }
 
@@ -249,9 +252,9 @@ int32_t win_rebind_hotkey(uint32_t mods, uint32_t vk) {
 
 void win_set_tray_status(int32_t state) {
     if (!g_tray_added || !g_hwnd) return;
-    const wchar_t *tip = L"Blippy (Blood) - Idle";
-    if (state == 1) tip = L"Blippy (Blood) - Recording";
-    else if (state == 2) tip = L"Blippy (Blood) - Error";
+    const wchar_t *tip = L"Blippy - Idle";
+    if (state == 1) tip = L"Blippy - Recording";
+    else if (state == 2) tip = L"Blippy - Error";
     g_nid.uFlags = NIF_TIP;
     lstrcpynW(g_nid.szTip, tip, 128);
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
@@ -322,11 +325,44 @@ static int32_t spawn_self_with_arg(const wchar_t *arg, HANDLE *out_proc) {
     return 0;
 }
 
+static BOOL try_focus_own_window(const wchar_t *title) {
+    HWND hw = FindWindowW(NULL, title);
+    if (!hw) return FALSE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hw, &pid);
+    if (pid == 0) return FALSE;
+    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hp) return FALSE;
+    wchar_t other[MAX_PATH];
+    DWORD olen = MAX_PATH;
+    wchar_t self[MAX_PATH];
+    DWORD slen = GetModuleFileNameW(NULL, self, MAX_PATH);
+    BOOL match = FALSE;
+    if (slen > 0 && slen < MAX_PATH && QueryFullProcessImageNameW(hp, 0, other, &olen)) {
+        match = (lstrcmpiW(self, other) == 0);
+    }
+    CloseHandle(hp);
+    if (!match) return FALSE;
+    if (IsIconic(hw)) {
+        ShowWindow(hw, SW_RESTORE);
+    } else {
+        ShowWindow(hw, SW_SHOW);
+    }
+    SetForegroundWindow(hw);
+    return TRUE;
+}
+
 int32_t win_spawn_self(int32_t mode) {
     const wchar_t *arg = NULL;
     if (mode == 1) {
+        if (try_focus_own_window(L"Blippy")) return 0;
         arg = L"\" --settings";
     } else if (mode == 2) {
+        if (try_focus_own_window(L"Blippy Editor") ||
+            try_focus_own_window(L"Editor de Blippy") ||
+            try_focus_own_window(L"Editor do Blippy")) {
+            return 0;
+        }
         arg = L"\" --editor";
     } else {
         return -1;
