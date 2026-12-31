@@ -3,6 +3,7 @@
 #endif
 #include <windows.h>
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -754,4 +755,91 @@ int32_t win_nvenc_take_overflow(uint8_t *dst, size_t dst_cap, uint32_t expected_
         g_nvenc_ovf_cap = 0u;
     }
     return 0;
+}
+
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#endif
+#ifndef SND_ASYNC
+#define SND_ASYNC 0x0001u
+#define SND_NODEFAULT 0x0002u
+#define SND_MEMORY 0x0004u
+#endif
+
+typedef BOOL (WINAPI *pfn_PlaySoundW)(LPCWSTR, HMODULE, DWORD);
+
+static INIT_ONCE g_sound_once = INIT_ONCE_STATIC_INIT;
+static uint8_t *g_saved_wav = NULL;
+static pfn_PlaySoundW g_play_sound = NULL;
+
+static void write_u16_le(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+static void write_u32_le(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static BOOL CALLBACK init_saved_sound_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once; (void)param; (void)ctx;
+    HMODULE mod = LoadLibraryExW(L"winmm.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mod) return TRUE;
+    g_play_sound = (pfn_PlaySoundW)(uintptr_t)GetProcAddress(mod, "PlaySoundW");
+    if (!g_play_sound) return TRUE;
+
+    // Exact match to clippy/src/ui_kit/sound.rs: C6 (1046.5 Hz, 75 ms) -> G6 (1568.0 Hz, 130 ms).
+    const uint32_t rate = 44100u;
+    const float freqs[2] = { 1046.5f, 1568.0f };
+    const float durs[2] = { 0.075f, 0.130f };
+    const uint32_t n0 = (uint32_t)((float)rate * durs[0]);
+    const uint32_t n1 = (uint32_t)((float)rate * durs[1]);
+    const uint32_t total_samples = n0 + n1;
+    const uint32_t data_len = total_samples * 2u;
+    uint8_t *wav = (uint8_t *)malloc(44u + (size_t)data_len);
+    if (!wav) return TRUE;
+
+    memcpy(wav, "RIFF", 4u);
+    write_u32_le(wav + 4u, 36u + data_len);
+    memcpy(wav + 8u, "WAVEfmt ", 8u);
+    write_u32_le(wav + 16u, 16u);
+    write_u16_le(wav + 20u, 1u); // PCM
+    write_u16_le(wav + 22u, 1u); // mono
+    write_u32_le(wav + 24u, rate);
+    write_u32_le(wav + 28u, rate * 2u);
+    write_u16_le(wav + 32u, 2u);
+    write_u16_le(wav + 34u, 16u);
+    memcpy(wav + 36u, "data", 4u);
+    write_u32_le(wav + 40u, data_len);
+
+    const float two_pi = 6.28318530718f;
+    uint32_t out_idx = 0u;
+    for (int note = 0; note < 2; note++) {
+        uint32_t n = (note == 0) ? n0 : n1;
+        float freq = freqs[note];
+        for (uint32_t i = 0u; i < n; i++) {
+            float t = (float)i / (float)rate;
+            float attack = (t / 0.004f);
+            if (attack > 1.0f) attack = 1.0f;
+            float decay = expf(-t * 22.0f);
+            float s = sinf(two_pi * freq * t) * 0.85f + sinf(two_pi * freq * 2.0f * t) * 0.15f;
+            int32_t v = (int32_t)(s * attack * decay * 0.30f * 32767.0f);
+            if (v > 32767) v = 32767;
+            if (v < -32768) v = -32768;
+            write_u16_le(wav + 44u + (size_t)out_idx * 2u, (uint16_t)(int16_t)v);
+            out_idx++;
+        }
+    }
+    g_saved_wav = wav;
+    return TRUE;
+}
+
+void win_play_saved_sound(void) {
+    InitOnceExecuteOnce(&g_sound_once, init_saved_sound_cb, NULL, NULL);
+    if (g_play_sound && g_saved_wav) {
+        (void)g_play_sound((LPCWSTR)g_saved_wav, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
 }
