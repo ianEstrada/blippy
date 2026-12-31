@@ -650,3 +650,120 @@ int32_t win_extract_sps_pps(
 
     return (got_sps && got_pps) ? 0 : -4;
 }
+
+int32_t win_set_current_thread_bg_eco(void) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    typedef BOOL (WINAPI *pfn_SetThreadInformation)(HANDLE, INT, LPVOID, DWORD);
+    struct {
+        ULONG Version;
+        ULONG ControlMask;
+        ULONG StateMask;
+    } pts;
+    pts.Version = 1u;     /* THREAD_POWER_THROTTLING_CURRENT_VERSION */
+    pts.ControlMask = 1u; /* THREAD_POWER_THROTTLING_EXECUTION_SPEED */
+    pts.StateMask = 1u;   /* THREAD_POWER_THROTTLING_EXECUTION_SPEED */
+    HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    if (k32) {
+        pfn_SetThreadInformation fn = (pfn_SetThreadInformation)GetProcAddress(k32, "SetThreadInformation");
+        if (fn) {
+            (void)fn(GetCurrentThread(), 3 /* ThreadPowerThrottling */, &pts, (DWORD)sizeof(pts));
+        }
+    }
+    return 0;
+}
+
+/* Single-threaded encoder-thread overflow stash for win_nvenc_encode_into(). */
+static uint8_t *g_nvenc_ovf = NULL;
+static size_t g_nvenc_ovf_cap = 0u;
+static uint32_t g_nvenc_ovf_len = 0u;
+
+typedef struct {
+    uint8_t *dst;
+    size_t dst_cap;
+    uint32_t *out_len;
+    int64_t *out_pts;
+    int32_t *out_is_idr;
+    int32_t ovf_err;
+} NvencIntoCtx;
+
+static void nvenc_into_cb(const uint8_t *data, uint32_t len, int64_t pts_100ns, int is_idr, void *user) {
+    NvencIntoCtx *ctx = (NvencIntoCtx *)user;
+    *ctx->out_len = len;
+    *ctx->out_pts = pts_100ns;
+    *ctx->out_is_idr = is_idr ? 1 : 0;
+    if (len == 0u || !data) {
+        return;
+    }
+    if (ctx->dst && (size_t)len <= ctx->dst_cap) {
+        memcpy(ctx->dst, data, (size_t)len);
+        return;
+    }
+    if ((size_t)len > g_nvenc_ovf_cap) {
+        uint8_t *grown = (uint8_t *)realloc(g_nvenc_ovf, (size_t)len);
+        if (!grown) {
+            g_nvenc_ovf_len = 0u;
+            ctx->ovf_err = -2;
+            return;
+        }
+        g_nvenc_ovf = grown;
+        g_nvenc_ovf_cap = (size_t)len;
+    }
+    memcpy(g_nvenc_ovf, data, (size_t)len);
+    g_nvenc_ovf_len = len;
+}
+
+/* Encodes straight from the locked NVENC bitstream into dst (single copy).
+ * Returns 0 on success (including overflow stash — caller checks *out_len > dst_cap
+ * and calls win_nvenc_take_overflow()), or non-zero NVENCSTATUS / negative error code. */
+int32_t win_nvenc_encode_into(
+    void *session, uint64_t d3d11_tex, int64_t pts_100ns, int32_t force_idr,
+    uint8_t *dst, size_t dst_cap,
+    uint32_t *out_len, int64_t *out_pts, int32_t *out_is_idr) {
+    if (out_len) *out_len = 0u;
+    if (out_pts) *out_pts = 0;
+    if (out_is_idr) *out_is_idr = 0;
+    g_nvenc_ovf_len = 0u;
+    if (!session || d3d11_tex == 0u || !out_len || !out_pts || !out_is_idr) {
+        return -1;
+    }
+
+    NvencIntoCtx ctx;
+    ctx.dst = dst;
+    ctx.dst_cap = dst_cap;
+    ctx.out_len = out_len;
+    ctx.out_pts = out_pts;
+    ctx.out_is_idr = out_is_idr;
+    ctx.ovf_err = 0;
+
+    int rc = nvenc_encode_cb(
+        (NvencSession *)session, (void *)(uintptr_t)d3d11_tex, pts_100ns, force_idr ? 1 : 0,
+        nvenc_into_cb, &ctx);
+    if (rc != 0) {
+        g_nvenc_ovf_len = 0u;
+        *out_len = 0u;
+        *out_pts = 0;
+        *out_is_idr = 0;
+        return (int32_t)rc;
+    }
+    if (ctx.ovf_err != 0) {
+        *out_len = 0u;
+        *out_pts = 0;
+        *out_is_idr = 0;
+        return ctx.ovf_err;
+    }
+    return 0;
+}
+
+int32_t win_nvenc_take_overflow(uint8_t *dst, size_t dst_cap, uint32_t expected_len) {
+    if (expected_len == 0u || expected_len != g_nvenc_ovf_len || !dst || (size_t)expected_len > dst_cap) {
+        return -1;
+    }
+    memcpy(dst, g_nvenc_ovf, (size_t)expected_len);
+    g_nvenc_ovf_len = 0u;
+    if (g_nvenc_ovf_cap > 262144u) {
+        free(g_nvenc_ovf);
+        g_nvenc_ovf = NULL;
+        g_nvenc_ovf_cap = 0u;
+    }
+    return 0;
+}

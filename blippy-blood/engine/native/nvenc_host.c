@@ -797,6 +797,16 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     cfg.encodeCodecConfig.h264Config.repeatSPSPPS = 1;
     cfg.encodeCodecConfig.h264Config.idrPeriod = fps * 2;
 
+    /* Signal BT.709 limited-range colour metadata to match nv12_shader.h. */
+    NvEncConfigH264VuiParameters *vui = &cfg.encodeCodecConfig.h264Config.h264VUIParameters;
+    vui->videoSignalTypePresentFlag = 1;
+    vui->videoFormat = 5;              /* Unspecified */
+    vui->videoFullRangeFlag = 0;       /* Limited range */
+    vui->colourDescriptionPresentFlag = 1;
+    vui->colourPrimaries = 1;          /* BT.709 */
+    vui->transferCharacteristics = 1;  /* BT.709 */
+    vui->colourMatrix = 1;             /* BT.709 */
+
     NvEncInitializeParams init_params;
     memset(&init_params, 0, sizeof(init_params));
     init_params.version = NV_ENC_INITIALIZE_PARAMS_VER;

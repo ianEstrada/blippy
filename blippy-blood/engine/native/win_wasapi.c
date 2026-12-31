@@ -13,14 +13,20 @@
 
 // Single-thread WASAPI capture hub (system loopback + optional default mic).
 // Fixed power-of-2 ring (zero heap growth after startup) mirroring MAX_POOL=6 philosophy.
-// Lock order: g_ctrl_lock (start/stop) | g_ch_lock -> g_ch[0].lock -> g_ch[1].lock.
-// read_ch() runs only on wasapi_thread and acquires only c->lock (never g_ch_lock).
+// Lock order: g_ctrl_lock (start/stop) | g_ch_lock (slot lifecycle only).
+// Ring hot path is lock-free SPSC:
+//   Producer (read_ch on wasapi_thread): sole writer of head, last_data_tick, last_qpc_hns.
+//   Consumer (win_wasapi_drain_at):      sole writer of tail.
 
 #define MAX_CH 2
 #define RING_FRAMES 65536u       // Power-of-2 (~1.36 s @ 48 kHz) to eliminate wrap discontinuity
 #define RING_MASK   (RING_FRAMES - 1u)
 #define STALL_FRAMES 4800u       // 100 ms fallback threshold before letting a dry channel yield
 #define STALL_MS     100ULL      // Exclude a channel with no frames delivered for > 100 ms
+
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#endif
 
 typedef struct {
     // Exclusively owned by wasapi_thread (open/read/close).
@@ -29,13 +35,13 @@ typedef struct {
     IAudioCaptureClient *cap;
     HANDLE ev;
     uint16_t channels;
-    // Shared with win_wasapi_drain_at() under g_ch_lock (slot lifecycle) + lock (head/tail/ring/last_data_tick).
+    // Shared with win_wasapi_drain_at() / win_wasapi_last_qpc_hns() under g_ch_lock (slot lifecycle).
     volatile LONG active;
     int16_t *ring;
-    uint32_t head;
-    uint32_t tail;
-    ULONGLONG last_data_tick;
-    SRWLOCK lock;
+    volatile LONG head;
+    volatile LONG tail;
+    volatile LONG64 last_data_tick;
+    volatile LONG64 last_qpc_hns;
 } WasapiCh;
 
 static WasapiCh g_ch[MAX_CH];
@@ -177,9 +183,10 @@ static int open_ch(WasapiCh *c, int is_mic) {
     c->ev = ev;
     c->channels = ch;
     c->ring = ring;
-    c->head = 0;
-    c->tail = 0;
-    c->last_data_tick = GetTickCount64();
+    InterlockedExchange(&c->head, 0);
+    InterlockedExchange(&c->tail, 0);
+    InterlockedExchange64(&c->last_data_tick, (LONG64)GetTickCount64());
+    InterlockedExchange64(&c->last_qpc_hns, 0);
     InterlockedExchange(&c->active, 1);
     ReleaseSRWLockExclusive(&g_ch_lock);
     return 0;
@@ -197,28 +204,39 @@ static void close_ch(WasapiCh *c) {
     IAudioCaptureClient *cap = c->cap;   c->cap = NULL;
     HANDLE ev = c->ev;                   c->ev = NULL;
     int16_t *ring = c->ring;             c->ring = NULL;
-    c->head = 0;
-    c->tail = 0;
-    c->last_data_tick = 0;
+    InterlockedExchange(&c->head, 0);
+    InterlockedExchange(&c->tail, 0);
+    InterlockedExchange64(&c->last_data_tick, 0);
+    InterlockedExchange64(&c->last_qpc_hns, 0);
     c->channels = 0;
     ReleaseSRWLockExclusive(&g_ch_lock);
 
     release_ch_resources(dev, client, cap, ev, ring);
 }
 
-static void convert_to_stereo_i16(const float *src, uint16_t ch, uint32_t frames, int16_t *dst) {
+static inline int16_t f32_to_i16_scaled(float v, float scale) {
+    float s = sanitize_unit(v) * scale;
+    if (s > 32767.0f) return 32767;
+    if (s < -32768.0f) return -32768;
+    return (int16_t)s;
+}
+
+static void convert_to_stereo_i16(const float *src, uint16_t ch, uint32_t frames, uint32_t vol, int16_t *dst) {
+    if (vol == 0u) {
+        memset(dst, 0, (size_t)frames * 2u * sizeof(int16_t));
+        return;
+    }
+    const float scale = (vol == 100u) ? 32767.0f : (32767.0f * (float)vol * 0.01f);
     if (ch == 2) {
         for (uint32_t i = 0; i < frames; i++) {
-            float l = sanitize_unit(src[(size_t)i * 2u]);
-            float r = sanitize_unit(src[(size_t)i * 2u + 1u]);
-            dst[(size_t)i * 2u]      = (int16_t)(l * 32767.0f);
-            dst[(size_t)i * 2u + 1u] = (int16_t)(r * 32767.0f);
+            dst[(size_t)i * 2u]      = f32_to_i16_scaled(src[(size_t)i * 2u], scale);
+            dst[(size_t)i * 2u + 1u] = f32_to_i16_scaled(src[(size_t)i * 2u + 1u], scale);
         }
         return;
     }
     if (ch == 1) {
         for (uint32_t i = 0; i < frames; i++) {
-            int16_t s = (int16_t)(sanitize_unit(src[i]) * 32767.0f);
+            int16_t s = f32_to_i16_scaled(src[i], scale);
             dst[(size_t)i * 2u]      = s;
             dst[(size_t)i * 2u + 1u] = s;
         }
@@ -254,20 +272,8 @@ static void convert_to_stereo_i16(const float *src, uint16_t ch, uint32_t frames
                 r += f[4] * 0.5f;
             }
         }
-        l = sanitize_unit(l);
-        r = sanitize_unit(r);
-        dst[(size_t)i * 2u]      = (int16_t)(l * 32767.0f);
-        dst[(size_t)i * 2u + 1u] = (int16_t)(r * 32767.0f);
-    }
-}
-
-static void apply_vol_i16(int16_t *dst, size_t n_elems, uint32_t vol) {
-    int32_t v = (int32_t)vol;
-    for (size_t k = 0; k < n_elems; k++) {
-        int32_t s = ((int32_t)dst[k] * v) / 100;
-        if (s > 32767) s = 32767;
-        else if (s < -32768) s = -32768;
-        dst[k] = (int16_t)s;
+        dst[(size_t)i * 2u]      = f32_to_i16_scaled(l, scale);
+        dst[(size_t)i * 2u + 1u] = f32_to_i16_scaled(r, scale);
     }
 }
 
@@ -284,7 +290,8 @@ static int read_ch(WasapiCh *c, int is_mic) {
         BYTE *data = NULL;
         UINT32 frames = 0;
         DWORD flags = 0;
-        hr = IAudioCaptureClient_GetBuffer(c->cap, &data, &frames, &flags, NULL, NULL);
+        UINT64 qpc_pos = 0;
+        hr = IAudioCaptureClient_GetBuffer(c->cap, &data, &frames, &flags, NULL, &qpc_pos);
         if (hr == AUDCLNT_S_BUFFER_EMPTY) return 0;
         if (FAILED(hr)) return -1;
         if (frames == 0) {
@@ -301,51 +308,65 @@ static int read_ch(WasapiCh *c, int is_mic) {
         int silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) || !data || (!is_mic && !en_desk) || (vol == 0u);
         uint16_t ch = c->channels;
 
-        UINT32 in_idx = 0;
-        UINT32 rem = frames;
-        int overflow_full = 0;
-        if (rem > RING_FRAMES) {
-            in_idx = rem - RING_FRAMES;
-            rem = RING_FRAMES;
-            overflow_full = 1;
-        }
+        // Lock-free SPSC producer: drop newest frames beyond available space (never write c->tail).
+        uint32_t head = (uint32_t)InterlockedCompareExchange(&c->head, 0, 0);
+        uint32_t tail = (uint32_t)InterlockedCompareExchange(&c->tail, 0, 0);
+        uint32_t used = head - tail;
+        uint32_t space = (used < RING_FRAMES) ? (RING_FRAMES - used) : 0u;
+        uint32_t to_write = (frames < space) ? frames : space;
 
-        AcquireSRWLockExclusive(&c->lock);
-        uint32_t head = c->head;
-        uint32_t pos = (head + in_idx) & RING_MASK;
-        while (rem > 0) {
-            uint32_t chunk = RING_FRAMES - pos;
-            if (chunk > rem) chunk = rem;
-            int16_t *dst = c->ring + (size_t)pos * 2u;
-            if (silent) {
-                memset(dst, 0, (size_t)chunk * 2u * sizeof(int16_t));
-            } else {
-                convert_to_stereo_i16((const float *)data + (size_t)in_idx * ch, ch, chunk, dst);
-                if (vol != 100u) {
-                    apply_vol_i16(dst, (size_t)chunk * 2u, vol);
+        if (to_write > 0u) {
+            uint32_t in_idx = 0u;
+            uint32_t rem = to_write;
+            uint32_t pos = head & RING_MASK;
+            while (rem > 0u) {
+                uint32_t chunk = RING_FRAMES - pos;
+                if (chunk > rem) chunk = rem;
+                int16_t *dst = c->ring + (size_t)pos * 2u;
+                if (silent) {
+                    memset(dst, 0, (size_t)chunk * 2u * sizeof(int16_t));
+                } else {
+                    convert_to_stereo_i16((const float *)data + (size_t)in_idx * ch, ch, chunk, vol, dst);
                 }
+                in_idx += chunk;
+                rem -= chunk;
+                pos = 0u;
             }
-            in_idx += chunk;
-            rem -= chunk;
-            pos = 0;
+            // Publish updated head strictly after writing ring samples.
+            InterlockedExchange(&c->head, (LONG)(head + to_write));
         }
-        head += frames;
-        c->head = head;
-        if (overflow_full || head - c->tail > RING_FRAMES) {
-            c->tail = head - RING_FRAMES;
+        if (qpc_pos != 0u && (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) == 0u) {
+            InterlockedExchange64(&c->last_qpc_hns, (LONG64)qpc_pos);
         }
-        c->last_data_tick = GetTickCount64();
-        ReleaseSRWLockExclusive(&c->lock);
+        InterlockedExchange64(&c->last_data_tick, (LONG64)GetTickCount64());
 
         hr = IAudioCaptureClient_ReleaseBuffer(c->cap, frames);
         if (FAILED(hr)) return -1;
     }
 }
 
+typedef HANDLE (WINAPI *pfn_AvSetMmThreadCharacteristicsW)(LPCWSTR, LPDWORD);
+typedef BOOL (WINAPI *pfn_AvRevertMmThreadCharacteristics)(HANDLE);
+
 static DWORD WINAPI wasapi_thread(LPVOID param) {
     (void)param;
     HRESULT co_hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+
+    HMODULE avrt_dll = LoadLibraryExW(L"avrt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    pfn_AvSetMmThreadCharacteristicsW fn_set_mm = NULL;
+    pfn_AvRevertMmThreadCharacteristics fn_revert_mm = NULL;
+    HANDLE mmcss_handle = NULL;
+    if (avrt_dll) {
+        fn_set_mm = (pfn_AvSetMmThreadCharacteristicsW)GetProcAddress(avrt_dll, "AvSetMmThreadCharacteristicsW");
+        fn_revert_mm = (pfn_AvRevertMmThreadCharacteristics)GetProcAddress(avrt_dll, "AvRevertMmThreadCharacteristics");
+        if (fn_set_mm && fn_revert_mm) {
+            DWORD task_idx = 0;
+            mmcss_handle = fn_set_mm(L"Pro Audio", &task_idx);
+        }
+    }
+    if (!mmcss_handle) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
 
     int ok_desk = open_ch(&g_ch[0], 0);
     int want_mic = (InterlockedCompareExchange(&g_want_mic, 0, 0) != 0);
@@ -404,6 +425,12 @@ static DWORD WINAPI wasapi_thread(LPVOID param) {
 
     if (ok_desk == 0) close_ch(&g_ch[0]);
     if (ok_mic  == 0) close_ch(&g_ch[1]);
+    if (mmcss_handle && fn_revert_mm) {
+        fn_revert_mm(mmcss_handle);
+    }
+    if (avrt_dll) {
+        FreeLibrary(avrt_dll);
+    }
     if (SUCCEEDED(co_hr)) CoUninitialize();
     return 0;
 }
@@ -453,6 +480,17 @@ void win_wasapi_stop(void) {
     ReleaseSRWLockExclusive(&g_ctrl_lock);
 }
 
+int64_t win_wasapi_last_qpc_hns(int32_t ch) {
+    if (ch < 0 || ch >= MAX_CH) return 0;
+    int64_t qpc = 0;
+    AcquireSRWLockShared(&g_ch_lock);
+    if (InterlockedCompareExchange(&g_ch[ch].active, 0, 0) != 0) {
+        qpc = (int64_t)InterlockedCompareExchange64(&g_ch[ch].last_qpc_hns, 0, 0);
+    }
+    ReleaseSRWLockShared(&g_ch_lock);
+    return qpc;
+}
+
 // Mixes up to max_frames stereo i16 from active WASAPI channels into out_pcm + dst_offset_elems.
 // out_cap is the element count (int16_t) of out_pcm.
 uint32_t win_wasapi_drain_at(int16_t *out_pcm, size_t out_cap, uint32_t dst_offset_elems, uint32_t max_frames) {
@@ -464,9 +502,10 @@ uint32_t win_wasapi_drain_at(int16_t *out_pcm, size_t out_cap, uint32_t dst_offs
     int16_t *dst = out_pcm + (size_t)dst_offset_elems;
 
     AcquireSRWLockShared(&g_ch_lock);
-    int locked[MAX_CH] = { 0, 0 };
+    int active[MAX_CH] = { 0, 0 };
     int stalled[MAX_CH] = { 0, 0 };
     uint32_t avail_ch[MAX_CH] = { 0, 0 };
+    uint32_t tail_ch[MAX_CH] = { 0, 0 };
     int active_count = 0;
     int healthy_count = 0;
     uint32_t max_avail = 0;
@@ -474,14 +513,16 @@ uint32_t win_wasapi_drain_at(int16_t *out_pcm, size_t out_cap, uint32_t dst_offs
     uint32_t min_nonzero_avail = max_frames;
     int any_nonzero = 0;
 
-    // Acquire channel locks in fixed index order across both inspect and consume phases
-    // so read_ch() cannot overflow a channel between checking and draining.
+    // Lock-free SPSC consumer: snapshot head (acquire) and tail (single writer).
+    // Producer only writes into [head, head + space) and never modifies [tail, head).
     for (int i = 0; i < MAX_CH; i++) {
         if (InterlockedCompareExchange(&g_ch[i].active, 0, 0) == 0 || !g_ch[i].ring) continue;
-        AcquireSRWLockExclusive(&g_ch[i].lock);
-        locked[i] = 1;
-        uint32_t n = g_ch[i].head - g_ch[i].tail;
+        active[i] = 1;
+        uint32_t head = (uint32_t)InterlockedCompareExchange(&g_ch[i].head, 0, 0);
+        uint32_t tail = (uint32_t)InterlockedCompareExchange(&g_ch[i].tail, 0, 0);
+        uint32_t n = head - tail;
         avail_ch[i] = n;
+        tail_ch[i] = tail;
         active_count++;
         if (n > max_avail) max_avail = n;
         if (n > 0) {
@@ -492,9 +533,10 @@ uint32_t win_wasapi_drain_at(int16_t *out_pcm, size_t out_cap, uint32_t dst_offs
 
     ULONGLONG now = GetTickCount64();
     for (int i = 0; i < MAX_CH; i++) {
-        if (!locked[i]) continue;
-        if (avail_ch[i] == 0 && now > g_ch[i].last_data_tick &&
-            (now - g_ch[i].last_data_tick) > STALL_MS) {
+        if (!active[i]) continue;
+        ULONGLONG last_tick = (ULONGLONG)InterlockedCompareExchange64(&g_ch[i].last_data_tick, 0, 0);
+        if (avail_ch[i] == 0 && now > last_tick &&
+            (now - last_tick) > STALL_MS) {
             // Exclude a channel that delivered no frames for > 100 ms so the healthy channel stays drainable.
             stalled[i] = 1;
             continue;
@@ -519,9 +561,9 @@ uint32_t win_wasapi_drain_at(int16_t *out_pcm, size_t out_cap, uint32_t dst_offs
     if (drain > 0) {
         int wrote_first = 0;
         for (int i = 0; i < MAX_CH; i++) {
-            if (!locked[i] || stalled[i]) continue;
+            if (!active[i] || stalled[i]) continue;
             if (allow_partial && avail_ch[i] < drain) continue;
-            uint32_t tail = g_ch[i].tail;
+            uint32_t tail = tail_ch[i];
             uint32_t pos = tail & RING_MASK;
             uint32_t seg1 = RING_FRAMES - pos;
             if (seg1 > drain) seg1 = drain;
@@ -553,13 +595,11 @@ uint32_t win_wasapi_drain_at(int16_t *out_pcm, size_t out_cap, uint32_t dst_offs
                     }
                 }
             }
-            g_ch[i].tail = tail + drain;
+            // Publish updated tail strictly after reading ring samples.
+            InterlockedExchange(&g_ch[i].tail, (LONG)(tail + drain));
         }
     }
 
-    for (int i = MAX_CH - 1; i >= 0; i--) {
-        if (locked[i]) ReleaseSRWLockExclusive(&g_ch[i].lock);
-    }
     ReleaseSRWLockShared(&g_ch_lock);
     return drain;
 }

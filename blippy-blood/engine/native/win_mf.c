@@ -157,6 +157,15 @@ typedef struct {
     int mf_started;
     int finished;
 
+    // Reusable input/output buffers & samples (open uses MFT_ENUM_FLAG_SYNCMFT).
+    IMFMediaBuffer *in_buf;
+    IMFSample *in_sample;
+    DWORD in_buf_cap;
+    IMFMediaBuffer *out_buf;
+    IMFSample *out_sample;
+    DWORD out_buf_cap;
+    DWORD out_buf_align;
+
     uint8_t *data;
     size_t data_len;
     size_t data_cap;
@@ -386,31 +395,50 @@ done:
     return rc;
 }
 
-static IMFSample *alloc_output_sample(const MfPlatApi *mf, const MFT_OUTPUT_STREAM_INFO *info) {
-    DWORD cb = (info->cbSize > 0) ? info->cbSize : DEFAULT_OUT_BUF_SIZE;
+static int aac_ensure_out_sample(MfAacSession *s) {
+    if ((s->out_info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) != 0u) {
+        return 0;
+    }
+    DWORD need = (s->out_info.cbSize > 0u) ? s->out_info.cbSize : DEFAULT_OUT_BUF_SIZE;
+    DWORD align = s->out_info.cbAlignment;
+    if (s->out_sample && s->out_buf && need <= s->out_buf_cap && align == s->out_buf_align) {
+        if (FAILED(IMFMediaBuffer_SetCurrentLength(s->out_buf, 0u))) {
+            return -1;
+        }
+        return 0;
+    }
+    if (s->out_sample) { IMFSample_Release(s->out_sample); s->out_sample = NULL; }
+    if (s->out_buf)    { IMFMediaBuffer_Release(s->out_buf); s->out_buf = NULL; }
+    s->out_buf_cap = 0;
+    s->out_buf_align = 0;
+
     IMFMediaBuffer *buf = NULL;
     HRESULT hr;
-    if (info->cbAlignment > 1u && (info->cbAlignment & (info->cbAlignment - 1u)) == 0u) {
-        hr = mf->MFCreateAlignedMemoryBuffer(cb, info->cbAlignment - 1u, &buf);
+    if (align > 1u && (align & (align - 1u)) == 0u) {
+        hr = s->mf.MFCreateAlignedMemoryBuffer(need, align - 1u, &buf);
     } else {
-        hr = mf->MFCreateMemoryBuffer(cb, &buf);
+        hr = s->mf.MFCreateMemoryBuffer(need, &buf);
     }
     if (FAILED(hr) || !buf) {
-        return NULL;
+        return -1;
     }
     IMFSample *sample = NULL;
-    hr = mf->MFCreateSample(&sample);
+    hr = s->mf.MFCreateSample(&sample);
     if (FAILED(hr) || !sample) {
         IMFMediaBuffer_Release(buf);
-        return NULL;
+        return -1;
     }
     hr = IMFSample_AddBuffer(sample, buf);
-    IMFMediaBuffer_Release(buf);
     if (FAILED(hr)) {
+        IMFMediaBuffer_Release(buf);
         IMFSample_Release(sample);
-        return NULL;
+        return -1;
     }
-    return sample;
+    s->out_buf = buf;
+    s->out_sample = sample;
+    s->out_buf_cap = need;
+    s->out_buf_align = align;
+    return 0;
 }
 
 static int32_t drain_output(MfAacSession *s) {
@@ -418,20 +446,19 @@ static int32_t drain_output(MfAacSession *s) {
     int empty_incomplete = 0;
     for (;;) {
         int mft_provides = (s->out_info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) != 0u;
-        IMFSample *sample = NULL;
+        IMFSample *caller_sample = NULL;
         if (!mft_provides) {
-            sample = alloc_output_sample(&s->mf, &s->out_info);
-            if (!sample) {
+            if (aac_ensure_out_sample(s) != 0) {
                 return -12;
             }
+            caller_sample = s->out_sample;
         }
 
         MFT_OUTPUT_DATA_BUFFER out_buf;
         ZeroMemory(&out_buf, sizeof(out_buf));
         out_buf.dwStreamID = s->out_id;
-        out_buf.pSample = sample;
+        out_buf.pSample = caller_sample;
 
-        IMFSample *caller_sample = out_buf.pSample;
         DWORD status = 0;
         HRESULT hr = IMFTransform_ProcessOutput(s->mft, 0, 1, &out_buf, &status);
 
@@ -439,18 +466,15 @@ static int32_t drain_output(MfAacSession *s) {
             IMFCollection_Release(out_buf.pEvents);
             out_buf.pEvents = NULL;
         }
-        if (!mft_provides && caller_sample && caller_sample != out_buf.pSample) {
-            IMFSample_Release(caller_sample);
-        }
 
         if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
-            if (out_buf.pSample) {
+            if (out_buf.pSample && out_buf.pSample != caller_sample) {
                 IMFSample_Release(out_buf.pSample);
             }
             return 0;
         }
         if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
-            if (out_buf.pSample) {
+            if (out_buf.pSample && out_buf.pSample != caller_sample) {
                 IMFSample_Release(out_buf.pSample);
             }
             if (++stream_changes > MAX_STREAM_CHANGES) {
@@ -462,7 +486,7 @@ static int32_t drain_output(MfAacSession *s) {
             continue;
         }
         if (FAILED(hr)) {
-            if (out_buf.pSample) {
+            if (out_buf.pSample && out_buf.pSample != caller_sample) {
                 IMFSample_Release(out_buf.pSample);
             }
             return -10;
@@ -482,7 +506,9 @@ static int32_t drain_output(MfAacSession *s) {
         IMFMediaBuffer *contig = NULL;
         hr = IMFSample_ConvertToContiguousBuffer(out_buf.pSample, &contig);
         if (FAILED(hr) || !contig) {
-            IMFSample_Release(out_buf.pSample);
+            if (out_buf.pSample != caller_sample) {
+                IMFSample_Release(out_buf.pSample);
+            }
             return -10;
         }
 
@@ -497,7 +523,9 @@ static int32_t drain_output(MfAacSession *s) {
             IMFMediaBuffer_Unlock(contig);
         }
         IMFMediaBuffer_Release(contig);
-        IMFSample_Release(out_buf.pSample);
+        if (out_buf.pSample != caller_sample) {
+            IMFSample_Release(out_buf.pSample);
+        }
 
         if (FAILED(hr)) {
             return -10;
@@ -520,6 +548,25 @@ void win_mf_aac_close(uint64_t handle) {
         IMFTransform_Release(s->mft);
         s->mft = NULL;
     }
+    if (s->out_sample) {
+        IMFSample_Release(s->out_sample);
+        s->out_sample = NULL;
+    }
+    if (s->out_buf) {
+        IMFMediaBuffer_Release(s->out_buf);
+        s->out_buf = NULL;
+    }
+    s->out_buf_cap = 0;
+    s->out_buf_align = 0;
+    if (s->in_sample) {
+        IMFSample_Release(s->in_sample);
+        s->in_sample = NULL;
+    }
+    if (s->in_buf) {
+        IMFMediaBuffer_Release(s->in_buf);
+        s->in_buf = NULL;
+    }
+    s->in_buf_cap = 0;
     free(s->data);
     free(s->offsets);
     free(s->lengths);
@@ -680,48 +727,54 @@ int32_t win_mf_aac_push(uint64_t handle, const int16_t *pcm, size_t pcm_elems, i
     }
 
     DWORD byte_len = (DWORD)(pcm_elems * sizeof(int16_t));
-    IMFMediaBuffer *buf = NULL;
-    if (FAILED(s->mf.MFCreateMemoryBuffer(byte_len, &buf)) || !buf) {
-        return -12;
-    }
-    BYTE *dst = NULL;
-    HRESULT hr = IMFMediaBuffer_Lock(buf, &dst, NULL, NULL);
-    if (FAILED(hr) || !dst) {
-        if (SUCCEEDED(hr)) {
-            IMFMediaBuffer_Unlock(buf);
+    if (!s->in_buf || !s->in_sample || byte_len > s->in_buf_cap) {
+        if (s->in_sample) { IMFSample_Release(s->in_sample); s->in_sample = NULL; }
+        if (s->in_buf)    { IMFMediaBuffer_Release(s->in_buf); s->in_buf = NULL; }
+        s->in_buf_cap = 0;
+
+        IMFMediaBuffer *buf = NULL;
+        if (FAILED(s->mf.MFCreateMemoryBuffer(byte_len, &buf)) || !buf) {
+            return -12;
         }
-        IMFMediaBuffer_Release(buf);
+        IMFSample *sample = NULL;
+        if (FAILED(s->mf.MFCreateSample(&sample)) || !sample) {
+            IMFMediaBuffer_Release(buf);
+            return -12;
+        }
+        if (FAILED(IMFSample_AddBuffer(sample, buf))) {
+            IMFMediaBuffer_Release(buf);
+            IMFSample_Release(sample);
+            return -10;
+        }
+        s->in_buf = buf;
+        s->in_sample = sample;
+        s->in_buf_cap = byte_len;
+    }
+
+    BYTE *dst = NULL;
+    DWORD max_len = 0;
+    HRESULT hr = IMFMediaBuffer_Lock(s->in_buf, &dst, &max_len, NULL);
+    if (FAILED(hr) || !dst || max_len < byte_len) {
+        if (SUCCEEDED(hr)) {
+            IMFMediaBuffer_Unlock(s->in_buf);
+        }
         return -10;
     }
     memcpy(dst, pcm, (size_t)byte_len);
-    IMFMediaBuffer_Unlock(buf);
-    hr = IMFMediaBuffer_SetCurrentLength(buf, byte_len);
+    IMFMediaBuffer_Unlock(s->in_buf);
+    hr = IMFMediaBuffer_SetCurrentLength(s->in_buf, byte_len);
     if (FAILED(hr)) {
-        IMFMediaBuffer_Release(buf);
-        return -10;
-    }
-
-    IMFSample *sample = NULL;
-    hr = s->mf.MFCreateSample(&sample);
-    if (FAILED(hr) || !sample) {
-        IMFMediaBuffer_Release(buf);
-        return -12;
-    }
-    hr = IMFSample_AddBuffer(sample, buf);
-    IMFMediaBuffer_Release(buf);
-    if (FAILED(hr)) {
-        IMFSample_Release(sample);
         return -10;
     }
 
     uint64_t frames = (uint64_t)(pcm_elems / (size_t)s->channels);
     int64_t dur_100ns = (int64_t)((frames * 10000000ULL) / (uint64_t)s->sample_rate);
-    (void)IMFSample_SetSampleTime(sample, pts_100ns);
-    (void)IMFSample_SetSampleDuration(sample, dur_100ns);
+    (void)IMFSample_SetSampleTime(s->in_sample, pts_100ns);
+    (void)IMFSample_SetSampleDuration(s->in_sample, dur_100ns);
 
     int32_t rc = 0;
     for (int retry = 0; retry <= MAX_NOTACCEPTING_RETRIES; retry++) {
-        hr = IMFTransform_ProcessInput(s->mft, s->in_id, sample, 0);
+        hr = IMFTransform_ProcessInput(s->mft, s->in_id, s->in_sample, 0);
         if (SUCCEEDED(hr)) {
             rc = drain_output(s);
             break;
@@ -737,7 +790,6 @@ int32_t win_mf_aac_push(uint64_t handle, const int16_t *pcm, size_t pcm_elems, i
         break;
     }
 
-    IMFSample_Release(sample);
     return rc;
 }
 
@@ -898,6 +950,22 @@ static void h264_set_codec_bool(ICodecAPI *api, const GUID *key, int flag) {
     (void)ICodecAPI_SetValue(api, key, &v);
 }
 
+static void h264_set_bt709_attrs(IMFMediaType *mt) {
+    if (!mt) return;
+    (void)IMFMediaType_SetUINT32(mt, &MF_MT_VIDEO_PRIMARIES, (UINT32)MFVideoPrimaries_BT709);
+    (void)IMFMediaType_SetUINT32(mt, &MF_MT_TRANSFER_FUNCTION, (UINT32)MFVideoTransFunc_709);
+    (void)IMFMediaType_SetUINT32(mt, &MF_MT_YUV_MATRIX, (UINT32)MFVideoTransferMatrix_BT709);
+    (void)IMFMediaType_SetUINT32(mt, &MF_MT_VIDEO_NOMINAL_RANGE, (UINT32)MFNominalRange_16_235);
+}
+
+static void h264_clear_bt709_attrs(IMFMediaType *mt) {
+    if (!mt) return;
+    (void)IMFMediaType_DeleteItem(mt, &MF_MT_VIDEO_PRIMARIES);
+    (void)IMFMediaType_DeleteItem(mt, &MF_MT_TRANSFER_FUNCTION);
+    (void)IMFMediaType_DeleteItem(mt, &MF_MT_YUV_MATRIX);
+    (void)IMFMediaType_DeleteItem(mt, &MF_MT_VIDEO_NOMINAL_RANGE);
+}
+
 static int h264_reserve_enc(MfH264Session *s, size_t add) {
     if (add == 0u) return 0;
     if (add > (size_t)UINT32_MAX - (size_t)s->enc_len) return -1;
@@ -1018,12 +1086,22 @@ static int h264_configure_mft(MfH264Session *s, IMFTransform *mft, int is_hw) {
         goto done;
     }
     (void)IMFMediaType_SetUINT32(out_type, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
+    h264_set_bt709_attrs(out_type);
     hr = IMFTransform_SetOutputType(mft, out_id, out_type, 0);
     if (FAILED(hr)) {
-        (void)IMFMediaType_DeleteItem(out_type, &MF_MT_MPEG2_PROFILE);
+        h264_clear_bt709_attrs(out_type);
         hr = IMFTransform_SetOutputType(mft, out_id, out_type, 0);
         if (FAILED(hr)) {
-            goto done;
+            (void)IMFMediaType_DeleteItem(out_type, &MF_MT_MPEG2_PROFILE);
+            h264_set_bt709_attrs(out_type);
+            hr = IMFTransform_SetOutputType(mft, out_id, out_type, 0);
+            if (FAILED(hr)) {
+                h264_clear_bt709_attrs(out_type);
+                hr = IMFTransform_SetOutputType(mft, out_id, out_type, 0);
+                if (FAILED(hr)) {
+                    goto done;
+                }
+            }
         }
     }
 
@@ -1049,7 +1127,12 @@ static int h264_configure_mft(MfH264Session *s, IMFTransform *mft, int is_hw) {
         FAILED(IMFMediaType_SetUINT32(in_type, &MF_MT_SAMPLE_SIZE, s->nv12_bytes))) {
         goto done;
     }
+    h264_set_bt709_attrs(in_type);
     hr = IMFTransform_SetInputType(mft, in_id, in_type, 0);
+    if (FAILED(hr)) {
+        h264_clear_bt709_attrs(in_type);
+        hr = IMFTransform_SetInputType(mft, in_id, in_type, 0);
+    }
     if (FAILED(hr)) {
         IMFMediaType_Release(in_type);
         in_type = NULL;
@@ -1066,6 +1149,13 @@ static int h264_configure_mft(MfH264Session *s, IMFTransform *mft, int is_hw) {
                 (void)IMFMediaType_SetUINT64(cand, &MF_MT_FRAME_SIZE, pack_u32_pair(s->width, s->height));
                 (void)IMFMediaType_SetUINT64(cand, &MF_MT_FRAME_RATE, pack_u32_pair(s->fps, 1u));
                 (void)IMFMediaType_SetUINT64(cand, &MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1u, 1u));
+                h264_set_bt709_attrs(cand);
+                if (SUCCEEDED(IMFTransform_SetInputType(mft, in_id, cand, 0))) {
+                    IMFMediaType_Release(cand);
+                    matched = 1;
+                    break;
+                }
+                h264_clear_bt709_attrs(cand);
                 if (SUCCEEDED(IMFTransform_SetInputType(mft, in_id, cand, 0))) {
                     IMFMediaType_Release(cand);
                     matched = 1;
@@ -1236,7 +1326,13 @@ static int h264_renegotiate_output(MfH264Session *s) {
         ZeroMemory(&sub, sizeof(sub));
         if (SUCCEEDED(IMFMediaType_GetGUID(cand, &MF_MT_SUBTYPE, &sub)) &&
             IsEqualGUID(&sub, &MFVideoFormat_H264)) {
-            if (SUCCEEDED(IMFTransform_SetOutputType(s->mft, s->out_id, cand, 0))) {
+            h264_set_bt709_attrs(cand);
+            hr = IMFTransform_SetOutputType(s->mft, s->out_id, cand, 0);
+            if (FAILED(hr)) {
+                h264_clear_bt709_attrs(cand);
+                hr = IMFTransform_SetOutputType(s->mft, s->out_id, cand, 0);
+            }
+            if (SUCCEEDED(hr)) {
                 ZeroMemory(&s->out_info, sizeof(s->out_info));
                 if (SUCCEEDED(IMFTransform_GetOutputStreamInfo(s->mft, s->out_id, &s->out_info))) {
                     ok = 1;
@@ -1335,6 +1431,7 @@ static int32_t h264_pull_one_output(
 }
 
 static void h264_async_sleep_1ms(MfH264Session *s) {
+    // Cross-thread BeginGetEvent callback deferred until testable on AMD/Intel async MFT hardware.
     if (!s->wait_timer) {
         s->wait_timer = CreateWaitableTimerExW(NULL, NULL, 0x00000002u, TIMER_MODIFY_STATE | SYNCHRONIZE);
     }
@@ -1350,6 +1447,7 @@ static void h264_async_sleep_1ms(MfH264Session *s) {
 }
 
 static int h264_prepare_input_staging(MfH264Session *s, ID3D11Texture2D *src_tex, IMFSample **out_sample, int *out_owned) {
+    // Staging ring deferred until async MFT software-fallback throughput can be tested on target HW.
     *out_sample = NULL;
     *out_owned = 0;
     if (!s->d3d_dev || !s->d3d_ctx) {

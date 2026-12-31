@@ -192,6 +192,11 @@ pub fn shrink_with_headroom(mut r: VideoRing, headroom_pct: u64, min_cap: u64) -
     true
 }
 
+@budget(max_heap_allocs: 0)
+priv fn check_trim_before_zero_alloc(mut r: VideoRing, cutoff_pts: i64) {
+    trim_before(mut r, cutoff_pts)
+}
+
 test "video ring push, trim GOP, and auto-shrink" {
     let r = new_ring(65536u64)
     let p1: Vec<u8> = Vec.filled(100u64, 1u8)
@@ -202,7 +207,7 @@ test "video ring push, trim GOP, and auto-shrink" {
     push_packet(mut r, p3, 10i64, true)
     assert r.live_bytes == 230u64
     assert r.meta.len() == 3u64
-    trim_before(mut r, 10i64)
+    check_trim_before_zero_alloc(mut r, 10i64)
     assert r.live_bytes == 80u64
     assert r.meta.len() == 1u64
     assert shrink_with_headroom(mut r, 15u64, 256u64) == true

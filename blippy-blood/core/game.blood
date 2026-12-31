@@ -27,61 +27,76 @@ pub fn is_fullscreen(wx: i64, wy: i64, ww: i64, wh: i64, mx: i64, my: i64, mw: i
     abs_diff_i64(wx, mx) <= t && abs_diff_i64(wy, my) <= t && abs_diff_i64(ww, mw) <= t && abs_diff_i64(wh, mh) <= t
 }
 
+@inline(always)
+priv fn ascii_lower_byte(c: u8) -> u8 {
+    if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+}
+
+@inline(always)
+priv fn has_exe_suffix(name: str, len: u64) -> bool {
+    len >= 4u64
+        && name.byte(len - 4u64) == 46u8
+        && ascii_lower_byte(name.byte(len - 3u64)) == 101u8
+        && ascii_lower_byte(name.byte(len - 2u64)) == 120u8
+        && ascii_lower_byte(name.byte(len - 1u64)) == 101u8
+}
+
 pub fn is_game_process(name: str) -> bool {
-    let raw = std.bytes.of_str(name)
-    let len = raw.len()
-    let end = if len >= 4u64 && std.bytes.eq_ignore_ascii_case(raw, len - 4u64, len, ".exe") {
-        len - 4u64
-    } else {
-        len
-    }
+    let len = name.len()
+    let end = if has_exe_suffix(name, len) { len - 4u64 } else { len }
     if end == 0u64 { return false }
-    let b = raw[0..end]
-    !(std.bytes.eq_ignore_ascii_case(b, 0u64, end, "chrome")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "msedge")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "firefox")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "opera")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "brave")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "vivaldi")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "vlc")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpc-hc")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpc-hc64")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpc-be")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpc-be64")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpv")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "potplayer")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "potplayer64")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "potplayermini")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "potplayermini64")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "microsoft.media.player")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "video.ui")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "wmplayer")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "explorer")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "applicationframehost")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "powerpnt")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "lockapp")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "searchhost")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "startmenuexperiencehost")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "shellexperiencehost")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "snippingtool")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "screenclippinghost")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "blippy")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "blippy-blood")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "blippy_engine")
-        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "clippy"))
+    let b: view str = name[0..end]
+    !(std.text.eq_ignore_ascii_case(b, "chrome")
+        || std.text.eq_ignore_ascii_case(b, "msedge")
+        || std.text.eq_ignore_ascii_case(b, "firefox")
+        || std.text.eq_ignore_ascii_case(b, "opera")
+        || std.text.eq_ignore_ascii_case(b, "brave")
+        || std.text.eq_ignore_ascii_case(b, "vivaldi")
+        || std.text.eq_ignore_ascii_case(b, "vlc")
+        || std.text.eq_ignore_ascii_case(b, "mpc-hc")
+        || std.text.eq_ignore_ascii_case(b, "mpc-hc64")
+        || std.text.eq_ignore_ascii_case(b, "mpc-be")
+        || std.text.eq_ignore_ascii_case(b, "mpc-be64")
+        || std.text.eq_ignore_ascii_case(b, "mpv")
+        || std.text.eq_ignore_ascii_case(b, "potplayer")
+        || std.text.eq_ignore_ascii_case(b, "potplayer64")
+        || std.text.eq_ignore_ascii_case(b, "potplayermini")
+        || std.text.eq_ignore_ascii_case(b, "potplayermini64")
+        || std.text.eq_ignore_ascii_case(b, "microsoft.media.player")
+        || std.text.eq_ignore_ascii_case(b, "video.ui")
+        || std.text.eq_ignore_ascii_case(b, "wmplayer")
+        || std.text.eq_ignore_ascii_case(b, "explorer")
+        || std.text.eq_ignore_ascii_case(b, "applicationframehost")
+        || std.text.eq_ignore_ascii_case(b, "powerpnt")
+        || std.text.eq_ignore_ascii_case(b, "lockapp")
+        || std.text.eq_ignore_ascii_case(b, "searchhost")
+        || std.text.eq_ignore_ascii_case(b, "startmenuexperiencehost")
+        || std.text.eq_ignore_ascii_case(b, "shellexperiencehost")
+        || std.text.eq_ignore_ascii_case(b, "snippingtool")
+        || std.text.eq_ignore_ascii_case(b, "screenclippinghost")
+        || std.text.eq_ignore_ascii_case(b, "blippy")
+        || std.text.eq_ignore_ascii_case(b, "blippy-blood")
+        || std.text.eq_ignore_ascii_case(b, "blippy_engine")
+        || std.text.eq_ignore_ascii_case(b, "clippy"))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_is_game_process_zero_alloc(name: str) -> bool {
+    is_game_process(name)
 }
 
 test "game detection filters browsers, empty names, and accepts games" {
     assert is_not_game("") == true
     assert is_game("") == false
-    assert is_game_process("") == false
-    assert is_game_process(".exe") == false
+    assert check_is_game_process_zero_alloc("") == false
+    assert check_is_game_process_zero_alloc(".exe") == false
     assert is_not_game("chrome") == true
     assert is_not_game("blippy") == true
     assert is_not_game("clippy") == true
     assert is_game("valorant") == true
-    assert is_game_process("FORTNITE.exe") == true
-    assert is_game_process("msedge.exe") == false
+    assert check_is_game_process_zero_alloc("FORTNITE.exe") == true
+    assert check_is_game_process_zero_alloc("msedge.exe") == false
+    assert check_is_game_process_zero_alloc("StartMenuExperienceHost.exe") == false
     assert is_fullscreen(0, 0, 1920, 1080, 0, 0, 1920, 1080, 2) == true
     assert is_fullscreen(0, 0, 0, 0, 0, 0, 0, 0, 2) == false
     assert is_fullscreen(10, 10, 1900, 1060, 0, 0, 1920, 1080, 2) == false

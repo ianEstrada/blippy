@@ -43,10 +43,28 @@ static volatile LONG g_target_short = 0;
 static INIT_ONCE g_qpc_once = INIT_ONCE_STATIC_INIT;
 static LARGE_INTEGER g_qpf;
 static LARGE_INTEGER g_t0;
+static uint64_t g_t0_hns = 0;
 static double g_hns_per_tick = 0.0;
-static SRWLOCK g_time_lock = SRWLOCK_INIT;
-static HANDLE g_timer = NULL;
-static volatile LONG g_timer_busy = 0;
+static volatile LONG64 g_timer_fls = -1; // -1 = unallocated, >= 0 = valid FLS index
+
+static void WINAPI fls_timer_dtor(PVOID p) {
+    if (p) {
+        CloseHandle((HANDLE)p);
+    }
+}
+
+static DWORD get_or_alloc_timer_fls(void) {
+    LONG64 idx = InterlockedCompareExchange64(&g_timer_fls, 0, 0);
+    if (idx >= 0) return (DWORD)idx;
+    DWORD fresh = FlsAlloc(fls_timer_dtor);
+    if (fresh == FLS_OUT_OF_INDEXES) return FLS_OUT_OF_INDEXES;
+    LONG64 prev = InterlockedCompareExchange64(&g_timer_fls, (LONG64)fresh, -1);
+    if (prev >= 0) {
+        FlsFree(fresh);
+        return (DWORD)prev;
+    }
+    return fresh;
+}
 
 static BOOL CALLBACK init_qpc_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once;
@@ -59,6 +77,13 @@ static BOOL CALLBACK init_qpc_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         return FALSE;
     }
     g_hns_per_tick = 10000000.0 / (double)g_qpf.QuadPart;
+    if (g_t0.QuadPart > 0) {
+        uint64_t qpf = (uint64_t)g_qpf.QuadPart;
+        uint64_t t0 = (uint64_t)g_t0.QuadPart;
+        g_t0_hns = (t0 / qpf) * 10000000ULL + ((t0 % qpf) * 10000000ULL) / qpf;
+    } else {
+        g_t0_hns = 0;
+    }
     return TRUE;
 }
 
@@ -73,56 +98,53 @@ int64_t win_now_100ns(void) {
     return (int64_t)((double)(now.QuadPart - g_t0.QuadPart) * g_hns_per_tick);
 }
 
+// Converts an absolute QPC-based 100-ns timestamp (e.g. IAudioCaptureClient pu64QPCPosition)
+// into the same session origin as win_now_100ns(). Returns 0 if abs_hns == 0 or clock uninitialized.
+int64_t win_abs_to_session_100ns(uint64_t abs_hns) {
+    if (abs_hns == 0) return 0;
+    if (!InitOnceExecuteOnce(&g_qpc_once, init_qpc_cb, NULL, NULL)) {
+        return 0;
+    }
+    if (abs_hns >= g_t0_hns) {
+        uint64_t d = abs_hns - g_t0_hns;
+        return (d > (uint64_t)INT64_MAX) ? INT64_MAX : (int64_t)d;
+    }
+    uint64_t d = g_t0_hns - abs_hns;
+    return (d > (uint64_t)INT64_MAX) ? INT64_MIN : -(int64_t)d;
+}
+
 // Call after worker threads using win_sleep_100ns() have exited.
-// Claims g_timer_busy via InterlockedCompareExchange so sleepers cannot race CloseHandle().
+// FlsFree invokes fls_timer_dtor() for every thread that allocated a timer handle.
 void win_time_shutdown(void) {
-    if (InterlockedCompareExchange(&g_timer_busy, 1, 0) != 0) {
-        return;
+    LONG64 idx = InterlockedExchange64(&g_timer_fls, -1);
+    if (idx >= 0) {
+        FlsFree((DWORD)idx);
     }
-    AcquireSRWLockExclusive(&g_time_lock);
-    if (g_timer) {
-        CloseHandle(g_timer);
-        g_timer = NULL;
-    }
-    ReleaseSRWLockExclusive(&g_time_lock);
-    InterlockedExchange(&g_timer_busy, 0);
 }
 
 void win_sleep_100ns(int64_t hns) {
     if (hns <= 0) return;
     HANDLE timer = NULL;
-    int owns_temp = 0;
-    if (InterlockedCompareExchange(&g_timer_busy, 1, 0) == 0) {
-        AcquireSRWLockExclusive(&g_time_lock);
-        if (!g_timer) {
-            g_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-            if (!g_timer) g_timer = CreateWaitableTimerW(NULL, FALSE, NULL);
-        }
-        timer = g_timer;
-        ReleaseSRWLockExclusive(&g_time_lock);
+    DWORD fls = get_or_alloc_timer_fls();
+    if (fls != FLS_OUT_OF_INDEXES) {
+        timer = (HANDLE)FlsGetValue(fls);
         if (!timer) {
-            InterlockedExchange(&g_timer_busy, 0);
+            timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+            if (!timer) timer = CreateWaitableTimerW(NULL, FALSE, NULL);
+            if (timer && !FlsSetValue(fls, (PVOID)timer)) {
+                CloseHandle(timer);
+                timer = NULL;
+            }
         }
-    } else {
-        timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-        if (!timer) timer = CreateWaitableTimerW(NULL, FALSE, NULL);
-        owns_temp = 1;
     }
 
     if (timer) {
         LARGE_INTEGER due;
         due.QuadPart = -hns;
-        int waited = 0;
         if (SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
             WaitForSingleObject(timer, INFINITE);
-            waited = 1;
+            return;
         }
-        if (owns_temp) {
-            CloseHandle(timer);
-        } else {
-            InterlockedExchange(&g_timer_busy, 0);
-        }
-        if (waited) return;
     }
     DWORD ms = (DWORD)(hns / 10000);
     Sleep(ms > 0 ? ms : 1);

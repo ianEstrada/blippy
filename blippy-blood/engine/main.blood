@@ -46,10 +46,22 @@ extern service WinHost {
     fn wasapi_stop() = "win_wasapi_stop"
     fn wasapi_drain_at(mut out_pcm: [i16], dst_offset_elems: u32, max_frames: u32) -> u32 = "win_wasapi_drain_at"
     fn wasapi_drain_bytes_at(mut dst_bytes: [u8], dst_off_bytes: u64, max_frames: u32, mut out_all_zero: i32) -> u32 = "win_wasapi_drain_bytes_at"
+    fn wasapi_last_qpc_hns(ch: i32) -> i64 = "win_wasapi_last_qpc_hns"
+    fn abs_to_session_100ns(abs_hns: u64) -> i64 = "win_abs_to_session_100ns"
+    fn nvenc_encode_into(
+        session: u64, d3d11_tex: u64, pts_100ns: i64, force_idr: i32,
+        mut dst: [u8],
+        mut out_len: u32, mut out_pts: i64, mut out_is_idr: i32
+    ) -> i32 = "win_nvenc_encode_into"
+    fn nvenc_take_overflow(mut dst: [u8], expected_len: u32) -> i32 = "win_nvenc_take_overflow"
     fn copy_from_ptr(src_ptr: u64, mut dst: [u8], len: u32) -> i32 = "win_copy_from_ptr"
     fn read_file_utf8(path_utf8: [u8], mut dst: [u8], mut out_len: u32) -> i32 = "win_read_file_utf8"
     fn local_stamp(mut dst: [u8], mut out_len: u32) -> i32 = "win_local_stamp"
     fn read_seq_header(nvenc_session: u64, mut dst: [u8], mut out_len: u32) -> i32 = "win_read_seq_header"
+}
+
+shareable extern service WinSaveHost {
+    fn set_current_thread_bg_eco() -> i32 = "win_set_current_thread_bg_eco"
     fn extract_sps_pps(
         annexb: [u8],
         mut sps_out: [u8], mut sps_len: u32,
@@ -63,15 +75,6 @@ extern service WinHost {
 }
 
 extern service WinMf {
-    fn aac_open(sample_rate: u32, channels: u32, bitrate_bps: u32, mut out_handle: u64) -> i32 = "win_mf_aac_open"
-    fn aac_push(handle: u64, pcm: [i16], pts_100ns: i64) -> i32 = "win_mf_aac_push"
-    fn aac_push_bytes(handle: u64, pcm_bytes: [u8], pts_100ns: i64) -> i32 = "win_mf_aac_push_bytes"
-    fn aac_finish(handle: u64) -> i32 = "win_mf_aac_finish"
-    fn aac_data_len(handle: u64) -> u64 = "win_mf_aac_data_len"
-    fn aac_count(handle: u64) -> u64 = "win_mf_aac_count"
-    fn aac_copy_data(handle: u64, mut dst: [u8]) -> i32 = "win_mf_aac_copy_data"
-    fn aac_copy_meta(handle: u64, mut dst_offsets: [u64], mut dst_lengths: [u64]) -> i32 = "win_mf_aac_copy_meta"
-    fn aac_close(handle: u64) = "win_mf_aac_close"
     fn h264_open(
         d3d11_dev_ptr: u64, width: u32, height: u32, fps: u32, bitrate_bps: u32,
         mut out_handle: u64, mut out_is_hw: i32
@@ -82,6 +85,18 @@ extern service WinMf {
     ) -> i32 = "win_mf_h264_encode"
     fn h264_read_seq_header(handle: u64, mut dst: [u8], mut out_len: u32) -> i32 = "win_mf_h264_read_seq_header"
     fn h264_close(handle: u64) = "win_mf_h264_close"
+}
+
+shareable extern service WinSaveMf {
+    fn aac_open(sample_rate: u32, channels: u32, bitrate_bps: u32, mut out_handle: u64) -> i32 = "win_mf_aac_open"
+    fn aac_push(handle: u64, pcm: [i16], pts_100ns: i64) -> i32 = "win_mf_aac_push"
+    fn aac_push_bytes(handle: u64, pcm_bytes: [u8], pts_100ns: i64) -> i32 = "win_mf_aac_push_bytes"
+    fn aac_finish(handle: u64) -> i32 = "win_mf_aac_finish"
+    fn aac_data_len(handle: u64) -> u64 = "win_mf_aac_data_len"
+    fn aac_count(handle: u64) -> u64 = "win_mf_aac_count"
+    fn aac_copy_data(handle: u64, mut dst: [u8]) -> i32 = "win_mf_aac_copy_data"
+    fn aac_copy_meta(handle: u64, mut dst_offsets: [u64], mut dst_lengths: [u64]) -> i32 = "win_mf_aac_copy_meta"
+    fn aac_close(handle: u64) = "win_mf_aac_close"
 }
 
 extern service Nvenc {
@@ -177,9 +192,21 @@ priv fn drain_audio_to_pcm(
         accum_frames += got
         if accum_frames >= PCM_CHUNK_FRAMES {
             let chunk_pts = audio_origin_hns + (audio_frames_emitted.to_i64() * HNS_PER_SEC) / AUDIO_RATE.to_i64()
-            // Resync timeline after prolonged silence or WASAPI ring overflow so audio never falls behind keep_hns.
-            if now_hns - chunk_pts > 2500000i64 {
-                audio_origin_hns = now_hns - PCM_CHUNK_HNS
+            // Resync timeline after prolonged silence or WASAPI ring overflow using real WASAPI QPC position.
+            if now_hns - chunk_pts > 1000000i64 {
+                let qpc_abs = WinHost.wasapi_last_qpc_hns(0i32)
+                if qpc_abs <= 0i64 {
+                    qpc_abs = WinHost.wasapi_last_qpc_hns(1i32)
+                }
+                let anchored: i64 = now_hns - PCM_CHUNK_HNS
+                if qpc_abs > 0i64 {
+                    let qpc_session = WinHost.abs_to_session_100ns(qpc_abs.to_u64())
+                    let cand = qpc_session - PCM_CHUNK_HNS
+                    if cand > chunk_pts && now_hns - cand <= 1000000i64 && qpc_session <= now_hns + 500000i64 {
+                        anchored = cand
+                    }
+                }
+                audio_origin_hns = anchored
                 audio_frames_emitted = 0u64
                 chunk_pts = audio_origin_hns
             }
@@ -203,25 +230,49 @@ priv fn maybe_shrink_ring(mut r: blippy_core.VideoRing, min_cap: u64) {
     }
 }
 
-priv fn encode_pcm_ring_to_aac(
-    pcm_ring: blippy_core.VideoRing,
+priv struct SaveSnapshot {
+    width: u32
+    height: u32
+    fps: u32
+    end_now_hns: i64
+    base_pts: i64
+    prev_pts: i64
+    sps: Vec<u8>
+    pps: Vec<u8>
+    v_data: Vec<u8>
+    v_offsets: Vec<u64>
+    v_lengths: Vec<u64>
+    v_pts: Vec<i64>
+    v_flags: Vec<u8>
+    pcm_data: Vec<u8>
+    pcm_offsets: Vec<u64>
+    pcm_lengths: Vec<u64>
+    pcm_pts: Vec<i64>
+    out_path: str
+}
+
+priv fn encode_pcm_snapshot_to_aac(
+    pcm_data: [u8],
+    pcm_offsets: [u64],
+    pcm_lengths: [u64],
+    pcm_pts: [i64],
     base_pts: i64,
     mut a_data: Vec<u8>,
     mut a_offsets: Vec<u64>,
     mut a_lengths: Vec<u64>
-) -> bool needs { WinMf } {
+) -> bool needs { WinSaveMf } {
     a_data = Vec.new()
     a_offsets = Vec.new()
     a_lengths = Vec.new()
-    let n = pcm_ring.meta.len()
+    let n = pcm_lengths.len()
     if n == 0u64 {
         return true
     }
     let aac_h: u64 = 0u64
-    if WinMf.aac_open(AUDIO_RATE, 2u32, AUDIO_BITRATE_BPS, mut aac_h) != 0i32 || aac_h == 0u64 {
+    if WinSaveMf.aac_open(AUDIO_RATE, 2u32, AUDIO_BITRATE_BPS, mut aac_h) != 0i32 || aac_h == 0u64 {
         return false
     }
-    defer WinMf.aac_close(aac_h)
+    defer WinSaveMf.aac_close(aac_h)
 
     let zero_bytes: Vec<u8> = Vec.filled(PCM_CHUNK_BYTES, 0u8)
     let next_pts: i64 = 0i64
@@ -229,23 +280,25 @@ priv fn encode_pcm_ring_to_aac(
 
     loop (i: u64 = 0u64) {
         if i >= n { break }
-        let .Some(m) = pcm_ring.meta.get(i) else { break }
-        if m.pts < base_pts {
+        let m_pts = pcm_pts[i]
+        if m_pts < base_pts {
             continue(i + 1u64)
         }
-        let target_rel: i64 = m.pts - base_pts
+        let target_rel: i64 = m_pts - base_pts
         while target_rel - next_pts >= PCM_CHUNK_HNS {
-            if WinMf.aac_push_bytes(aac_h, zero_bytes, next_pts) != 0i32 {
+            if WinSaveMf.aac_push_bytes(aac_h, zero_bytes, next_pts) != 0i32 {
                 return false
             }
             next_pts += PCM_CHUNK_HNS
             pushed += 1u64
         }
-        let rc = if m.len > 0u64 {
-            let chunk = pcm_ring.buf.view_range(m.offset, m.offset + m.len)
-            WinMf.aac_push_bytes(aac_h, chunk, next_pts)
+        let m_len = pcm_lengths[i]
+        let rc = if m_len > 0u64 {
+            let m_off = pcm_offsets[i]
+            let chunk = pcm_data[m_off..m_off + m_len]
+            WinSaveMf.aac_push_bytes(aac_h, chunk, next_pts)
         } else {
-            WinMf.aac_push_bytes(aac_h, zero_bytes, next_pts)
+            WinSaveMf.aac_push_bytes(aac_h, zero_bytes, next_pts)
         }
         if rc != 0i32 {
             return false
@@ -257,21 +310,21 @@ priv fn encode_pcm_ring_to_aac(
     if pushed == 0u64 {
         return true
     }
-    if WinMf.aac_finish(aac_h) != 0i32 {
+    if WinSaveMf.aac_finish(aac_h) != 0i32 {
         return false
     }
-    let dlen = WinMf.aac_data_len(aac_h)
-    let acount = WinMf.aac_count(aac_h)
+    let dlen = WinSaveMf.aac_data_len(aac_h)
+    let acount = WinSaveMf.aac_count(aac_h)
     if dlen == 0u64 || acount == 0u64 {
         return true
     }
     let tmp_data: Vec<u8> = Vec.filled(dlen, 0u8)
     let tmp_off: Vec<u64> = Vec.filled(acount, 0u64)
     let tmp_len: Vec<u64> = Vec.filled(acount, 0u64)
-    if WinMf.aac_copy_data(aac_h, mut tmp_data) != 0i32 {
+    if WinSaveMf.aac_copy_data(aac_h, mut tmp_data) != 0i32 {
         return false
     }
-    if WinMf.aac_copy_meta(aac_h, mut tmp_off, mut tmp_len) != 0i32 {
+    if WinSaveMf.aac_copy_meta(aac_h, mut tmp_off, mut tmp_len) != 0i32 {
         return false
     }
     a_data = move tmp_data
@@ -280,9 +333,9 @@ priv fn encode_pcm_ring_to_aac(
     true
 }
 
-// Zero-duplication streaming MP4 save: writes ftyp+mdat header (40-48 B), streams
-// each Annex-B packet as AVCC straight from video_ring, writes AAC, then moov (~KB).
-priv fn save_ring_to_mp4(
+// Extracts SPS/PPS synchronously on the capture thread (never touching enc_handle on a worker)
+// and snapshots live video/PCM ring bytes so MP4 muxing/AAC encode can run off-thread.
+priv fn prepare_save_snapshot(
     enc_kind: i32,
     enc_handle: u64,
     width: u32,
@@ -290,17 +343,18 @@ priv fn save_ring_to_mp4(
     fps: u32,
     end_now_hns: i64,
     video_ring: blippy_core.VideoRing,
-    qoa_ring: blippy_core.VideoRing,
+    pcm_ring: blippy_core.VideoRing,
     out_path: str
-) -> u8 needs { WinHost, WinMf } {
+) -> Result<SaveSnapshot, u8> needs { WinHost, WinMf, WinSaveHost } {
     if width == 0u32 || height == 0u32 {
-        return 10u8
+        return .Err(10u8)
     }
     let vn = video_ring.meta.len()
     if vn == 0u64 || video_ring.live_bytes == 0u64 {
-        return 10u8
+        return .Err(10u8)
     }
 
+    let v_buf = std.bytes.Bytes.with_capacity(video_ring.live_bytes)
     let v_offsets: Vec<u64> = Vec.with_capacity(vn)
     let v_lengths: Vec<u64> = Vec.with_capacity(vn)
     let v_pts: Vec<i64> = Vec.with_capacity(vn)
@@ -330,14 +384,16 @@ priv fn save_ring_to_mp4(
         let rel = m.pts - base_pts
         let mono = if v_pts.is_empty() { 0i64 } else if rel < prev_pts { prev_pts } else { rel }
         prev_pts = mono
-        v_offsets.push(m.offset)
+        let snap_off = v_buf.len()
+        v_buf.push_bytes(video_ring.buf.view_range(m.offset, m.offset + m.len))
+        v_offsets.push(snap_off)
         v_lengths.push(m.len)
         v_pts.push(mono)
         v_flags.push(if m.key { 1u8 } else { 0u8 })
         continue(i + 1u64)
     }
     if v_offsets.is_empty() {
-        return 11u8
+        return .Err(11u8)
     }
 
     let sps_buf: Vec<u8> = Vec.filled(256u64, 0u8)
@@ -356,7 +412,7 @@ priv fn save_ring_to_mp4(
         }
         if seq_rc == 0i32 && seq_len > 0u32 && seq_len.to_u64() <= seq_buf.len() {
             let seq_slice = seq_buf[0..seq_len.to_u64()]
-            if WinHost.extract_sps_pps(seq_slice, mut sps_buf, mut sps_len, mut pps_buf, mut pps_len) == 0i32
+            if WinSaveHost.extract_sps_pps(seq_slice, mut sps_buf, mut sps_len, mut pps_buf, mut pps_len) == 0i32
                 && sps_len >= 4u32 && sps_len.to_u64() <= sps_buf.len()
                 && pps_len >= 1u32 && pps_len.to_u64() <= pps_buf.len() {
                 have_sps_pps = true
@@ -365,29 +421,82 @@ priv fn save_ring_to_mp4(
     }
     if !have_sps_pps && first_kf_len > 0u64 {
         let kf = video_ring.buf.view_range(first_kf_off, first_kf_off + first_kf_len)
-        if WinHost.extract_sps_pps(kf, mut sps_buf, mut sps_len, mut pps_buf, mut pps_len) == 0i32
+        if WinSaveHost.extract_sps_pps(kf, mut sps_buf, mut sps_len, mut pps_buf, mut pps_len) == 0i32
             && sps_len >= 4u32 && sps_len.to_u64() <= sps_buf.len()
             && pps_len >= 1u32 && pps_len.to_u64() <= pps_buf.len() {
             have_sps_pps = true
         }
     }
     if !have_sps_pps {
-        return 12u8
+        return .Err(12u8)
     }
 
-    let sps = sps_buf[0..sps_len.to_u64()]
-    let pps = pps_buf[0..pps_len.to_u64()]
+    let sps = sps_buf[0..sps_len.to_u64()].to_vec()
+    let pps = pps_buf[0..pps_len.to_u64()].to_vec()
 
+    let pn = pcm_ring.meta.len()
+    let pcm_buf = std.bytes.Bytes.with_capacity(pcm_ring.live_bytes)
+    let pcm_offsets: Vec<u64> = Vec.with_capacity(pn)
+    let pcm_lengths: Vec<u64> = Vec.with_capacity(pn)
+    let pcm_pts: Vec<i64> = Vec.with_capacity(pn)
+    loop (j: u64 = 0u64) {
+        if j >= pn { break }
+        let .Some(pm) = pcm_ring.meta.get(j) else { break }
+        if pm.pts < base_pts {
+            continue(j + 1u64)
+        }
+        let poff = if pm.len > 0u64 {
+            let off = pcm_buf.len()
+            pcm_buf.push_bytes(pcm_ring.buf.view_range(pm.offset, pm.offset + pm.len))
+            off
+        } else {
+            0u64
+        }
+        pcm_offsets.push(poff)
+        pcm_lengths.push(pm.len)
+        pcm_pts.push(pm.pts)
+        continue(j + 1u64)
+    }
+
+    .Ok(SaveSnapshot {
+        width: width
+        height: height
+        fps: fps
+        end_now_hns: end_now_hns
+        base_pts: base_pts
+        prev_pts: prev_pts
+        sps: move sps
+        pps: move pps
+        v_data: std.bytes.Bytes.into_vec(move v_buf)
+        v_offsets: move v_offsets
+        v_lengths: move v_lengths
+        v_pts: move v_pts
+        v_flags: move v_flags
+        pcm_data: std.bytes.Bytes.into_vec(move pcm_buf)
+        pcm_offsets: move pcm_offsets
+        pcm_lengths: move pcm_lengths
+        pcm_pts: move pcm_pts
+        out_path: out_path.clone()
+    })
+}
+
+// Streams ftyp+mdat header, Annex-B -> AVCC video packets, AAC frames, then moov from an owned snapshot.
+priv fn save_snapshot_to_mp4(move snap: SaveSnapshot, is_bg: bool) -> u8 needs { WinSaveHost, WinSaveMf } {
+    if is_bg {
+        let _ = WinSaveHost.set_current_thread_bg_eco()
+    }
     let a_data: Vec<u8> = Vec.new()
     let a_offsets: Vec<u64> = Vec.new()
     let a_lengths: Vec<u64> = Vec.new()
-    if !encode_pcm_ring_to_aac(qoa_ring, base_pts, mut a_data, mut a_offsets, mut a_lengths) {
+    if !encode_pcm_snapshot_to_aac(
+        snap.pcm_data, snap.pcm_offsets, snap.pcm_lengths, snap.pcm_pts,
+        snap.base_pts, mut a_data, mut a_offsets, mut a_lengths
+    ) {
         return 16u8
     }
 
-    let v_data = video_ring.buf.view_of()
-    let frame_dur: i64 = HNS_PER_SEC / fps.to_i64()
-    let tail_span: i64 = end_now_hns - (base_pts + prev_pts)
+    let frame_dur: i64 = HNS_PER_SEC / snap.fps.to_i64()
+    let tail_span: i64 = snap.end_now_hns - (snap.base_pts + snap.prev_pts)
     let last_dur: i64 = if tail_span > frame_dur {
         if tail_span > HNS_PER_SEC * 2i64 { HNS_PER_SEC * 2i64 } else { tail_span }
     } else {
@@ -395,8 +504,8 @@ priv fn save_ring_to_mp4(
     }
 
     let (total_sz, prefix, moov) = blippy_mp4_mux.mp4_stream_parts(
-        width, height, sps, pps,
-        v_data, v_offsets, v_lengths, v_pts, v_flags, last_dur,
+        snap.width, snap.height, snap.sps, snap.pps,
+        snap.v_data, snap.v_offsets, snap.v_lengths, snap.v_pts, snap.v_flags, last_dur,
         a_data, a_offsets, a_lengths, AUDIO_RATE, 2u16
     )
     if total_sz <= 0i64 {
@@ -404,20 +513,20 @@ priv fn save_ring_to_mp4(
     }
 
     let fh: u64 = 0u64
-    let path_bytes = std.bytes.of_str(out_path)
-    if WinHost.file_open_tmp(path_bytes, mut fh) != 0i32 || fh == 0u64 {
+    let path_bytes = std.bytes.of_str(snap.out_path)
+    if WinSaveHost.file_open_tmp(path_bytes, mut fh) != 0i32 || fh == 0u64 {
         return 15u8
     }
 
-    if WinHost.file_write(fh, prefix) != 0i32 {
-        WinHost.file_abort(fh)
+    if WinSaveHost.file_write(fh, prefix) != 0i32 {
+        WinSaveHost.file_abort(fh)
         return 15u8
     }
-    let vc = v_offsets.len()
+    let vc = snap.v_offsets.len()
     loop (i: u64 = 0u64) {
         if i >= vc { break }
-        if WinHost.file_write_annexb_avcc(fh, v_data, v_offsets[i], v_lengths[i]) != 0i32 {
-            WinHost.file_abort(fh)
+        if WinSaveHost.file_write_annexb_avcc(fh, snap.v_data, snap.v_offsets[i], snap.v_lengths[i]) != 0i32 {
+            WinSaveHost.file_abort(fh)
             return 14u8
         }
         continue(i + 1u64)
@@ -427,20 +536,37 @@ priv fn save_ring_to_mp4(
         if j >= ac { break }
         let ao = a_offsets[j]
         let al = a_lengths[j]
-        if WinHost.file_write(fh, a_data[ao..ao + al]) != 0i32 {
-            WinHost.file_abort(fh)
+        if WinSaveHost.file_write(fh, a_data[ao..ao + al]) != 0i32 {
+            WinSaveHost.file_abort(fh)
             return 15u8
         }
         continue(j + 1u64)
     }
-    if WinHost.file_write(fh, moov) != 0i32 {
-        WinHost.file_abort(fh)
+    if WinSaveHost.file_write(fh, moov) != 0i32 {
+        WinSaveHost.file_abort(fh)
         return 15u8
     }
-    if WinHost.file_commit(fh) != 0i32 {
+    if WinSaveHost.file_commit(fh) != 0i32 {
         return 15u8
     }
     0u8
+}
+
+priv fn save_ring_to_mp4(
+    enc_kind: i32,
+    enc_handle: u64,
+    width: u32,
+    height: u32,
+    fps: u32,
+    end_now_hns: i64,
+    video_ring: blippy_core.VideoRing,
+    pcm_ring: blippy_core.VideoRing,
+    out_path: str
+) -> u8 needs { WinHost, WinMf, WinSaveHost, WinSaveMf } {
+    match prepare_save_snapshot(enc_kind, enc_handle, width, height, fps, end_now_hns, video_ring, pcm_ring, out_path) {
+        .Ok(snap) => save_snapshot_to_mp4(move snap, false)
+        .Err(rc) => rc
+    }
 }
 
 priv fn close_encoder(enc_kind: i32, enc_handle: u64) needs { Nvenc, WinMf } {
@@ -471,7 +597,7 @@ priv fn run_capture_session(
     mut pcm_ring: blippy_core.VideoRing,
     mut pcm_buf: [u8],
     mut pkt_buf: Vec<u8>
-) -> u8 needs { WinHost, Nvenc, WinMf } {
+) -> u8 needs { WinHost, Nvenc, WinMf, WinSaveHost, WinSaveMf, std.tasks.Tasks } {
     WinHost.dxgi_set_target_short(blippy_core.sanitize_resolution(target_res))
     let w: u32 = 0u32
     let h: u32 = 0u32
@@ -539,147 +665,225 @@ priv fn run_capture_session(
     let audio_frames_emitted: u64 = 0u64
 
     WinHost.dxgi_trim()
-    WinHost.trim_working_set()
 
-    while !stop_flag {
-        let now = WinHost.now_100ns()
-        if stop_at != 0i64 && now >= stop_at {
-            break
-        }
-
-        if now >= next_ui_poll {
-            let save_req = false
-            if child_mode {
-                let flags: u32 = 0u32
-                let _ = WinHost.rec_child_poll(mut flags)
-                if (flags & REC_FLAG_STOP) != 0u32 {
-                    stop_flag = true
+    let session_rc: u8 = 0u8
+    let save_ch = std.sync.Channel.new<SaveSnapshot>(1u64)
+    defer std.sync.Channel.release<SaveSnapshot>(move save_ch)
+    scope {
+            let save_slot: Vec<std.tasks.Task<u8, std.tasks.NoError>> = Vec.new_linear()
+            while !stop_flag {
+                let now = WinHost.now_100ns()
+                if stop_at != 0i64 && now >= stop_at {
                     break
                 }
-                if (flags & REC_FLAG_SAVE) != 0u32 {
-                    save_req = true
-                }
-            } else {
-                WinHost.wait_events(0u32)
-                if WinHost.should_quit() != 0i32 {
-                    stop_flag = true
-                    break
-                }
-                if WinHost.take_save_request() != 0i32 {
-                    save_req = true
-                }
-            }
-            if save_req && !save_path.is_empty() {
-                drain_audio_to_pcm(
-                    mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
-                    mut chunk_nonzero, mut pcm_ring, audio_keep_hns, now
-                )
-                let save_rc = if save_on_end {
-                    save_ring_to_mp4(enc_kind, enc_handle, w, h, fps, now, video_ring, pcm_ring, save_path)
-                } else {
-                    let out_file = unique_clip_path(save_path)
-                    save_ring_to_mp4(enc_kind, enc_handle, w, h, fps, now, video_ring, pcm_ring, out_file)
-                }
-                WinHost.dxgi_trim()
-                WinHost.trim_working_set()
-                if save_rc != 0u8 && save_on_end {
-                    return save_rc
-                }
-            }
-            next_ui_poll = now + UI_POLL_HNS
-        }
 
-        if now >= next_frame {
-            let pr = WinHost.dxgi_poll()
-            if pr == -6i32 {
-                return 6u8
-            }
-            if pr < 0i32 {
-                return 1u8
-            }
-            let dirty = WinHost.dxgi_take_dirty() != 0i32
-            if dirty {
-                last_dirty_at = now
-            }
-            if blippy_core.should_encode_frame(dirty, now - last_enc, heartbeat) {
-                let force_idr: i32 = if now - last_key >= KEY_EVERY_HNS { 1i32 } else { 0i32 }
-                let out_ptr: u64 = 0u64
-                let out_len: u32 = 0u32
-                let out_pts: i64 = 0i64
-                let out_idr: i32 = 0i32
-                let tex_ptr = WinHost.dxgi_tex_ptr()
-                let enc_rc = if enc_kind == ENC_MF {
-                    WinMf.h264_encode(
-                        enc_handle, tex_ptr, now, force_idr,
-                        mut out_ptr, mut out_len, mut out_pts, mut out_idr
-                    )
-                } else {
-                    Nvenc.encode(
-                        enc_handle, tex_ptr, now, force_idr,
-                        mut out_ptr, mut out_len, mut out_pts, mut out_idr
-                    )
-                }
-                if enc_rc == 0i32 {
-                    enc_fails = 0u32
-                    if out_len > 0u32 && out_ptr != 0u64 {
-                        let plen = out_len.to_u64()
-                        if plen > pkt_buf.len() {
-                            pkt_buf = Vec.filled(plen, 0u8)
+                if now >= next_ui_poll {
+                    let save_req = false
+                    if child_mode {
+                        let flags: u32 = 0u32
+                        let _ = WinHost.rec_child_poll(mut flags)
+                        if (flags & REC_FLAG_STOP) != 0u32 {
+                            stop_flag = true
+                            break
                         }
-                        if WinHost.copy_from_ptr(out_ptr, mut pkt_buf, out_len) == 0i32 {
-                            let is_key = out_idr != 0i32
-                            let pkt_slice = pkt_buf[0..plen]
-                            blippy_core.push_packet(mut video_ring, pkt_slice, out_pts, is_key)
-                            blippy_core.trim_before(mut video_ring, out_pts - keep_hns)
-                            last_enc = now
-                            if is_key {
-                                last_key = now
+                        if (flags & REC_FLAG_SAVE) != 0u32 {
+                            save_req = true
+                        }
+                    } else {
+                        WinHost.wait_events(0u32)
+                        if WinHost.should_quit() != 0i32 {
+                            stop_flag = true
+                            break
+                        }
+                        if WinHost.take_save_request() != 0i32 {
+                            save_req = true
+                        }
+                    }
+                    if save_req && !save_path.is_empty() {
+                        drain_audio_to_pcm(
+                            mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
+                            mut chunk_nonzero, mut pcm_ring, audio_keep_hns, now
+                        )
+                        if save_on_end {
+                            let save_rc = save_ring_to_mp4(enc_kind, enc_handle, w, h, fps, now, video_ring, pcm_ring, save_path)
+                            WinHost.dxgi_trim()
+                            if save_rc != 0u8 {
+                                session_rc = save_rc
+                                break
+                            }
+                        } else {
+                            let busy = false
+                            if !Vec.is_empty_linear(save_slot) {
+                                match (try Vec.pop_linear(mut save_slot)) {
+                                    .Ok(prev) => {
+                                        if prev.is_finished() {
+                                            let _ = prev.join_ok()
+                                        } else {
+                                            Vec.push_linear(mut save_slot, move prev)
+                                            busy = true
+                                        }
+                                    }
+                                    .Err(_) => {}
+                                }
+                            }
+                            if !busy {
+                                let out_file = unique_clip_path(save_path)
+                                match prepare_save_snapshot(enc_kind, enc_handle, w, h, fps, now, video_ring, pcm_ring, out_file) {
+                                    .Ok(snap) => {
+                                        if save_ch.try_send(move snap) is .Ok(_) {
+                                            Vec.push_linear(mut save_slot, fork {
+                                                match (try save_ch.recv()) {
+                                                    .Ok(s) => save_snapshot_to_mp4(move s, true)
+                                                    .Err(_) => 0u8
+                                                }
+                                            })
+                                        }
+                                    }
+                                    .Err(_) => {}
+                                }
+                                WinHost.dxgi_trim()
                             }
                         }
-                        if plen <= PKT_BUF_BASE && pkt_buf.len() > PKT_BUF_BASE * 4u64 {
-                            pkt_buf = Vec.filled(PKT_BUF_BASE, 0u8)
+                    }
+                    next_ui_poll = now + UI_POLL_HNS
+                }
+
+                if now >= next_frame {
+                    let pr = WinHost.dxgi_poll()
+                    if pr == -6i32 {
+                        session_rc = 6u8
+                        break
+                    }
+                    if pr < 0i32 {
+                        session_rc = 1u8
+                        break
+                    }
+                    let dirty = WinHost.dxgi_take_dirty() != 0i32
+                    if dirty {
+                        last_dirty_at = now
+                    }
+                    if blippy_core.should_encode_frame(dirty, now - last_enc, heartbeat) {
+                        let force_idr: i32 = if now - last_key >= KEY_EVERY_HNS { 1i32 } else { 0i32 }
+                        let out_ptr: u64 = 0u64
+                        let out_len: u32 = 0u32
+                        let out_pts: i64 = 0i64
+                        let out_idr: i32 = 0i32
+                        let tex_ptr = WinHost.dxgi_tex_ptr()
+                        if enc_kind == ENC_MF {
+                            let enc_rc = WinMf.h264_encode(
+                                enc_handle, tex_ptr, now, force_idr,
+                                mut out_ptr, mut out_len, mut out_pts, mut out_idr
+                            )
+                            if enc_rc == 0i32 {
+                                enc_fails = 0u32
+                                if out_len > 0u32 && out_ptr != 0u64 {
+                                    let plen = out_len.to_u64()
+                                    if plen > pkt_buf.len() {
+                                        pkt_buf = Vec.filled(plen, 0u8)
+                                    }
+                                    if WinHost.copy_from_ptr(out_ptr, mut pkt_buf, out_len) == 0i32 {
+                                        let is_key = out_idr != 0i32
+                                        let pkt_slice = pkt_buf[0..plen]
+                                        blippy_core.push_packet(mut video_ring, pkt_slice, out_pts, is_key)
+                                        blippy_core.trim_before(mut video_ring, out_pts - keep_hns)
+                                        last_enc = now
+                                        if is_key {
+                                            last_key = now
+                                        }
+                                    }
+                                    if plen <= PKT_BUF_BASE && pkt_buf.len() > PKT_BUF_BASE * 4u64 {
+                                        pkt_buf = Vec.filled(PKT_BUF_BASE, 0u8)
+                                    }
+                                }
+                            } else {
+                                enc_fails += 1u32
+                                if enc_fails >= MAX_ENC_FAILS {
+                                    session_rc = 1u8
+                                    break
+                                }
+                            }
+                        } else {
+                            let enc_rc = WinHost.nvenc_encode_into(
+                                enc_handle, tex_ptr, now, force_idr,
+                                mut pkt_buf, mut out_len, mut out_pts, mut out_idr
+                            )
+                            if enc_rc == 0i32 {
+                                enc_fails = 0u32
+                                if out_len > 0u32 {
+                                    let plen = out_len.to_u64()
+                                    let got_pkt = true
+                                    if plen > pkt_buf.len() {
+                                        pkt_buf = Vec.filled(plen, 0u8)
+                                        got_pkt = WinHost.nvenc_take_overflow(mut pkt_buf, out_len) == 0i32
+                                    }
+                                    if got_pkt {
+                                        let is_key = out_idr != 0i32
+                                        let pkt_slice = pkt_buf[0..plen]
+                                        blippy_core.push_packet(mut video_ring, pkt_slice, out_pts, is_key)
+                                        blippy_core.trim_before(mut video_ring, out_pts - keep_hns)
+                                        last_enc = now
+                                        if is_key {
+                                            last_key = now
+                                        }
+                                    }
+                                    if plen <= PKT_BUF_BASE && pkt_buf.len() > PKT_BUF_BASE * 4u64 {
+                                        pkt_buf = Vec.filled(PKT_BUF_BASE, 0u8)
+                                    }
+                                }
+                            } else {
+                                enc_fails += 1u32
+                                if enc_fails >= MAX_ENC_FAILS {
+                                    session_rc = 1u8
+                                    break
+                                }
+                            }
                         }
                     }
-                } else {
-                    enc_fails += 1u32
-                    if enc_fails >= MAX_ENC_FAILS {
-                        return 1u8
+                    let step = if allow_static_backoff && (now - last_dirty_at >= STATIC_IDLE_AFTER_HNS) {
+                        STATIC_POLL_HNS
+                    } else {
+                        frame_dur
+                    }
+                    next_frame += step
+                    if next_frame <= now {
+                        next_frame = now + step
                     }
                 }
-            }
-            let step = if allow_static_backoff && (now - last_dirty_at >= STATIC_IDLE_AFTER_HNS) {
-                STATIC_POLL_HNS
-            } else {
-                frame_dur
-            }
-            next_frame += step
-            if next_frame <= now {
-                next_frame = now + step
-            }
-        }
 
-        if now >= next_audio {
-            drain_audio_to_pcm(
-                mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
-                mut chunk_nonzero, mut pcm_ring, audio_keep_hns, now
-            )
-            next_audio = now + AUDIO_POLL_HNS
-        }
+                if now >= next_audio {
+                    drain_audio_to_pcm(
+                        mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
+                        mut chunk_nonzero, mut pcm_ring, audio_keep_hns, now
+                    )
+                    next_audio = now + AUDIO_POLL_HNS
+                }
 
-        if now >= next_shrink {
-            maybe_shrink_ring(mut video_ring, SHRINK_MIN_CAP)
-            maybe_shrink_ring(mut pcm_ring, PCM_SHRINK_MIN_CAP)
-            next_shrink = now + SHRINK_INTERVAL_HNS
-        }
+                if now >= next_shrink {
+                    maybe_shrink_ring(mut video_ring, SHRINK_MIN_CAP)
+                    maybe_shrink_ring(mut pcm_ring, PCM_SHRINK_MIN_CAP)
+                    next_shrink = now + SHRINK_INTERVAL_HNS
+                }
 
-        let wake_at = if next_ui_poll < next_frame { next_ui_poll } else { next_frame }
-        let left = wake_at - WinHost.now_100ns()
-        if left > 0i64 {
-            // High-resolution waitable timer in both modes (avoids 15.6 ms tick oversleep and busy-spin).
-            WinHost.sleep_100ns(left)
-        }
+                let wake_at = if next_ui_poll < next_frame { next_ui_poll } else { next_frame }
+                if next_audio < wake_at {
+                    wake_at = next_audio
+                }
+                if stop_at != 0i64 && stop_at < wake_at {
+                    wake_at = stop_at
+                }
+                let left = wake_at - WinHost.now_100ns()
+                if left > 0i64 {
+                    // High-resolution waitable timer in both modes (avoids 15.6 ms tick oversleep and busy-spin).
+                    WinHost.sleep_100ns(left)
+                }
+            }
+            // Wait for any in-flight background MP4 save before tearing down the session.
+            Vec.drain_with<std.tasks.Task<u8, std.tasks.NoError>>(move save_slot) { move t => { let _ = t.join_ok() } }
     }
 
+    if session_rc != 0u8 {
+        return session_rc
+    }
     if save_on_end && !save_path.is_empty() {
         let end_now = WinHost.now_100ns()
         drain_audio_to_pcm(
@@ -706,7 +910,7 @@ priv fn run_live_record(
     child_mode: bool,
     force_mf: bool,
     save_path: str
-) -> u8 needs { WinHost, Nvenc, WinMf } {
+) -> u8 needs { WinHost, Nvenc, WinMf, WinSaveHost, WinSaveMf, std.tasks.Tasks } {
     let fps: u32 = if raw_fps == 0u32 { 60u32 } else if raw_fps > 240u32 { 240u32 } else { raw_fps }
     let mbps: u32 = blippy_core.clamp_mbps(raw_mbps)
     let bitrate_bps: u32 = mbps * 1000000u32
@@ -847,7 +1051,7 @@ priv fn apply_hotkey(cfg: blippy_core.FullConfig) needs { WinHost } {
     let _ = WinHost.rebind_hotkey(win_mods, vk)
 }
 
-priv fn run_child_recorder() -> u8 needs { std.sys.Env, WinHost, Nvenc, WinMf } {
+priv fn run_child_recorder() -> u8 needs { std.sys.Env, WinHost, Nvenc, WinMf, WinSaveHost, WinSaveMf, std.tasks.Tasks } {
     if WinHost.rec_child_init() != 0i32 {
         return 7u8
     }
@@ -894,7 +1098,10 @@ pub fn main() -> u8 needs { std.sys.Env } {
 
     provide { WinHost } {
         provide { WinMf } {
-            provide { Nvenc } {
+            provide { WinSaveHost } {
+                provide { WinSaveMf } {
+                    provide { std.tasks.PoolTasks } {
+                        provide { Nvenc } {
                 // Dedicated capture child process: exiting frees 100% of NVIDIA's ~43 MB D3D11 driver commit.
                 if args.len() >= 1u64 && args[0u64] == "--record" {
                     return run_child_recorder()
@@ -1106,6 +1313,9 @@ pub fn main() -> u8 needs { std.sys.Env } {
                     WinHost.wait_events(2000u32)
                 }
                 0u8
+                        }
+                    }
+                }
             }
         }
     }

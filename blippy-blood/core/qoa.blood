@@ -418,6 +418,21 @@ pub fn qoa_decode_chunk(chunk: [u8], mut out_pcm: [i16]) {
     }
 }
 
+@budget(max_heap_allocs: 0)
+priv fn check_qoa_encode_chunk_zero_alloc(
+    lms: [QoaLms; 2],
+    prev_sf: [u64; 2],
+    pcm: [i16],
+    mut out: [u8],
+) -> ([QoaLms; 2], [u64; 2]) {
+    qoa_encode_chunk(lms, prev_sf, pcm, mut out)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_qoa_is_digital_zero_alloc(pcm: [i16]) -> bool {
+    qoa_is_digital_zero(pcm)
+}
+
 test "qoa bytes per minute and LMS roundtrip" {
     assert qoa_bytes_per_min() == 2394352u64
     let l = QoaLms {}
@@ -446,7 +461,7 @@ test "qoa chunk encode/decode stereo sine SNR and silence marker" {
     let lms: [QoaLms; 2] = [QoaLms {}, QoaLms {}]
     let prev_sf: [u64; 2] = [0u64, 0u64]
     let enc: Vec<u8> = Vec.filled(QOA_CHUNK_BYTES, 0u8)
-    let (next_lms, next_sf) = qoa_encode_chunk(lms, prev_sf, pcm, mut enc)
+    let (next_lms, next_sf) = check_qoa_encode_chunk_zero_alloc(lms, prev_sf, pcm, mut enc)
     let _ = (next_lms, next_sf)
 
     let dec: Vec<i16> = Vec.filled(total, 0i16)
@@ -493,10 +508,10 @@ test "qoa chunk encode/decode stereo sine SNR and silence marker" {
 test "qoa digital zero detection is bit-exact" {
     let total = QOA_CHUNK_FRAMES * 2u64
     let pcm: Vec<i16> = Vec.filled(total, 0i16)
-    assert qoa_is_digital_zero(pcm) == true
+    assert check_qoa_is_digital_zero_alloc(pcm) == true
 
     pcm[0u64] = 1i16
-    assert qoa_is_digital_zero(pcm) == false
+    assert check_qoa_is_digital_zero_alloc(pcm) == false
     pcm[0u64] = 0i16
 
     pcm[total - 1u64] = 1i16
