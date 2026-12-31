@@ -36,6 +36,7 @@ typedef struct {
     uint32_t height;
     int32_t is_nvidia;
     int32_t dirty;
+    int64_t last_present_100ns;
 } DxgiState;
 
 static DxgiState g_dxgi;
@@ -85,6 +86,14 @@ static BOOL CALLBACK init_qpc_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         g_t0_hns = 0;
     }
     return TRUE;
+}
+
+static int64_t qpc_ticks_to_session_100ns(LONGLONG qpc_ticks) {
+    if (qpc_ticks <= 0) return 0;
+    if (!InitOnceExecuteOnce(&g_qpc_once, init_qpc_cb, NULL, NULL)) {
+        return 0;
+    }
+    return (int64_t)((double)(qpc_ticks - g_t0.QuadPart) * g_hns_per_tick);
 }
 
 int64_t win_now_100ns(void) {
@@ -545,6 +554,7 @@ int32_t win_dxgi_open(uint32_t *out_w, uint32_t *out_h, int32_t *out_is_nvidia) 
     g_dxgi.height = h;
     g_dxgi.is_nvidia = (chosen_adesc.VendorId == 0x10DEu) ? 1 : 0;
     g_dxgi.dirty = 0;
+    g_dxgi.last_present_100ns = 0;
     *out_w = w;
     *out_h = h;
     *out_is_nvidia = g_dxgi.is_nvidia;
@@ -578,6 +588,12 @@ int32_t win_dxgi_poll(void) {
             } else if (convert_bgra_tex_to_nv12(src, &sd)) {
                 g_dxgi.dirty = 1;
                 this_frame_dirty = 1;
+                if (info.LastPresentTime.QuadPart > 0) {
+                    int64_t pt = qpc_ticks_to_session_100ns(info.LastPresentTime.QuadPart);
+                    if (pt > 0) {
+                        g_dxgi.last_present_100ns = pt;
+                    }
+                }
             } else {
                 format_err = 3;
             }
@@ -597,6 +613,10 @@ int32_t win_dxgi_take_dirty(void) {
     int32_t d = g_dxgi.dirty;
     g_dxgi.dirty = 0;
     return d;
+}
+
+int64_t win_dxgi_last_present_100ns(void) {
+    return (g_dxgi.last_present_100ns > 0) ? g_dxgi.last_present_100ns : win_now_100ns();
 }
 
 uint64_t win_dxgi_device_ptr(void) {

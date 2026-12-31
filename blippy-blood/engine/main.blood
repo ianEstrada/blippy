@@ -5,12 +5,17 @@ extern service WinHost {
     fn fg_epoch() -> u64 = "win_fg_epoch"
     fn should_quit() -> i32 = "win_should_quit"
     fn take_save_request() -> i32 = "win_take_save_request"
+    fn take_toggle_request() -> i32 = "win_take_toggle_request"
     fn take_reload_request() -> i32 = "win_take_reload_request"
-    fn rebind_hotkey(mods: u32, vk: u32) -> i32 = "win_rebind_hotkey"
+    fn rebind_hotkey_id(idx: i32, mods: u32, vk: u32) -> i32 = "win_rebind_hotkey_id"
     fn take_ui_request() -> i32 = "win_take_ui_request"
     fn spawn_self(mode: i32) -> i32 = "win_spawn_self"
     fn hotkey_ok() -> i32 = "win_hotkey_ok"
+    fn set_tray_lang(lang_id: i32) = "win_set_tray_lang"
     fn set_tray_status(state: i32) = "win_set_tray_status"
+    fn open_folder_utf8(path_utf8: [u8]) = "win_open_folder_utf8"
+    fn total_ram_bytes() -> u64 = "bb_total_ram_bytes"
+    fn user_lang_id() -> i32 = "bb_user_lang_id"
     fn wait_events(timeout_ms: u32) = "win_wait_events"
     fn trim_working_set() = "win_trim_working_set"
     fn query_foreground(
@@ -37,15 +42,17 @@ extern service WinHost {
     fn dxgi_open(mut out_w: u32, mut out_h: u32, mut out_is_nvidia: i32) -> i32 = "win_dxgi_open"
     fn dxgi_poll() -> i32 = "win_dxgi_poll"
     fn dxgi_take_dirty() -> i32 = "win_dxgi_take_dirty"
+    fn dxgi_last_present_100ns() -> i64 = "win_dxgi_last_present_100ns"
     fn dxgi_device_ptr() -> u64 = "win_dxgi_device_ptr"
     fn dxgi_tex_ptr() -> u64 = "win_dxgi_tex_ptr"
     fn dxgi_trim() = "win_dxgi_trim"
     fn dxgi_close() = "win_dxgi_close"
     fn wasapi_set_audio_opts(enable_desk: i32, desk_vol: u32, mic_vol: u32) = "win_wasapi_set_audio_opts"
+    fn wasapi_set_mic_device(id_utf8: [u8]) = "win_wasapi_set_mic_device"
     fn wasapi_start(enable_mic: i32) -> i32 = "win_wasapi_start"
     fn wasapi_stop() = "win_wasapi_stop"
     fn wasapi_drain_bytes_at(mut dst_bytes: [u8], dst_off_bytes: u64, max_frames: u32, mut out_all_zero: i32) -> u32 = "win_wasapi_drain_bytes_at"
-    fn wasapi_last_qpc_hns(ch: i32) -> i64 = "win_wasapi_last_qpc_hns"
+    fn wasapi_last_qpc_pending(ch: i32, mut out_qpc_hns: i64, mut out_dist_frames: i32) -> i32 = "win_wasapi_last_qpc_pending"
     fn abs_to_session_100ns(abs_hns: u64) -> i64 = "win_abs_to_session_100ns"
     fn nvenc_encode_into(
         session: u64, d3d11_tex: u64, pts_100ns: i64, force_idr: i32,
@@ -162,7 +169,27 @@ priv fn check_foreground(mut name_buf: [u8]) -> bool needs { WinHost } {
 
 // Direct raw-byte 1-track stereo i16 PCM drain (~0.01M cyc/s; zero codec on live path).
 // Uses fast 64-bit exact digital-zero check (NO mic gating/threshold) for silent 0-byte markers.
+priv fn query_tail_qpc_session(now_hns: i64) -> (bool, i64) needs { WinHost } {
+    let qpc_abs: i64 = 0i64
+    let dist_frames: i32 = 0i32
+    let ok = WinHost.wasapi_last_qpc_pending(0i32, mut qpc_abs, mut dist_frames)
+    if ok == 0i32 {
+        ok = WinHost.wasapi_last_qpc_pending(1i32, mut qpc_abs, mut dist_frames)
+    }
+    if ok != 0i32 && qpc_abs > 0i64 {
+        let qpc_session = WinHost.abs_to_session_100ns(qpc_abs.to_u64())
+        if qpc_session > 0i64 {
+            let tail_hns = qpc_session - (dist_frames.to_i64() * HNS_PER_SEC) / AUDIO_RATE.to_i64()
+            if tail_hns <= now_hns + 500000i64 && now_hns - tail_hns <= 15000000i64 {
+                return (true, tail_hns)
+            }
+        }
+    }
+    (false, 0i64)
+}
+
 priv fn drain_audio_to_pcm(
+    mut audio_anchored: bool,
     mut audio_origin_hns: i64,
     mut audio_frames_emitted: u64,
     mut pcm_buf: [u8],
@@ -177,9 +204,26 @@ priv fn drain_audio_to_pcm(
         let need: u64 = PCM_CHUNK_FRAMES - accum_frames
         let dst_off: u64 = accum_frames * 4u64
         let is_zero: i32 = 1i32
+        // Snapshot the exact physical QPC timestamp of the ring tail right before draining the first sample.
+        let pre_has_qpc = false
+        let pre_tail_hns: i64 = 0i64
+        if !audio_anchored && accum_frames == 0u64 {
+            let (hq, th) = query_tail_qpc_session(now_hns)
+            pre_has_qpc = hq
+            pre_tail_hns = th
+        }
         let got: u64 = WinHost.wasapi_drain_bytes_at(mut pcm_buf, dst_off, need.to_u32(), mut is_zero).to_u64()
         if got == 0u64 {
             break
+        }
+        if !audio_anchored && accum_frames == 0u64 {
+            audio_origin_hns = if pre_has_qpc {
+                pre_tail_hns
+            } else {
+                now_hns - (got.to_i64() * HNS_PER_SEC) / AUDIO_RATE.to_i64()
+            }
+            audio_frames_emitted = 0u64
+            audio_anchored = true
         }
         if is_zero == 0i32 {
             chunk_nonzero = true
@@ -192,17 +236,11 @@ priv fn drain_audio_to_pcm(
             // motion or ring relinearize) lose zero audio samples; resyncing early would stamp those valid
             // buffered samples late and permanently desync the rest of the clip.
             if now_hns - chunk_pts > 15000000i64 {
-                let qpc_abs = WinHost.wasapi_last_qpc_hns(0i32)
-                if qpc_abs <= 0i64 {
-                    qpc_abs = WinHost.wasapi_last_qpc_hns(1i32)
-                }
-                let anchored: i64 = now_hns - PCM_CHUNK_HNS
-                if qpc_abs > 0i64 {
-                    let qpc_session = WinHost.abs_to_session_100ns(qpc_abs.to_u64())
-                    let cand = qpc_session - PCM_CHUNK_HNS
-                    if cand > chunk_pts && now_hns - cand <= 15000000i64 && qpc_session <= now_hns + 500000i64 {
-                        anchored = cand
-                    }
+                let (hq2, tail_after) = query_tail_qpc_session(now_hns)
+                let anchored: i64 = if hq2 && (tail_after - PCM_CHUNK_HNS) > chunk_pts {
+                    tail_after - PCM_CHUNK_HNS
+                } else {
+                    now_hns - PCM_CHUNK_HNS
                 }
                 if anchored > chunk_pts {
                     audio_origin_hns = anchored
@@ -681,8 +719,10 @@ priv fn run_capture_session(
 
     let accum_frames: u64 = 0u64
     let chunk_nonzero = false
-    let audio_origin_hns: i64 = start_now
+    let audio_anchored = false
+    let audio_origin_hns: i64 = 0i64
     let audio_frames_emitted: u64 = 0u64
+    let last_frame_pts: i64 = 0i64
 
     WinHost.dxgi_trim()
 
@@ -721,7 +761,7 @@ priv fn run_capture_session(
                     }
                     if save_req && !save_path.is_empty() {
                         drain_audio_to_pcm(
-                            mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
+                            mut audio_anchored, mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
                             mut chunk_nonzero, mut pcm_ring, audio_keep_hns, now
                         )
                         if save_on_end {
@@ -788,9 +828,21 @@ priv fn run_capture_session(
                         let out_pts: i64 = 0i64
                         let out_idr: i32 = 0i32
                         let tex_ptr = WinHost.dxgi_tex_ptr()
+                        // Use DXGI LastPresentTime (same session QPC origin as WASAPI) for new frames,
+                        // falling back to now for heartbeat duplicates or out-of-range timestamps.
+                        let frame_pts: i64 = if dirty {
+                            let lp = WinHost.dxgi_last_present_100ns()
+                            if lp > 0i64 && lp >= now - 20000000i64 && lp <= now + 500000i64 { lp } else { now }
+                        } else {
+                            now
+                        }
+                        if last_frame_pts > 0i64 && frame_pts <= last_frame_pts {
+                            frame_pts = last_frame_pts + 1i64
+                        }
+                        last_frame_pts = frame_pts
                         if enc_kind == ENC_MF {
                             let enc_rc = WinMf.h264_encode(
-                                enc_handle, tex_ptr, now, force_idr,
+                                enc_handle, tex_ptr, frame_pts, force_idr,
                                 mut out_ptr, mut out_len, mut out_pts, mut out_idr
                             )
                             if enc_rc == 0i32 {
@@ -823,7 +875,7 @@ priv fn run_capture_session(
                             }
                         } else {
                             let enc_rc = WinHost.nvenc_encode_into(
-                                enc_handle, tex_ptr, now, force_idr,
+                                enc_handle, tex_ptr, frame_pts, force_idr,
                                 mut pkt_buf, mut out_len, mut out_pts, mut out_idr
                             )
                             if enc_rc == 0i32 {
@@ -871,7 +923,7 @@ priv fn run_capture_session(
 
                 if now >= next_audio {
                     drain_audio_to_pcm(
-                        mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
+                        mut audio_anchored, mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
                         mut chunk_nonzero, mut pcm_ring, audio_keep_hns, now
                     )
                     next_audio = now + AUDIO_POLL_HNS
@@ -906,7 +958,7 @@ priv fn run_capture_session(
     if save_on_end && !save_path.is_empty() {
         let end_now = WinHost.now_100ns()
         drain_audio_to_pcm(
-            mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
+            mut audio_anchored, mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
             mut chunk_nonzero, mut pcm_ring, audio_keep_hns, end_now
         )
         return save_ring_to_mp4(enc_kind, enc_handle, w, h, fps, end_now, video_ring, pcm_ring, save_path, sound_on_save)
@@ -924,6 +976,7 @@ priv fn run_live_record(
     desk_vol: u32,
     enable_mic: bool,
     mic_vol: u32,
+    mic_device: str,
     save_on_end: bool,
     allow_static_backoff: bool,
     child_mode: bool,
@@ -934,12 +987,22 @@ priv fn run_live_record(
     let fps: u32 = if raw_fps == 0u32 { 60u32 } else if raw_fps > 240u32 { 240u32 } else { raw_fps }
     let mbps: u32 = blippy_core.clamp_mbps(raw_mbps)
     let bitrate_bps: u32 = mbps * 1000000u32
+    let ram_cfg = blippy_core.Config {
+        bitrate_mbps: mbps
+        game_audio: enable_desk
+        desktop_audio: enable_desk
+        mic_audio: enable_mic
+    }
+    let ram_cap: u64 = blippy_core.max_seconds(ram_cfg, WinHost.total_ram_bytes()).to_u64()
     let keep_secs: u64 = if buffer_secs < blippy_core.MIN_SECONDS.to_u64() {
         blippy_core.MIN_SECONDS.to_u64()
     } else if buffer_secs > blippy_core.MAX_SECONDS.to_u64() {
         blippy_core.MAX_SECONDS.to_u64()
     } else {
         buffer_secs
+    }
+    if keep_secs > ram_cap {
+        keep_secs = ram_cap
     }
     let keep_hns: i64 = keep_secs.to_i64() * HNS_PER_SEC
     let run_secs: u64 = if max_run_secs > 600u64 { 600u64 } else { max_run_secs }
@@ -949,6 +1012,7 @@ priv fn run_live_record(
         blippy_core.sanitize_volume(desk_vol, 200u32),
         blippy_core.sanitize_volume(mic_vol, 200u32)
     )
+    WinHost.wasapi_set_mic_device(std.bytes.of_str(mic_device))
     if WinHost.wasapi_start(if enable_mic { 1i32 } else { 0i32 }) != 0i32 {
         return 5u8
     }
@@ -1048,6 +1112,40 @@ priv fn unique_clip_path(dir: str) -> str needs { WinHost } {
     p
 }
 
+priv fn json_bool_or(c: std.json.Cursor, key: str, def_v: bool) -> bool {
+    let opt = c.get_field(key) catch { std.json.Bad { .. } => return def_v }
+    match opt {
+        .Some(v) => v.as_bool() catch { std.json.Bad { .. } => def_v }
+        .None => def_v
+    }
+}
+
+priv fn json_u32_or(c: std.json.Cursor, key: str, def_v: u32) -> u32 {
+    let opt = c.get_field(key) catch { std.json.Bad { .. } => return def_v }
+    match opt {
+        .Some(v) => {
+            let n = v.as_u64() catch { std.json.Bad { .. } => return def_v }
+            if n > 4294967295u64 { def_v } else { n.to_u32() }
+        }
+        .None => def_v
+    }
+}
+
+priv fn json_str_or(c: std.json.Cursor, key: str, def_v: str) -> str {
+    let opt = c.get_field(key) catch { std.json.Bad { .. } => return def_v.clone() }
+    match opt {
+        .Some(v) => v.as_str() catch { std.json.Bad { .. } => def_v.clone() }
+        .None => def_v.clone()
+    }
+}
+
+priv fn resolve_lang_id(lang: str) -> i32 needs { WinHost } {
+    if lang == "es" { 0i32 }
+    else if lang == "en" { 1i32 }
+    else if lang == "pt" { 2i32 }
+    else { WinHost.user_lang_id() }
+}
+
 priv fn load_config() -> blippy_core.FullConfig needs { std.sys.Env, WinHost } {
     let def_cfg = blippy_core.default_full_config()
     let appdata = match std.sys.Env.var("APPDATA") {
@@ -1067,15 +1165,46 @@ priv fn load_config() -> blippy_core.FullConfig needs { std.sys.Env, WinHost } {
     } else {
         0u64
     }
-    let txt = std.text.from_utf8_slice(buf[start_off..out_len.to_u64()]) catch { std.Malformed { .. } => return def_cfg }
-    std.json.decode<blippy_core.FullConfig>(txt) catch { std.json.Bad { .. } => def_cfg }
+    let raw_slice = buf[start_off..out_len.to_u64()]
+    // Fast-path tolerant field-by-field parsing via zero-alloc Cursor so partial/older configs
+    // preserve every valid field and only default missing or invalid entries.
+    let cur = std.json.Cursor.new(raw_slice)
+    blippy_core.FullConfig {
+        enabled: json_bool_or(cur, "enabled", def_cfg.enabled)
+        output_dir: json_str_or(cur, "output_dir", def_cfg.output_dir)
+        seconds: json_u32_or(cur, "seconds", def_cfg.seconds)
+        hotkey_vk: json_u32_or(cur, "hotkey_vk", def_cfg.hotkey_vk)
+        hotkey_mods: json_u32_or(cur, "hotkey_mods", def_cfg.hotkey_mods)
+        fps: json_u32_or(cur, "fps", def_cfg.fps)
+        bitrate_mbps: json_u32_or(cur, "bitrate_mbps", def_cfg.bitrate_mbps)
+        resolution: json_u32_or(cur, "resolution", def_cfg.resolution)
+        game_audio: json_bool_or(cur, "game_audio", def_cfg.game_audio)
+        game_volume: json_u32_or(cur, "game_volume", def_cfg.game_volume)
+        desktop_audio: json_bool_or(cur, "desktop_audio", def_cfg.desktop_audio)
+        desktop_volume: json_u32_or(cur, "desktop_volume", def_cfg.desktop_volume)
+        mic_audio: json_bool_or(cur, "mic_audio", def_cfg.mic_audio)
+        mic_volume: json_u32_or(cur, "mic_volume", def_cfg.mic_volume)
+        mic_device: json_str_or(cur, "mic_device", def_cfg.mic_device)
+        capture_mode: json_str_or(cur, "capture_mode", def_cfg.capture_mode)
+        cursor: json_bool_or(cur, "cursor", def_cfg.cursor)
+        sound_on_save: json_bool_or(cur, "sound_on_save", def_cfg.sound_on_save)
+        toggle_vk: json_u32_or(cur, "toggle_vk", def_cfg.toggle_vk)
+        toggle_mods: json_u32_or(cur, "toggle_mods", def_cfg.toggle_mods)
+        editor_vk: json_u32_or(cur, "editor_vk", def_cfg.editor_vk)
+        editor_mods: json_u32_or(cur, "editor_mods", def_cfg.editor_mods)
+        folder_vk: json_u32_or(cur, "folder_vk", def_cfg.folder_vk)
+        folder_mods: json_u32_or(cur, "folder_mods", def_cfg.folder_mods)
+        language: json_str_or(cur, "language", def_cfg.language)
+    }
 }
 
 priv fn apply_hotkey(cfg: blippy_core.FullConfig) needs { WinHost } {
-    let vk = blippy_core.sanitize_vk(cfg.hotkey_vk)
     // clippy matches Win32 directly: MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4.
-    let win_mods: u32 = blippy_core.sanitize_mods(cfg.hotkey_mods)
-    let _ = WinHost.rebind_hotkey(win_mods, vk)
+    let _ = WinHost.rebind_hotkey_id(0i32, blippy_core.sanitize_mods(cfg.hotkey_mods), blippy_core.sanitize_vk(cfg.hotkey_vk))
+    let _ = WinHost.rebind_hotkey_id(1i32, blippy_core.sanitize_mods(cfg.toggle_mods), blippy_core.sanitize_vk(cfg.toggle_vk))
+    let _ = WinHost.rebind_hotkey_id(2i32, blippy_core.sanitize_mods(cfg.editor_mods), blippy_core.sanitize_vk(cfg.editor_vk))
+    let _ = WinHost.rebind_hotkey_id(3i32, blippy_core.sanitize_mods(cfg.folder_mods), blippy_core.sanitize_vk(cfg.folder_vk))
+    WinHost.set_tray_lang(resolve_lang_id(cfg.language))
 }
 
 priv fn run_child_recorder() -> u8 needs { std.sys.Env, WinHost, Nvenc, WinMf, WinSaveHost, WinSaveMf, std.tasks.Tasks } {
@@ -1100,7 +1229,7 @@ priv fn run_child_recorder() -> u8 needs { std.sys.Env, WinHost, Nvenc, WinMf, W
         blippy_core.sanitize_fps(cfg.fps),
         blippy_core.clamp_mbps(cfg.bitrate_mbps),
         blippy_core.sanitize_resolution(cfg.resolution),
-        enable_desk, desk_vol, cfg.mic_audio, cfg.mic_volume,
+        enable_desk, desk_vol, cfg.mic_audio, cfg.mic_volume, cfg.mic_device,
         false, backoff, true, false, cfg.sound_on_save, save_dir
     )
 }
@@ -1166,7 +1295,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
                             provide { Nvenc } {
                                 return run_live_record(
                                     60u64, secs, fps, mbps, 0u32,
-                                    true, 100u32, enable_mic, 100u32,
+                                    true, 100u32, enable_mic, 100u32, "",
                                     false, false, false, force_mf, false, ""
                                 )
                             }
@@ -1189,7 +1318,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
                             provide { Nvenc } {
                                 return run_live_record(
                                     60u64, secs, fps, mbps, 0u32,
-                                    true, 100u32, enable_mic, 100u32,
+                                    true, 100u32, enable_mic, 100u32, "",
                                     true, false, false, force_mf, false, out_path
                                 )
                             }
@@ -1252,6 +1381,15 @@ pub fn main() -> u8 needs { std.sys.Env } {
                     }
                     if (ui_req & 2i32) != 0i32 {
                         let _ = WinHost.spawn_self(2i32)
+                    }
+                    if (ui_req & 4i32) != 0i32 {
+                        let dir = resolve_save_dir(cfg)
+                        WinHost.open_folder_utf8(std.bytes.of_str(dir))
+                    }
+                    if WinHost.take_toggle_request() != 0i32 {
+                        cfg.enabled = !cfg.enabled
+                        spawn_at_hns = 0i64
+                        retry_step = 0u32
                     }
 
                     let alive = WinHost.rec_is_alive() != 0i32

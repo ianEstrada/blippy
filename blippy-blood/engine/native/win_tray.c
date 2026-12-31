@@ -11,7 +11,11 @@
 #define ID_TRAY_EXIT 101
 #define ID_TRAY_SETTINGS 102
 #define ID_TRAY_EDITOR 103
-#define ID_HOTKEY_SAVE 201
+#define ID_HOTKEY_SAVE   201
+#define ID_HOTKEY_TOGGLE 202
+#define ID_HOTKEY_EDITOR 203
+#define ID_HOTKEY_FOLDER 204
+#define NUM_HOTKEYS      4
 #define WM_BLIPPY_TRAY (WM_APP + 1)
 #define WM_BLIPPY_RELOAD (WM_APP + 2)
 #define WM_BLIPPY_HOTKEY_SUSPEND (WM_APP + 5)
@@ -33,13 +37,16 @@ static NOTIFYICONDATAW g_nid;
 static volatile LONG64 g_fg_epoch = 1;
 static volatile LONG g_should_quit = 0;
 static volatile LONG g_save_requested = 0;
+static volatile LONG g_toggle_requested = 0;
 static volatile LONG g_reload_requested = 0;
 static volatile LONG g_ui_request = 0;
-static uint32_t g_hk_mods = MOD_ALT;
-static uint32_t g_hk_vk = 'Z';
+static uint32_t g_hk_mods[NUM_HOTKEYS] = { MOD_ALT, 0, 0, 0 };
+static uint32_t g_hk_vk[NUM_HOTKEYS] = { 'Z', 0, 0, 0 };
+static int g_hk_reg[NUM_HOTKEYS] = { 0, 0, 0, 0 };
 static int g_tray_added = 0;
-static int g_hotkey_registered = 0;
 static int g_hotkey_suspended = 0;
+static int32_t g_tray_lang = 1; // 0=es, 1=en, 2=pt (matches bb_user_lang_id)
+static int32_t g_tray_state = 0; // 0=idle, 1=recording, 2=error
 static HANDLE g_rec_save_ev = NULL;
 static HANDLE g_rec_stop_ev = NULL;
 static HANDLE g_rec_proc = NULL;
@@ -56,6 +63,35 @@ static void CALLBACK on_foreground_event(
     }
 }
 
+static const wchar_t *tray_tip_for(int32_t lang, int32_t state) {
+    if (lang == 0) {
+        if (state == 1) return L"Blippy - Grabando";
+        if (state == 2) return L"Blippy - Error";
+        return L"Blippy - Inactivo";
+    }
+    if (lang == 2) {
+        if (state == 1) return L"Blippy - Gravando";
+        if (state == 2) return L"Blippy - Erro";
+        return L"Blippy - Inativo";
+    }
+    if (state == 1) return L"Blippy - Recording";
+    if (state == 2) return L"Blippy - Error";
+    return L"Blippy - Idle";
+}
+
+static int apply_one_hotkey(HWND hwnd, int idx) {
+    if (idx < 0 || idx >= NUM_HOTKEYS) return 0;
+    if (!hwnd) return 0;
+    int id = ID_HOTKEY_SAVE + idx;
+    if (g_hk_reg[idx]) {
+        UnregisterHotKey(hwnd, id);
+        g_hk_reg[idx] = 0;
+    }
+    if (g_hk_vk[idx] == 0u || g_hotkey_suspended) return 1;
+    g_hk_reg[idx] = RegisterHotKey(hwnd, id, g_hk_mods[idx] | MOD_NOREPEAT, g_hk_vk[idx]) ? 1 : 0;
+    return g_hk_reg[idx] ? 1 : 0;
+}
+
 static LRESULT CALLBACK blippy_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_BLIPPY_TRAY:
@@ -69,10 +105,13 @@ static LRESULT CALLBACK blippy_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             }
             HMENU menu = CreatePopupMenu();
             if (menu) {
-                AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS, L"Settings");
-                AppendMenuW(menu, MF_STRING, ID_TRAY_EDITOR, L"Open editor");
+                const wchar_t *s_cfg  = (g_tray_lang == 0) ? L"Configuraci\x00F3n" : (g_tray_lang == 2) ? L"Configura\x00E7\x00F5es" : L"Settings";
+                const wchar_t *s_edit = (g_tray_lang == 0) ? L"Abrir editor" : (g_tray_lang == 2) ? L"Abrir editor" : L"Open editor";
+                const wchar_t *s_quit = (g_tray_lang == 0) ? L"Salir de Blippy" : (g_tray_lang == 2) ? L"Sair do Blippy" : L"Quit Blippy";
+                AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS, s_cfg);
+                AppendMenuW(menu, MF_STRING, ID_TRAY_EDITOR, s_edit);
                 AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-                AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"Quit Blippy");
+                AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, s_quit);
                 SetForegroundWindow(hwnd);
                 TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, NULL);
                 PostMessageW(hwnd, WM_NULL, 0, 0);
@@ -102,24 +141,28 @@ static LRESULT CALLBACK blippy_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     case WM_BLIPPY_HOTKEY_SUSPEND:
         if (wp != 0) {
             g_hotkey_suspended = 1;
-            if (g_hotkey_registered) {
-                UnregisterHotKey(hwnd, ID_HOTKEY_SAVE);
-                g_hotkey_registered = 0;
+            for (int i = 0; i < NUM_HOTKEYS; i++) {
+                if (g_hk_reg[i]) {
+                    UnregisterHotKey(hwnd, ID_HOTKEY_SAVE + i);
+                    g_hk_reg[i] = 0;
+                }
             }
         } else {
             g_hotkey_suspended = 0;
-            if (g_hotkey_registered) {
-                UnregisterHotKey(hwnd, ID_HOTKEY_SAVE);
-                g_hotkey_registered = 0;
-            }
-            if (g_hk_vk != 0) {
-                g_hotkey_registered = RegisterHotKey(hwnd, ID_HOTKEY_SAVE, g_hk_mods | MOD_NOREPEAT, g_hk_vk) ? 1 : 0;
+            for (int i = 0; i < NUM_HOTKEYS; i++) {
+                apply_one_hotkey(hwnd, i);
             }
         }
         return 0;
     case WM_HOTKEY:
         if (wp == ID_HOTKEY_SAVE) {
             InterlockedExchange(&g_save_requested, 1);
+        } else if (wp == ID_HOTKEY_TOGGLE) {
+            InterlockedExchange(&g_toggle_requested, 1);
+        } else if (wp == ID_HOTKEY_EDITOR) {
+            InterlockedOr(&g_ui_request, 2);
+        } else if (wp == ID_HOTKEY_FOLDER) {
+            InterlockedOr(&g_ui_request, 4);
         }
         return 0;
     case WM_DESTROY:
@@ -135,11 +178,12 @@ int32_t win_init_tray(int32_t show_icon) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     InterlockedExchange(&g_should_quit, 0);
     InterlockedExchange(&g_save_requested, 0);
+    InterlockedExchange(&g_toggle_requested, 0);
     InterlockedExchange(&g_reload_requested, 0);
     InterlockedExchange(&g_ui_request, 0);
     InterlockedExchange64(&g_fg_epoch, 1);
     g_tray_added = 0;
-    g_hotkey_registered = 0;
+    for (int i = 0; i < NUM_HOTKEYS; i++) g_hk_reg[i] = 0;
     g_hotkey_suspended = 0;
 
     g_mutex = CreateMutexW(NULL, TRUE, BLIPPY_TRAY_MUTEX);
@@ -191,7 +235,7 @@ int32_t win_init_tray(int32_t show_icon) {
         if (!g_nid.hIcon) {
             g_nid.hIcon = LoadIconW(NULL, IDI_APPLICATION);
         }
-        lstrcpynW(g_nid.szTip, L"Blippy - Idle", 128);
+        lstrcpynW(g_nid.szTip, tray_tip_for(g_tray_lang, g_tray_state), 128);
         g_tray_added = Shell_NotifyIconW(NIM_ADD, &g_nid) ? 1 : 0;
     }
 
@@ -217,7 +261,9 @@ int32_t win_init_tray(int32_t show_icon) {
         g_mutex = NULL;
         return -3;
     }
-    g_hotkey_registered = RegisterHotKey(g_hwnd, ID_HOTKEY_SAVE, g_hk_mods | MOD_NOREPEAT, g_hk_vk) ? 1 : 0;
+    for (int i = 0; i < NUM_HOTKEYS; i++) {
+        apply_one_hotkey(g_hwnd, i);
+    }
     return 0;
 }
 
@@ -233,31 +279,54 @@ int32_t win_take_save_request(void) {
     return (int32_t)InterlockedExchange(&g_save_requested, 0);
 }
 
+int32_t win_take_toggle_request(void) {
+    return (int32_t)InterlockedExchange(&g_toggle_requested, 0);
+}
+
 int32_t win_take_reload_request(void) {
     return (int32_t)InterlockedExchange(&g_reload_requested, 0);
 }
 
-int32_t win_rebind_hotkey(uint32_t mods, uint32_t vk) {
-    g_hk_mods = mods & (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN);
-    g_hk_vk = (vk <= 0xFEu) ? vk : 0u;
+int32_t win_rebind_hotkey_id(int32_t idx, uint32_t mods, uint32_t vk) {
+    if (idx < 0 || idx >= NUM_HOTKEYS) return 0;
+    g_hk_mods[idx] = mods & (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN);
+    g_hk_vk[idx] = (vk <= 0xFEu) ? vk : 0u;
     if (!g_hwnd) return 0;
-    if (g_hotkey_registered) {
-        UnregisterHotKey(g_hwnd, ID_HOTKEY_SAVE);
-        g_hotkey_registered = 0;
-    }
-    if (g_hk_vk == 0u || g_hotkey_suspended) return 1;
-    g_hotkey_registered = RegisterHotKey(g_hwnd, ID_HOTKEY_SAVE, g_hk_mods | MOD_NOREPEAT, g_hk_vk) ? 1 : 0;
-    return g_hotkey_registered ? 1 : 0;
+    return apply_one_hotkey(g_hwnd, idx);
+}
+
+int32_t win_rebind_hotkey(uint32_t mods, uint32_t vk) {
+    return win_rebind_hotkey_id(0, mods, vk);
+}
+
+void win_set_tray_lang(int32_t lang_id) {
+    if (lang_id < 0 || lang_id > 2) lang_id = 1;
+    g_tray_lang = lang_id;
+    if (!g_tray_added || !g_hwnd) return;
+    g_nid.uFlags = NIF_TIP;
+    lstrcpynW(g_nid.szTip, tray_tip_for(g_tray_lang, g_tray_state), 128);
+    Shell_NotifyIconW(NIM_MODIFY, &g_nid);
 }
 
 void win_set_tray_status(int32_t state) {
+    g_tray_state = state;
     if (!g_tray_added || !g_hwnd) return;
-    const wchar_t *tip = L"Blippy - Idle";
-    if (state == 1) tip = L"Blippy - Recording";
-    else if (state == 2) tip = L"Blippy - Error";
     g_nid.uFlags = NIF_TIP;
-    lstrcpynW(g_nid.szTip, tip, 128);
+    lstrcpynW(g_nid.szTip, tray_tip_for(g_tray_lang, g_tray_state), 128);
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+}
+
+void win_open_folder_utf8(const uint8_t *path_utf8, size_t len) {
+    if (!path_utf8 || len == 0 || len >= 32760) return;
+    int wn = MultiByteToWideChar(CP_UTF8, 0, (const char *)path_utf8, (int)len, NULL, 0);
+    if (wn <= 0) return;
+    wchar_t *wp = (wchar_t *)malloc(((size_t)wn + 1u) * sizeof(wchar_t));
+    if (!wp) return;
+    MultiByteToWideChar(CP_UTF8, 0, (const char *)path_utf8, (int)len, wp, wn);
+    wp[wn] = L'\0';
+    CreateDirectoryW(wp, NULL);
+    ShellExecuteW(NULL, L"open", wp, NULL, NULL, SW_SHOWNORMAL);
+    free(wp);
 }
 
 int32_t win_take_ui_request(void) {
@@ -487,7 +556,7 @@ void win_rec_child_close(void) {
 }
 
 int32_t win_hotkey_ok(void) {
-    return g_hotkey_registered ? 1 : 0;
+    return g_hk_reg[0] ? 1 : 0;
 }
 
 // Event-driven wait with timeout (ms): 0% CPU spin while waiting for game or tray menu.
@@ -588,9 +657,13 @@ void win_shutdown_tray(void) {
         Shell_NotifyIconW(NIM_DELETE, &g_nid);
         g_tray_added = 0;
     }
-    if (g_hotkey_registered && g_hwnd) {
-        UnregisterHotKey(g_hwnd, ID_HOTKEY_SAVE);
-        g_hotkey_registered = 0;
+    if (g_hwnd) {
+        for (int i = 0; i < NUM_HOTKEYS; i++) {
+            if (g_hk_reg[i]) {
+                UnregisterHotKey(g_hwnd, ID_HOTKEY_SAVE + i);
+                g_hk_reg[i] = 0;
+            }
+        }
     }
     if (g_hwnd) {
         DestroyWindow(g_hwnd);

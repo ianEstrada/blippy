@@ -535,19 +535,8 @@ impl SettingsApp {
                     )
                 },
             );
-            // "Solo juegos" graba el juego, y en un juego el cursor no va: ahí no aplica.
-            if self.cfg.capture_mode == CaptureMode::Screen {
-                // Al principio de la columna de controles, como los interruptores de audio de esta página, con la
-                // aclaración al lado.
-                row(ui, tr!("Grabar el cursor", "Record the cursor", "Gravar o cursor"), label_w, |ui| {
-                    toggle(ui, &mut self.cfg.cursor);
-                    ui.add_space(10.0);
-                    hint_label(
-                        ui,
-                        tr!("Solo cuando no hay un juego en pantalla.", "Only when there's no game on screen.", "Só quando não há um jogo na tela."),
-                    );
-                });
-            }
+            // Blippy v1.0: cursor drawing is not yet wired in win_dxgi.c; hide toggle so UI matches engine.
+            // (cfg.cursor stays in config.json for forward compatibility.)
             divider(ui);
             row(ui, tr!("Memoria", "Memory", "Memória"), label_w, |ui| {
                 let ram_mb = self.cfg.typical_ram_mb();
@@ -648,27 +637,36 @@ impl SettingsApp {
         let label_w = if compact { 104.0 } else { LABEL_W };
         let hint_indent = if compact { 0.0 } else { LABEL_W + 8.0 };
         section(ui, tr!("Audio", "Audio", "Áudio"), |ui| {
-            volume_row(ui, tr!("Juego", "Game", "Jogo"), label_w, &mut self.cfg.game_audio, &mut self.cfg.game_volume);
+            let mut sys_on = self.cfg.desktop_audio || self.cfg.game_audio;
+            let mut sys_vol = if self.cfg.desktop_audio { self.cfg.desktop_volume } else { self.cfg.game_volume };
+            volume_row(
+                ui,
+                tr!("Juego / Sistema", "Game / System", "Jogo / Sistema"),
+                label_w,
+                &mut sys_on,
+                &mut sys_vol,
+            );
+            self.cfg.game_audio = sys_on;
+            self.cfg.desktop_audio = sys_on;
+            self.cfg.game_volume = sys_vol;
+            self.cfg.desktop_volume = sys_vol;
             hint(
                 ui,
                 hint_indent,
-                if self.cfg.game_audio {
+                if sys_on {
                     tr!(
-                        "Se detecta solo: el juego que tengas en pantalla completa. Mientras no haya uno, todo va a Escritorio.",
-                        "Detected automatically: whatever game you have in fullscreen. While there isn't one, everything goes to Desktop.",
-                        "Detectado sozinho: o jogo que estiver em tela cheia. Enquanto não houver um, tudo vai para Área de trabalho."
+                        "Captura el audio del juego y del sistema en una sola pista estéreo (1 loopback). El aislamiento por proceso llegará en v1.1.",
+                        "Captures game and system audio on a single stereo track (1 loopback). Per-process isolation arrives in v1.1.",
+                        "Captura o áudio do jogo e do sistema em uma única faixa estéreo (1 loopback). O isolamento por processo chega na v1.1."
                     )
                 } else {
                     tr!(
-                        "Silenciado: el juego no se va a escuchar en los clips.",
-                        "Muted: the game won't be heard in clips.",
-                        "Silenciado: o jogo não vai ser ouvido nos clipes."
+                        "Silenciado: el audio del juego y del sistema no se grabará.",
+                        "Muted: game and system audio won't be recorded.",
+                        "Silenciado: o áudio do jogo e do sistema não será gravado."
                     )
                 },
             );
-            divider(ui);
-            volume_row(ui, tr!("Escritorio", "Desktop", "Área de trabalho"), label_w, &mut self.cfg.desktop_audio, &mut self.cfg.desktop_volume);
-            hint(ui, hint_indent, tr!("Todo lo demás: Discord, música, navegador.", "Everything else: Discord, music, browser.", "Todo o resto: Discord, música, navegador."));
             divider(ui);
             row(ui, tr!("Micrófono", "Microphone", "Microfone"), label_w, |ui| {
                 let tip = if self.cfg.mic_audio {

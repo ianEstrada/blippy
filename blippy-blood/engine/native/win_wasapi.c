@@ -44,6 +44,10 @@ typedef struct {
     volatile LONG tail;
     volatile LONG64 last_data_tick;
     volatile LONG64 last_qpc_hns;
+    // Lock-free seqlock pair published only when to_write > 0:
+    // (last_qpc_hns, last_qpc_head) gives the exact QPC timestamp at ring index last_qpc_head.
+    volatile LONG qpc_seq;
+    volatile LONG last_qpc_head;
 } WasapiCh;
 
 static WasapiCh g_ch[MAX_CH];
@@ -56,6 +60,23 @@ static volatile LONG g_want_mic = 0;
 static volatile LONG g_enable_desk = 1;
 static volatile LONG g_desk_vol = 100;
 static volatile LONG g_mic_vol = 100;
+static wchar_t g_mic_device_id[256];
+
+void win_wasapi_set_mic_device(const uint8_t *id_utf8, size_t len) {
+    wchar_t wide[256];
+    wide[0] = L'\0';
+    if (id_utf8 && len > 0 && len < 1024) {
+        int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)id_utf8, (int)len, wide, 255);
+        if (n > 0 && n < 256) {
+            wide[n] = L'\0';
+        } else {
+            wide[0] = L'\0';
+        }
+    }
+    AcquireSRWLockExclusive(&g_ctrl_lock);
+    lstrcpynW(g_mic_device_id, wide, 256);
+    ReleaseSRWLockExclusive(&g_ctrl_lock);
+}
 
 void win_wasapi_set_audio_opts(int32_t enable_desk, uint32_t desk_vol, uint32_t mic_vol) {
     if (desk_vol > 200u) desk_vol = 200u;
@@ -186,8 +207,28 @@ static int open_ch_dev(WasapiCh *c, int is_mic, IMMDevice *pre_dev, const wchar_
         if (FAILED(CoCreateInstance(&kCLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &kIID_IMMDeviceEnumerator, (void **)&en)) || !en) {
             goto fail;
         }
-        HRESULT hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(
-            en, is_mic ? eCapture : eRender, eConsole, &dev);
+        if (is_mic) {
+            wchar_t mic_id[256];
+            AcquireSRWLockShared(&g_ctrl_lock);
+            lstrcpynW(mic_id, g_mic_device_id, 256);
+            ReleaseSRWLockShared(&g_ctrl_lock);
+            if (mic_id[0] != L'\0') {
+                IMMDevice *chosen = NULL;
+                if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(en, mic_id, &chosen)) && chosen) {
+                    DWORD st = 0;
+                    if (SUCCEEDED(IMMDevice_GetState(chosen, &st)) && st == DEVICE_STATE_ACTIVE) {
+                        dev = chosen;
+                    } else {
+                        IMMDevice_Release(chosen);
+                    }
+                }
+            }
+        }
+        HRESULT hr = S_OK;
+        if (!dev) {
+            hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(
+                en, is_mic ? eCapture : eRender, eConsole, &dev);
+        }
         IMMDeviceEnumerator_Release(en);
         if (FAILED(hr) || !dev) { rc = -2; goto fail; }
     }
@@ -251,6 +292,8 @@ static int open_ch_dev(WasapiCh *c, int is_mic, IMMDevice *pre_dev, const wchar_
     InterlockedExchange(&c->tail, 0);
     InterlockedExchange64(&c->last_data_tick, (LONG64)GetTickCount64());
     InterlockedExchange64(&c->last_qpc_hns, 0);
+    InterlockedExchange(&c->qpc_seq, 0);
+    InterlockedExchange(&c->last_qpc_head, 0);
     InterlockedExchange(&c->active, 1);
     ReleaseSRWLockExclusive(&g_ch_lock);
     (void)dev_id;
@@ -277,6 +320,8 @@ static void close_ch(WasapiCh *c) {
     InterlockedExchange(&c->tail, 0);
     InterlockedExchange64(&c->last_data_tick, 0);
     InterlockedExchange64(&c->last_qpc_hns, 0);
+    InterlockedExchange(&c->qpc_seq, 0);
+    InterlockedExchange(&c->last_qpc_head, 0);
     c->channels = 0;
     ReleaseSRWLockExclusive(&g_ch_lock);
 
@@ -402,10 +447,20 @@ static int read_ch(WasapiCh *c, int is_mic) {
                 pos = 0u;
             }
             // Publish updated head strictly after writing ring samples.
-            InterlockedExchange(&c->head, (LONG)(head + to_write));
-        }
-        if (qpc_pos != 0u && (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) == 0u) {
-            InterlockedExchange64(&c->last_qpc_hns, (LONG64)qpc_pos);
+            uint32_t new_head = head + to_write;
+            InterlockedExchange(&c->head, (LONG)new_head);
+            if (qpc_pos != 0u && (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) == 0u) {
+                // qpc_pos is the capture timestamp of the FIRST frame in this packet (at `head`).
+                // Compute end timestamp corresponding to `new_head` and publish via lock-free seqlock.
+                uint64_t qpc_end = qpc_pos + ((uint64_t)to_write * 10000000ULL) / 48000ULL;
+                LONG seq = c->qpc_seq;
+                InterlockedExchange(&c->qpc_seq, seq + 1);
+                InterlockedExchange64(&c->last_qpc_hns, (LONG64)qpc_end);
+                InterlockedExchange(&c->last_qpc_head, (LONG)new_head);
+                InterlockedExchange(&c->qpc_seq, seq + 2);
+            }
+        } else if (qpc_pos != 0u && (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) == 0u) {
+            // Ring full (dropped newest): preserve last_qpc_head consistency, do not advance pair.
         }
         ULONGLONG tick_now = GetTickCount64();
         InterlockedExchange64(&c->last_data_tick, (LONG64)tick_now);
@@ -566,6 +621,60 @@ int64_t win_wasapi_last_qpc_hns(int32_t ch) {
     }
     ReleaseSRWLockShared(&g_ch_lock);
     return qpc;
+}
+
+static int read_ch_qpc_pair(const WasapiCh *c, int64_t *out_qpc, int32_t *out_dist) {
+    for (int tries = 0; tries < 4; tries++) {
+        LONG s1 = InterlockedCompareExchange((LONG *)&c->qpc_seq, 0, 0);
+        if ((s1 & 1) != 0) continue;
+        int64_t qpc = (int64_t)InterlockedCompareExchange64((LONG64 *)&c->last_qpc_hns, 0, 0);
+        uint32_t qh = (uint32_t)InterlockedCompareExchange((LONG *)&c->last_qpc_head, 0, 0);
+        uint32_t tl = (uint32_t)InterlockedCompareExchange((LONG *)&c->tail, 0, 0);
+        LONG s2 = InterlockedCompareExchange((LONG *)&c->qpc_seq, 0, 0);
+        if (s1 == s2 && qpc > 0) {
+            *out_qpc = qpc;
+            *out_dist = (int32_t)(qh - tl);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Returns 1 if a valid (qpc_end_hns, dist_frames_from_tail) pair was obtained (0 otherwise).
+// Consumer computes tail timestamp as: qpc_end_hns - (dist_frames * 10_000_000) / 48_000.
+int32_t win_wasapi_last_qpc_pending(int32_t ch, int64_t *out_qpc_hns, int32_t *out_dist_frames) {
+    if (!out_qpc_hns || !out_dist_frames) return 0;
+    *out_qpc_hns = 0;
+    *out_dist_frames = 0;
+    int32_t found = 0;
+    int64_t best_qpc = 0;
+    int32_t best_dist = 0;
+    AcquireSRWLockShared(&g_ch_lock);
+    if (ch == 0) {
+        for (int i = 0; i < MAX_RENDER_CH; i++) {
+            if (InterlockedCompareExchange(&g_ch[i].active, 0, 0) != 0) {
+                int64_t q = 0;
+                int32_t d = 0;
+                if (read_ch_qpc_pair(&g_ch[i], &q, &d) && q > best_qpc) {
+                    best_qpc = q;
+                    best_dist = d;
+                    found = 1;
+                }
+            }
+        }
+    } else if (ch == 1) {
+        if (InterlockedCompareExchange(&g_ch[MIC_CH].active, 0, 0) != 0) {
+            if (read_ch_qpc_pair(&g_ch[MIC_CH], &best_qpc, &best_dist)) {
+                found = 1;
+            }
+        }
+    }
+    ReleaseSRWLockShared(&g_ch_lock);
+    if (found) {
+        *out_qpc_hns = best_qpc;
+        *out_dist_frames = best_dist;
+    }
+    return found;
 }
 
 // Mixes up to max_frames stereo i16 from active WASAPI channels into out_pcm + dst_offset_elems.
