@@ -717,12 +717,23 @@ int32_t win_nvenc_encode_into(
         nvenc_into_cb, &ctx);
     if (rc != 0) {
         g_nvenc_ovf_len = 0u;
+        if (g_nvenc_ovf_cap > 262144u) {
+            free(g_nvenc_ovf);
+            g_nvenc_ovf = NULL;
+            g_nvenc_ovf_cap = 0u;
+        }
         *out_len = 0u;
         *out_pts = 0;
         *out_is_idr = 0;
         return (int32_t)rc;
     }
     if (ctx.ovf_err != 0) {
+        g_nvenc_ovf_len = 0u;
+        if (g_nvenc_ovf_cap > 262144u) {
+            free(g_nvenc_ovf);
+            g_nvenc_ovf = NULL;
+            g_nvenc_ovf_cap = 0u;
+        }
         *out_len = 0u;
         *out_pts = 0;
         *out_is_idr = 0;

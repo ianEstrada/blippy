@@ -735,7 +735,6 @@ priv fn run_capture_session(
                                     }
                                     .Err(_) => {}
                                 }
-                                WinHost.dxgi_trim()
                             }
                         }
                     }
@@ -1091,55 +1090,80 @@ pub fn main() -> u8 needs { std.sys.Env } {
     }
 
     provide { WinHost } {
-        provide { WinMf } {
-            provide { WinSaveHost } {
-                provide { WinSaveMf } {
-                    provide { std.tasks.PoolTasks } {
-                        provide { Nvenc } {
-                // Dedicated capture child process: exiting frees 100% of NVIDIA's ~43 MB D3D11 driver commit.
-                if args.len() >= 1u64 && args[0u64] == "--record" {
-                    return run_child_recorder()
-                }
-
-                let is_bench = args.len() >= 1u64 && (args[0u64] == "--record-bench" || args[0u64] == "--save-bench")
-                let is_bg = args.len() >= 1u64 && args[0u64] == "--background"
-                let init_rc = WinHost.init_tray(1i32)
-                if init_rc != 0i32 {
-                    // Double-clicking Blippy.exe while tray runs opens/focuses Settings.
-                    if init_rc == -1i32 && !is_bg && !is_bench {
-                        let _ = WinHost.spawn_self(1i32)
-                        return 0u8
+        // Dedicated capture child process: exiting frees 100% of NVIDIA's ~43 MB D3D11 driver commit.
+        if args.len() >= 1u64 && args[0u64] == "--record" {
+            provide { WinMf } {
+                provide { WinSaveHost } {
+                    provide { WinSaveMf } {
+                        provide { std.tasks.PoolTasks } {
+                            provide { Nvenc } {
+                                return run_child_recorder()
+                            }
+                        }
                     }
-                    return 1u8
                 }
-                defer WinHost.shutdown_tray()
-                defer WinHost.time_shutdown()
+            }
+        }
 
-                if args.len() >= 1u64 && args[0u64] == "--record-bench" {
-                    let enable_mic = args.len() >= 2u64 && args[1u64] == "3ch"
-                    let fps: u32 = if args.len() >= 3u64 && args[2u64] == "120" { 120u32 } else { 60u32 }
-                    let secs: u64 = if args.len() >= 4u64 { parse_u64_default(args[3u64], 14u64) } else { 14u64 }
-                    let force_mf = args.len() >= 5u64 && args[4u64] == "mf"
-                    let mbps: u32 = if args.len() >= 6u64 { parse_u64_default(args[5u64], 60u64).to_u32() } else { 60u32 }
-                    return run_live_record(
-                        60u64, secs, fps, mbps, 0u32,
-                        true, 100u32, enable_mic, 100u32,
-                        false, false, false, force_mf, ""
-                    )
+        let is_bench = args.len() >= 1u64 && (args[0u64] == "--record-bench" || args[0u64] == "--save-bench")
+        let is_bg = args.len() >= 1u64 && args[0u64] == "--background"
+        let init_rc = WinHost.init_tray(1i32)
+        if init_rc != 0i32 {
+            // Double-clicking Blippy.exe while tray runs opens/focuses Settings.
+            if init_rc == -1i32 && !is_bg && !is_bench {
+                let _ = WinHost.spawn_self(1i32)
+                return 0u8
+            }
+            return 1u8
+        }
+        defer WinHost.shutdown_tray()
+        defer WinHost.time_shutdown()
+
+        if args.len() >= 1u64 && args[0u64] == "--record-bench" {
+            let enable_mic = args.len() >= 2u64 && args[1u64] == "3ch"
+            let fps: u32 = if args.len() >= 3u64 && args[2u64] == "120" { 120u32 } else { 60u32 }
+            let secs: u64 = if args.len() >= 4u64 { parse_u64_default(args[3u64], 14u64) } else { 14u64 }
+            let force_mf = args.len() >= 5u64 && args[4u64] == "mf"
+            let mbps: u32 = if args.len() >= 6u64 { parse_u64_default(args[5u64], 60u64).to_u32() } else { 60u32 }
+            provide { WinMf } {
+                provide { WinSaveHost } {
+                    provide { WinSaveMf } {
+                        provide { std.tasks.PoolTasks } {
+                            provide { Nvenc } {
+                                return run_live_record(
+                                    60u64, secs, fps, mbps, 0u32,
+                                    true, 100u32, enable_mic, 100u32,
+                                    false, false, false, force_mf, ""
+                                )
+                            }
+                        }
+                    }
                 }
-                if args.len() >= 2u64 && args[0u64] == "--save-bench" {
-                    let out_path = args[1u64].clone()
-                    let secs: u64 = if args.len() >= 3u64 { parse_u64_default(args[2u64], 5u64) } else { 5u64 }
-                    let enable_mic = args.len() >= 4u64 && args[3u64] == "3ch"
-                    let fps: u32 = if args.len() >= 5u64 && args[4u64] == "120" { 120u32 } else { 60u32 }
-                    let force_mf = args.len() >= 6u64 && args[5u64] == "mf"
-                    let mbps: u32 = if args.len() >= 7u64 { parse_u64_default(args[6u64], 60u64).to_u32() } else { 60u32 }
-                    return run_live_record(
-                        60u64, secs, fps, mbps, 0u32,
-                        true, 100u32, enable_mic, 100u32,
-                        true, false, false, force_mf, out_path
-                    )
+            }
+        }
+        if args.len() >= 2u64 && args[0u64] == "--save-bench" {
+            let out_path = args[1u64].clone()
+            let secs: u64 = if args.len() >= 3u64 { parse_u64_default(args[2u64], 5u64) } else { 5u64 }
+            let enable_mic = args.len() >= 4u64 && args[3u64] == "3ch"
+            let fps: u32 = if args.len() >= 5u64 && args[4u64] == "120" { 120u32 } else { 60u32 }
+            let force_mf = args.len() >= 6u64 && args[5u64] == "mf"
+            let mbps: u32 = if args.len() >= 7u64 { parse_u64_default(args[6u64], 60u64).to_u32() } else { 60u32 }
+            provide { WinMf } {
+                provide { WinSaveHost } {
+                    provide { WinSaveMf } {
+                        provide { std.tasks.PoolTasks } {
+                            provide { Nvenc } {
+                                return run_live_record(
+                                    60u64, secs, fps, mbps, 0u32,
+                                    true, 100u32, enable_mic, 100u32,
+                                    true, false, false, force_mf, out_path
+                                )
+                            }
+                        }
+                    }
                 }
+            }
+        }
 
                 if WinHost.rec_parent_init() != 0i32 {
                     return 1u8
@@ -1307,10 +1331,5 @@ pub fn main() -> u8 needs { std.sys.Env } {
                     WinHost.wait_events(2000u32)
                 }
                 0u8
-                        }
-                    }
-                }
-            }
-        }
     }
 }
