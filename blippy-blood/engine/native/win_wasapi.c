@@ -18,7 +18,9 @@
 //   Producer (read_ch on wasapi_thread): sole writer of head, last_data_tick, last_qpc_hns.
 //   Consumer (win_wasapi_drain_at):      sole writer of tail.
 
-#define MAX_CH 2
+#define MAX_RENDER_CH 4
+#define MIC_CH        4
+#define MAX_CH        5          // Slots 0..3 = active eRender loopback endpoints; slot 4 = mic
 #define RING_FRAMES 65536u       // Power-of-2 (~1.36 s @ 48 kHz) to eliminate wrap discontinuity
 #define RING_MASK   (RING_FRAMES - 1u)
 #define STALL_FRAMES 4800u       // 100 ms fallback threshold before letting a dry channel yield
@@ -68,99 +70,65 @@ static const GUID kIID_IMMDeviceEnumerator    = { 0xA95664D2, 0x9614, 0x4F35, { 
 static const GUID kIID_IMMDeviceCollection    = { 0x0BD7A1BE, 0x7A1A, 0x44DB, { 0x83,0x97,0xCC,0x53,0x92,0x38,0x7B,0x5E } };
 static const GUID kIID_IAudioClient           = { 0x1CB9AD4C, 0xDBFA, 0x4c32, { 0xB1,0x78,0xC2,0xF5,0x68,0xA7,0x03,0xB2 } };
 static const GUID kIID_IAudioCaptureClient    = { 0xC8ADBD64, 0xE71E, 0x48a0, { 0xA4,0xDE,0x18,0x5C,0x39,0x5C,0xD3,0x17 } };
-static const GUID kIID_IAudioMeterInformation = { 0xC02216F6, 0x8C67, 0x4B5B, { 0x9D,0x00,0xD0,0x08,0xE7,0x3E,0x00,0x64 } };
 static const GUID kSubTypeFloat               = { 0x00000003, 0x0000, 0x0010, { 0x80,0x00,0x00,0xAA,0x00,0x38,0x9B,0x71 } };
 
-// Minimal COM vtable wrapper for IAudioMeterInformation::GetPeakValue (avoids extra SDK header dep).
-typedef struct BlippyAudioMeterVtbl {
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *This, REFIID riid, void **ppv);
-    ULONG   (STDMETHODCALLTYPE *AddRef)(void *This);
-    ULONG   (STDMETHODCALLTYPE *Release)(void *This);
-    HRESULT (STDMETHODCALLTYPE *GetPeakValue)(void *This, float *pfPeak);
-} BlippyAudioMeterVtbl;
+static wchar_t g_render_ids[MAX_RENDER_CH][256];
 
-typedef struct BlippyAudioMeter {
-    BlippyAudioMeterVtbl *lpVtbl;
-} BlippyAudioMeter;
-
-static wchar_t g_desk_dev_id[256] = { 0 };
-static ULONGLONG g_desk_last_pkt_tick = 0ULL;
-
-static float probe_device_peak(IMMDevice *dev) {
-    if (!dev) return 0.0f;
-    BlippyAudioMeter *meter = NULL;
-    if (FAILED(IMMDevice_Activate(dev, &kIID_IAudioMeterInformation, CLSCTX_ALL, NULL, (void **)&meter)) || !meter) {
-        return 0.0f;
+static int is_render_id_open(const wchar_t *id, const int ok_render[MAX_RENDER_CH]) {
+    if (!id || id[0] == L'\0') return 0;
+    for (int i = 0; i < MAX_RENDER_CH; i++) {
+        if (ok_render[i] == 0 && g_render_ids[i][0] != L'\0' && wcscmp(g_render_ids[i], id) == 0) {
+            return 1;
+        }
     }
-    float peak = 0.0f;
-    if (FAILED(meter->lpVtbl->GetPeakValue(meter, &peak))) {
-        peak = 0.0f;
-    }
-    meter->lpVtbl->Release(meter);
-    return peak;
+    return 0;
 }
 
-static IMMDevice *find_best_render_device(wchar_t *out_id, size_t out_cap) {
-    if (out_id && out_cap > 0u) out_id[0] = L'\0';
+static int open_ch_dev(WasapiCh *c, int is_mic, IMMDevice *pre_dev, const wchar_t *dev_id);
+
+static void open_missing_render_devices(int ok_render[MAX_RENDER_CH]) {
+    int free_slot = -1;
+    for (int i = 0; i < MAX_RENDER_CH; i++) {
+        if (ok_render[i] != 0) { free_slot = i; break; }
+    }
+    if (free_slot < 0) return;
+
     IMMDeviceEnumerator *en = NULL;
     if (FAILED(CoCreateInstance(&kCLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &kIID_IMMDeviceEnumerator, (void **)&en)) || !en) {
-        return NULL;
+        return;
     }
+    IMMDeviceCollection *col = NULL;
+    if (SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(en, eRender, DEVICE_STATE_ACTIVE, &col)) && col) {
+        UINT count = 0u;
+        if (SUCCEEDED(IMMDeviceCollection_GetCount(col, &count))) {
+            for (UINT i = 0u; i < count; i++) {
+                int slot = -1;
+                for (int s = 0; s < MAX_RENDER_CH; s++) {
+                    if (ok_render[s] != 0) { slot = s; break; }
+                }
+                if (slot < 0) break;
 
-    IMMDevice *def_dev = NULL;
-    wchar_t def_id[256] = { 0 };
-    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eConsole, &def_dev)) && def_dev) {
-        LPWSTR wid = NULL;
-        if (SUCCEEDED(IMMDevice_GetId(def_dev, &wid)) && wid) {
-            lstrcpynW(def_id, wid, 256);
-            CoTaskMemFree(wid);
-        }
-    }
-
-    IMMDevice *best_dev = def_dev;
-    float best_peak = def_dev ? probe_device_peak(def_dev) : 0.0f;
-    wchar_t best_id[256];
-    lstrcpynW(best_id, def_id, 256);
-
-    // If default endpoint is silent, check other active render endpoints (e.g. front-panel 2nd output / headset).
-    if (best_peak <= 0.00001f) {
-        IMMDeviceCollection *col = NULL;
-        if (SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(en, eRender, DEVICE_STATE_ACTIVE, &col)) && col) {
-            UINT count = 0u;
-            if (SUCCEEDED(IMMDeviceCollection_GetCount(col, &count))) {
-                for (UINT i = 0u; i < count; i++) {
-                    IMMDevice *d = NULL;
-                    if (FAILED(IMMDeviceCollection_Item(col, i, &d)) || !d) continue;
-                    LPWSTR wid = NULL;
-                    wchar_t cur_id[256] = { 0 };
-                    if (SUCCEEDED(IMMDevice_GetId(d, &wid)) && wid) {
-                        lstrcpynW(cur_id, wid, 256);
-                        CoTaskMemFree(wid);
-                    }
-                    if (def_id[0] != L'\0' && wcscmp(cur_id, def_id) == 0) {
-                        IMMDevice_Release(d);
-                        continue;
-                    }
-                    float pk = probe_device_peak(d);
-                    if (pk > best_peak && pk > 0.00001f) {
-                        if (best_dev) IMMDevice_Release(best_dev);
-                        best_dev = d;
-                        best_peak = pk;
-                        lstrcpynW(best_id, cur_id, 256);
-                    } else {
-                        IMMDevice_Release(d);
-                    }
+                IMMDevice *d = NULL;
+                if (FAILED(IMMDeviceCollection_Item(col, i, &d)) || !d) continue;
+                LPWSTR wid = NULL;
+                wchar_t cur_id[256] = { 0 };
+                if (SUCCEEDED(IMMDevice_GetId(d, &wid)) && wid) {
+                    lstrcpynW(cur_id, wid, 256);
+                    CoTaskMemFree(wid);
+                }
+                if (is_render_id_open(cur_id, ok_render)) {
+                    IMMDevice_Release(d);
+                    continue;
+                }
+                if (open_ch_dev(&g_ch[slot], 0, d, cur_id) == 0) {
+                    ok_render[slot] = 0;
+                    lstrcpynW(g_render_ids[slot], cur_id, 256);
                 }
             }
-            IMMDeviceCollection_Release(col);
         }
+        IMMDeviceCollection_Release(col);
     }
-
     IMMDeviceEnumerator_Release(en);
-    if (best_dev && out_id && out_cap > 0u) {
-        lstrcpynW(out_id, best_id, (int)out_cap);
-    }
-    return best_dev;
 }
 
 #ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
@@ -285,14 +253,7 @@ static int open_ch_dev(WasapiCh *c, int is_mic, IMMDevice *pre_dev, const wchar_
     InterlockedExchange64(&c->last_qpc_hns, 0);
     InterlockedExchange(&c->active, 1);
     ReleaseSRWLockExclusive(&g_ch_lock);
-    if (!is_mic) {
-        if (dev_id && dev_id[0] != L'\0') {
-            lstrcpynW(g_desk_dev_id, dev_id, 256);
-        } else {
-            g_desk_dev_id[0] = L'\0';
-        }
-        g_desk_last_pkt_tick = GetTickCount64();
-    }
+    (void)dev_id;
     return 0;
 
 fail:
@@ -301,13 +262,6 @@ fail:
 }
 
 static int open_ch(WasapiCh *c, int is_mic) {
-    if (!is_mic) {
-        wchar_t id[256] = { 0 };
-        IMMDevice *best = find_best_render_device(id, 256);
-        if (best) {
-            return open_ch_dev(c, 0, best, id);
-        }
-    }
     return open_ch_dev(c, is_mic, NULL, NULL);
 }
 
@@ -455,9 +409,6 @@ static int read_ch(WasapiCh *c, int is_mic) {
         }
         ULONGLONG tick_now = GetTickCount64();
         InterlockedExchange64(&c->last_data_tick, (LONG64)tick_now);
-        if (!is_mic) {
-            g_desk_last_pkt_tick = tick_now;
-        }
 
         hr = IAudioCaptureClient_ReleaseBuffer(c->cap, frames);
         if (FAILED(hr)) return -1;
@@ -487,79 +438,61 @@ static DWORD WINAPI wasapi_thread(LPVOID param) {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     }
 
-    int ok_desk = open_ch(&g_ch[0], 0);
+    int ok_render[MAX_RENDER_CH];
+    for (int i = 0; i < MAX_RENDER_CH; i++) {
+        ok_render[i] = -1;
+        g_render_ids[i][0] = L'\0';
+    }
+    open_missing_render_devices(ok_render);
     int want_mic = (InterlockedCompareExchange(&g_want_mic, 0, 0) != 0);
-    int ok_mic = want_mic ? open_ch(&g_ch[1], 1) : -1;
-    ULONGLONG retry_desk_tick = (ok_desk == 0) ? 0ULL : (GetTickCount64() + 1000ULL);
+    int ok_mic = want_mic ? open_ch(&g_ch[MIC_CH], 1) : -1;
+    ULONGLONG next_render_scan = GetTickCount64() + 2000ULL;
     ULONGLONG retry_mic_tick = (!want_mic || ok_mic == 0) ? 0ULL : (GetTickCount64() + 1000ULL);
 
     while (InterlockedCompareExchange(&g_running, 0, 0) != 0) {
-        HANDLE hs[3];
+        HANDLE hs[1 + MAX_CH];
         DWORD nh = 0;
         hs[nh++] = g_stop_ev;
-        if (ok_desk == 0 && g_ch[0].ev) hs[nh++] = g_ch[0].ev;
-        if (ok_mic  == 0 && g_ch[1].ev) hs[nh++] = g_ch[1].ev;
-
-        DWORD wait_ms = 100u;
-        ULONGLONG now = GetTickCount64();
-        if (nh == 1) {
-            wait_ms = 1000u;
-            if (ok_desk != 0 && retry_desk_tick > now) {
-                ULONGLONG d = retry_desk_tick - now;
-                if (d < (ULONGLONG)wait_ms) wait_ms = (DWORD)d;
-            } else if (ok_desk != 0) {
-                wait_ms = 0u;
-            }
-            if (want_mic && ok_mic != 0 && retry_mic_tick > now) {
-                ULONGLONG d = retry_mic_tick - now;
-                if (d < (ULONGLONG)wait_ms) wait_ms = (DWORD)d;
-            } else if (want_mic && ok_mic != 0) {
-                wait_ms = 0u;
-            }
+        for (int i = 0; i < MAX_RENDER_CH; i++) {
+            if (ok_render[i] == 0 && g_ch[i].ev) hs[nh++] = g_ch[i].ev;
         }
+        if (ok_mic == 0 && g_ch[MIC_CH].ev) hs[nh++] = g_ch[MIC_CH].ev;
+
+        DWORD wait_ms = (nh > 1) ? 100u : 500u;
         WaitForMultipleObjects(nh, hs, FALSE, wait_ms);
 
         if (InterlockedCompareExchange(&g_running, 0, 0) == 0) break;
-        if (ok_desk == 0 && read_ch(&g_ch[0], 0) != 0) {
-            close_ch(&g_ch[0]);
-            ok_desk = -1;
-            retry_desk_tick = GetTickCount64() + 1000ULL;
+        for (int i = 0; i < MAX_RENDER_CH; i++) {
+            if (ok_render[i] == 0 && read_ch(&g_ch[i], 0) != 0) {
+                close_ch(&g_ch[i]);
+                ok_render[i] = -1;
+                g_render_ids[i][0] = L'\0';
+            }
         }
-        if (ok_mic == 0 && read_ch(&g_ch[1], 1) != 0) {
-            close_ch(&g_ch[1]);
+        if (ok_mic == 0 && read_ch(&g_ch[MIC_CH], 1) != 0) {
+            close_ch(&g_ch[MIC_CH]);
             ok_mic = -1;
             retry_mic_tick = GetTickCount64() + 1000ULL;
         }
 
-        now = GetTickCount64();
-        if (ok_desk != 0 && now >= retry_desk_tick) {
-            ok_desk = open_ch(&g_ch[0], 0);
-            retry_desk_tick = (ok_desk == 0) ? 0ULL : (GetTickCount64() + 1000ULL);
-        } else if (ok_desk == 0 && (now - g_desk_last_pkt_tick) >= 1500ULL) {
-            // Current render endpoint delivered 0 packets for >=1.5s; auto-switch if another output is playing audio.
-            wchar_t best_id[256] = { 0 };
-            IMMDevice *best = find_best_render_device(best_id, 256);
-            if (best) {
-                if (best_id[0] != L'\0' && wcscmp(best_id, g_desk_dev_id) != 0) {
-                    close_ch(&g_ch[0]);
-                    ok_desk = open_ch_dev(&g_ch[0], 0, best, best_id);
-                    retry_desk_tick = (ok_desk == 0) ? 0ULL : (GetTickCount64() + 1000ULL);
-                } else {
-                    IMMDevice_Release(best);
-                    g_desk_last_pkt_tick = now;
-                }
-            } else {
-                g_desk_last_pkt_tick = now;
-            }
+        ULONGLONG now = GetTickCount64();
+        if (now >= next_render_scan) {
+            open_missing_render_devices(ok_render);
+            next_render_scan = now + 2000ULL;
         }
         if (want_mic && ok_mic != 0 && now >= retry_mic_tick) {
-            ok_mic = open_ch(&g_ch[1], 1);
+            ok_mic = open_ch(&g_ch[MIC_CH], 1);
             retry_mic_tick = (ok_mic == 0) ? 0ULL : (GetTickCount64() + 1000ULL);
         }
     }
 
-    if (ok_desk == 0) close_ch(&g_ch[0]);
-    if (ok_mic  == 0) close_ch(&g_ch[1]);
+    for (int i = 0; i < MAX_RENDER_CH; i++) {
+        if (ok_render[i] == 0) {
+            close_ch(&g_ch[i]);
+            g_render_ids[i][0] = L'\0';
+        }
+    }
+    if (ok_mic == 0) close_ch(&g_ch[MIC_CH]);
     if (mmcss_handle && fn_revert_mm) {
         fn_revert_mm(mmcss_handle);
     }
@@ -616,11 +549,20 @@ void win_wasapi_stop(void) {
 }
 
 int64_t win_wasapi_last_qpc_hns(int32_t ch) {
-    if (ch < 0 || ch >= MAX_CH) return 0;
     int64_t qpc = 0;
     AcquireSRWLockShared(&g_ch_lock);
-    if (InterlockedCompareExchange(&g_ch[ch].active, 0, 0) != 0) {
-        qpc = (int64_t)InterlockedCompareExchange64(&g_ch[ch].last_qpc_hns, 0, 0);
+    if (ch == 0) {
+        // Return the newest non-zero QPC timestamp among active render loopback endpoints.
+        for (int i = 0; i < MAX_RENDER_CH; i++) {
+            if (InterlockedCompareExchange(&g_ch[i].active, 0, 0) != 0) {
+                int64_t v = (int64_t)InterlockedCompareExchange64(&g_ch[i].last_qpc_hns, 0, 0);
+                if (v > qpc) qpc = v;
+            }
+        }
+    } else if (ch == 1) {
+        if (InterlockedCompareExchange(&g_ch[MIC_CH].active, 0, 0) != 0) {
+            qpc = (int64_t)InterlockedCompareExchange64(&g_ch[MIC_CH].last_qpc_hns, 0, 0);
+        }
     }
     ReleaseSRWLockShared(&g_ch_lock);
     return qpc;
@@ -637,10 +579,10 @@ uint32_t win_wasapi_drain_at(int16_t *out_pcm, size_t out_cap, uint32_t dst_offs
     int16_t *dst = out_pcm + (size_t)dst_offset_elems;
 
     AcquireSRWLockShared(&g_ch_lock);
-    int active[MAX_CH] = { 0, 0 };
-    int stalled[MAX_CH] = { 0, 0 };
-    uint32_t avail_ch[MAX_CH] = { 0, 0 };
-    uint32_t tail_ch[MAX_CH] = { 0, 0 };
+    int active[MAX_CH] = { 0 };
+    int stalled[MAX_CH] = { 0 };
+    uint32_t avail_ch[MAX_CH] = { 0 };
+    uint32_t tail_ch[MAX_CH] = { 0 };
     int active_count = 0;
     int healthy_count = 0;
     uint32_t max_avail = 0;
