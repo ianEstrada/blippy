@@ -593,6 +593,7 @@ priv fn run_capture_session(
     child_mode: bool,
     force_mf: bool,
     sound_on_save: bool,
+    flush_audio_on_start: bool,
     save_path: str,
     mut last_w: u32,
     mut last_h: u32,
@@ -644,9 +645,11 @@ priv fn run_capture_session(
     }
     defer close_encoder(enc_kind, enc_handle)
 
-    // Discard stale WASAPI audio buffered during DXGI/encoder init or retry backoff.
-    let tmp_z: i32 = 0i32
-    while WinHost.wasapi_drain_bytes_at(mut pcm_buf, 0u64, PCM_CHUNK_FRAMES.to_u32(), mut tmp_z) > 0u32 {}
+    // Discard stale WASAPI audio only on initial open; preserve audio across DXGI Alt+Tab reconnects.
+    if flush_audio_on_start {
+        let tmp_z: i32 = 0i32
+        while WinHost.wasapi_drain_bytes_at(mut pcm_buf, 0u64, PCM_CHUNK_FRAMES.to_u32(), mut tmp_z) > 0u32 {}
+    }
 
     let frame_dur: i64 = HNS_PER_SEC / fps.to_i64()
     let heartbeat: i64 = HNS_PER_SEC
@@ -946,6 +949,7 @@ priv fn run_live_record(
     let last_w: u32 = 0u32
     let last_h: u32 = 0u32
     let retries: u32 = 0u32
+    let first_open = true
     let last_rc: u8 = 0u8
     while stop_at == 0i64 || WinHost.now_100ns() < stop_at {
         if child_mode {
@@ -957,20 +961,26 @@ priv fn run_live_record(
         } else if WinHost.should_quit() != 0i32 {
             break
         }
+        let session_started = WinHost.now_100ns()
         let rc = run_capture_session(
             stop_at, fps, bitrate_bps, target_res, keep_hns,
-            save_on_end, allow_static_backoff, child_mode, force_mf, sound_on_save, save_path,
+            save_on_end, allow_static_backoff, child_mode, force_mf, sound_on_save, first_open, save_path,
             mut last_w, mut last_h,
             mut video_ring, mut pcm_ring,
             mut pcm_buf, mut pkt_buf
         )
+        first_open = false
         last_rc = rc
         if rc == 0u8 || rc >= 10u8 {
             return rc
         }
+        if WinHost.now_100ns() - session_started >= 100000000i64 {
+            retries = 0u32
+        }
         if rc == 1u8 && retries < 5u32 {
             retries += 1u32
-            blippy_core.clear_ring(mut pcm_ring)
+            // Preserve pcm_ring across DXGI_ERROR_ACCESS_LOST (Alt+Tab / display mode switch)
+            // so the previous 60s of desktop + mic audio are NOT wiped out.
             if child_mode {
                 WinHost.rec_child_sleep_ms(250u32)
             } else {
