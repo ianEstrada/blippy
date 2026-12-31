@@ -648,6 +648,24 @@ int32_t win_query_foreground(
     return ok;
 }
 
+uint32_t win_foreground_pid(void) {
+    HWND h = GetForegroundWindow();
+    if (!h || !IsWindow(h) || IsIconic(h)) return 0u;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    return (uint32_t)pid;
+}
+
+int32_t win_pid_is_alive(uint32_t pid) {
+    if (pid == 0u) return 0;
+    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    if (!hp) return 0;
+    DWORD code = 0;
+    int32_t alive = (GetExitCodeProcess(hp, &code) && code == STILL_ACTIVE) ? 1 : 0;
+    CloseHandle(hp);
+    return alive;
+}
+
 void win_shutdown_tray(void) {
     if (g_hook) {
         UnhookWinEvent(g_hook);

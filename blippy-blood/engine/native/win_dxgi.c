@@ -564,12 +564,13 @@ int32_t win_dxgi_open(uint32_t *out_w, uint32_t *out_h, int32_t *out_is_nvidia) 
 // Returns 1 if a new image frame was converted to NV12, 0 if unchanged/timeout/pointer-only,
 // <0 on error (-2 AcquireNextFrame failed, -3 format/size mismatch, -4 ReleaseFrame failed,
 // -5 NV12 conversion failed, -6 unsupported HDR/non-BGRA desktop format).
-int32_t win_dxgi_poll(void) {
+int32_t win_dxgi_poll_ex(uint32_t timeout_ms) {
     if (!g_dxgi.dup || !g_dxgi.nv12_tex) return -1;
+    if (timeout_ms > 5u) timeout_ms = 5u;
     DXGI_OUTDUPL_FRAME_INFO info;
     ZeroMemory(&info, sizeof(info));
     IDXGIResource *res = NULL;
-    HRESULT hr = IDXGIOutputDuplication_AcquireNextFrame(g_dxgi.dup, 0, &info, &res);
+    HRESULT hr = IDXGIOutputDuplication_AcquireNextFrame(g_dxgi.dup, timeout_ms, &info, &res);
     if (hr == DXGI_ERROR_WAIT_TIMEOUT) return 0;
     if (FAILED(hr)) return -2;
 

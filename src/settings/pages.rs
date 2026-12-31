@@ -637,33 +637,40 @@ impl SettingsApp {
         let label_w = if compact { 104.0 } else { LABEL_W };
         let hint_indent = if compact { 0.0 } else { LABEL_W + 8.0 };
         section(ui, tr!("Audio", "Audio", "Áudio"), |ui| {
-            let mut sys_on = self.cfg.desktop_audio || self.cfg.game_audio;
-            let mut sys_vol = if self.cfg.desktop_audio { self.cfg.desktop_volume } else { self.cfg.game_volume };
-            volume_row(
-                ui,
-                tr!("Juego / Sistema", "Game / System", "Jogo / Sistema"),
-                label_w,
-                &mut sys_on,
-                &mut sys_vol,
-            );
-            self.cfg.game_audio = sys_on;
-            self.cfg.desktop_audio = sys_on;
-            self.cfg.game_volume = sys_vol;
-            self.cfg.desktop_volume = sys_vol;
+            volume_row(ui, tr!("Juego", "Game", "Jogo"), label_w, &mut self.cfg.game_audio, &mut self.cfg.game_volume);
             hint(
                 ui,
                 hint_indent,
-                if sys_on {
+                if self.cfg.game_audio {
                     tr!(
-                        "Captura el audio del juego y del sistema en una sola pista estéreo (1 loopback). El aislamiento por proceso llegará en v1.1.",
-                        "Captures game and system audio on a single stereo track (1 loopback). Per-process isolation arrives in v1.1.",
-                        "Captura o áudio do jogo e do sistema em uma única faixa estéreo (1 loopback). O isolamento por processo chega na v1.1."
+                        "Se aísla por proceso cuando hay un juego en pantalla completa.",
+                        "Isolated per process when a fullscreen game is active.",
+                        "Isolado por processo quando um jogo em tela cheia está ativo."
                     )
                 } else {
                     tr!(
-                        "Silenciado: el audio del juego y del sistema no se grabará.",
-                        "Muted: game and system audio won't be recorded.",
-                        "Silenciado: o áudio do jogo e do sistema não será gravado."
+                        "Silenciado: el juego no se va a escuchar en los clips.",
+                        "Muted: the game won't be heard in clips.",
+                        "Silenciado: o jogo não vai ser ouvido nos clipes."
+                    )
+                },
+            );
+            divider(ui);
+            volume_row(ui, tr!("Escritorio", "Desktop", "Área de trabalho"), label_w, &mut self.cfg.desktop_audio, &mut self.cfg.desktop_volume);
+            hint(
+                ui,
+                hint_indent,
+                if self.cfg.desktop_audio {
+                    tr!(
+                        "Todo lo demás: Discord, música, navegador.",
+                        "Everything else: Discord, music, browser.",
+                        "Todo o resto: Discord, música, navegador."
+                    )
+                } else {
+                    tr!(
+                        "Silenciado: el audio del escritorio no se va a escuchar en los clips.",
+                        "Muted: desktop audio won't be heard in clips.",
+                        "Silenciado: o áudio da área de trabalho não vai ser ouvido nos clipes."
                     )
                 },
             );

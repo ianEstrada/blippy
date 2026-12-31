@@ -23,6 +23,8 @@ extern service WinHost {
         mut mx: i64, mut my: i64, mut mw: i64, mut mh: i64,
         mut name_buf: [u8], mut out_len: u32
     ) -> i32 = "win_query_foreground"
+    fn foreground_pid() -> u32 = "win_foreground_pid"
+    fn pid_is_alive(pid: u32) -> i32 = "win_pid_is_alive"
     fn shutdown_tray() = "win_shutdown_tray"
     fn rec_parent_init() -> i32 = "win_rec_parent_init"
     fn rec_spawn() -> i32 = "win_rec_spawn"
@@ -40,14 +42,15 @@ extern service WinHost {
     fn time_shutdown() = "win_time_shutdown"
     fn dxgi_set_target_short(target_short: u32) = "win_dxgi_set_target_short"
     fn dxgi_open(mut out_w: u32, mut out_h: u32, mut out_is_nvidia: i32) -> i32 = "win_dxgi_open"
-    fn dxgi_poll() -> i32 = "win_dxgi_poll"
+    fn dxgi_poll_ex(timeout_ms: u32) -> i32 = "win_dxgi_poll_ex"
     fn dxgi_take_dirty() -> i32 = "win_dxgi_take_dirty"
     fn dxgi_last_present_100ns() -> i64 = "win_dxgi_last_present_100ns"
     fn dxgi_device_ptr() -> u64 = "win_dxgi_device_ptr"
     fn dxgi_tex_ptr() -> u64 = "win_dxgi_tex_ptr"
     fn dxgi_trim() = "win_dxgi_trim"
     fn dxgi_close() = "win_dxgi_close"
-    fn wasapi_set_audio_opts(enable_desk: i32, desk_vol: u32, mic_vol: u32) = "win_wasapi_set_audio_opts"
+    fn wasapi_set_audio_opts(enable_game: i32, game_vol: u32, enable_desk: i32, desk_vol: u32, mic_vol: u32) = "win_wasapi_set_audio_opts"
+    fn wasapi_set_game_pid(pid: u32) = "win_wasapi_set_game_pid"
     fn wasapi_set_mic_device(id_utf8: [u8]) = "win_wasapi_set_mic_device"
     fn wasapi_start(enable_mic: i32) -> i32 = "win_wasapi_start"
     fn wasapi_stop() = "win_wasapi_stop"
@@ -131,6 +134,7 @@ priv const AUDIO_POLL_HNS: i64 = 850000i64    // ~85 ms batch drain (matches Bli
 priv const MAX_ENC_FAILS: u32 = 8u32
 priv const KEY_EVERY_HNS: i64 = 20000000i64
 priv const UI_POLL_HNS: i64 = 500000i64       // 20 Hz tray/hotkey/IPC poll aligned with 50 ms backoff
+priv const GAME_PID_POLL_HNS: i64 = 5000000i64 // 2 Hz foreground game PID poll for process loopback
 priv const STATIC_IDLE_AFTER_HNS: i64 = 5000000i64 // 500 ms static desktop -> 20 Hz VFR backoff
 priv const STATIC_POLL_HNS: i64 = 500000i64 // 50 ms backoff interval
 priv const ENC_NVENC: i32 = 0i32
@@ -165,6 +169,21 @@ priv fn check_foreground(mut name_buf: [u8]) -> bool needs { WinHost } {
     let slice = name_buf[0..out_len.to_u64()]
     let name = std.text.from_utf8_slice(slice) catch { std.Malformed { .. } => return false }
     blippy_core.is_game_process(name)
+}
+
+priv fn check_foreground_game_pid(mut name_buf: [u8]) -> u32 needs { WinHost } {
+    if check_foreground(mut name_buf) {
+        WinHost.foreground_pid()
+    } else {
+        0u32
+    }
+}
+
+priv fn parse_test_game_pid_env() -> u32 needs { std.sys.Env } {
+    match std.sys.Env.var("BLIPPY_TEST_GAME_PID") {
+        .Some(s) => parse_u64_default(s, 0u64).to_u32()
+        .None => 0u32
+    }
 }
 
 // Direct raw-byte 1-track stereo i16 PCM drain (~0.01M cyc/s; zero codec on live path).
@@ -646,6 +665,7 @@ priv fn run_capture_session(
     force_mf: bool,
     sound_on_save: bool,
     flush_audio_on_start: bool,
+    test_game_pid: u32,
     save_path: str,
     mut last_w: u32,
     mut last_h: u32,
@@ -712,7 +732,11 @@ priv fn run_capture_session(
     let next_audio: i64 = start_now + AUDIO_POLL_HNS
     let next_shrink: i64 = start_now + SHRINK_INTERVAL_HNS
     let next_ui_poll: i64 = start_now
+    let next_game_poll: i64 = start_now
     let last_dirty_at: i64 = start_now
+    let fg_name_buf: Vec<u8> = Vec.filled(1024u64, 0u8)
+    let active_game_pid: u32 = test_game_pid
+    let last_sent_game_pid: u32 = test_game_pid
     let audio_keep_hns: i64 = keep_hns + KEY_EVERY_HNS
     let enc_fails: u32 = 0u32
     let stop_flag = false
@@ -808,7 +832,10 @@ priv fn run_capture_session(
                 }
 
                 if now >= next_frame {
-                    let pr = WinHost.dxgi_poll()
+                    let in_static = allow_static_backoff && (now - last_dirty_at >= STATIC_IDLE_AFTER_HNS)
+                    let poll_timeout: u32 = if !in_static && fps >= 60u32 { 4u32 } else { 0u32 }
+                    let pr = WinHost.dxgi_poll_ex(poll_timeout)
+                    let after_poll = WinHost.now_100ns()
                     if pr == -6i32 {
                         session_rc = 6u8
                         break
@@ -818,26 +845,28 @@ priv fn run_capture_session(
                         break
                     }
                     let dirty = WinHost.dxgi_take_dirty() != 0i32
+                    let frame_pts: i64 = now
+                    let too_early = false
                     if dirty {
                         last_dirty_at = now
+                        let lp = WinHost.dxgi_last_present_100ns()
+                        if lp > 0i64 && lp >= now - 20000000i64 && lp <= now + 500000i64 {
+                            frame_pts = lp
+                        }
+                        if !in_static && fps >= 60u32 && last_frame_pts > 0i64
+                            && (frame_pts - last_frame_pts) < (frame_dur * 17i64) / 20i64 {
+                            too_early = true
+                        }
                     }
-                    if blippy_core.should_encode_frame(dirty, now - last_enc, heartbeat) {
+                    if !too_early && blippy_core.should_encode_frame(dirty, now - last_enc, heartbeat) {
                         let force_idr: i32 = if now - last_key >= KEY_EVERY_HNS { 1i32 } else { 0i32 }
                         let out_ptr: u64 = 0u64
                         let out_len: u32 = 0u32
                         let out_pts: i64 = 0i64
                         let out_idr: i32 = 0i32
                         let tex_ptr = WinHost.dxgi_tex_ptr()
-                        // Use DXGI LastPresentTime (same session QPC origin as WASAPI) for new frames,
-                        // falling back to now for heartbeat duplicates or out-of-range timestamps.
-                        let frame_pts: i64 = if dirty {
-                            let lp = WinHost.dxgi_last_present_100ns()
-                            if lp > 0i64 && lp >= now - 20000000i64 && lp <= now + 500000i64 { lp } else { now }
-                        } else {
-                            now
-                        }
-                        if last_frame_pts > 0i64 && frame_pts <= last_frame_pts {
-                            frame_pts = last_frame_pts + 1i64
+                        if last_frame_pts > 0i64 && frame_pts <= last_frame_pts + 112i64 {
+                            frame_pts = last_frame_pts + 112i64
                         }
                         last_frame_pts = frame_pts
                         if enc_kind == ENC_MF {
@@ -910,14 +939,28 @@ priv fn run_capture_session(
                             }
                         }
                     }
-                    let step = if allow_static_backoff && (now - last_dirty_at >= STATIC_IDLE_AFTER_HNS) {
+                    let now_after = WinHost.now_100ns()
+                    let step = if allow_static_backoff && (now_after - last_dirty_at >= STATIC_IDLE_AFTER_HNS) {
                         STATIC_POLL_HNS
                     } else {
                         frame_dur
                     }
-                    next_frame += step
-                    if next_frame <= now {
-                        next_frame = now + step
+                    if too_early || (!dirty && !in_static && fps >= 60u32) {
+                        // Early mid-interval VBlank skipped or 4 ms wait timed out / pointer-only while active:
+                        // re-enter AcquireNextFrame(4) immediately (0% CPU kernel wait) instead of sleeping +8.33 ms.
+                        next_frame = after_poll
+                    } else if dirty && !in_static && fps >= 60u32 {
+                        // Sleep up to frame_dur - 3.5 ms, then let AcquireNextFrame(4) kernel-wait
+                        // catch the exact next target VBlank with zero timer overshoot.
+                        next_frame = after_poll + frame_dur - 35000i64
+                        if next_frame < now_after + 10000i64 {
+                            next_frame = now_after + 10000i64
+                        }
+                    } else {
+                        next_frame += step
+                        if next_frame <= now_after {
+                            next_frame = now_after + step
+                        }
                     }
                 }
 
@@ -927,6 +970,21 @@ priv fn run_capture_session(
                         mut chunk_nonzero, mut pcm_ring, audio_keep_hns, now
                     )
                     next_audio = now + AUDIO_POLL_HNS
+                }
+
+                if test_game_pid == 0u32 && now >= next_game_poll {
+                    let fg_pid = check_foreground_game_pid(mut fg_name_buf)
+                    if fg_pid > 0u32 {
+                        active_game_pid = fg_pid
+                    } else if active_game_pid > 0u32 && WinHost.pid_is_alive(active_game_pid) == 0i32 {
+                        // Alt+Tab grace: keep isolating game audio until the game process exits.
+                        active_game_pid = 0u32
+                    }
+                    if active_game_pid != last_sent_game_pid {
+                        WinHost.wasapi_set_game_pid(active_game_pid)
+                        last_sent_game_pid = active_game_pid
+                    }
+                    next_game_poll = now + GAME_PID_POLL_HNS
                 }
 
                 if now >= next_shrink {
@@ -972,11 +1030,14 @@ priv fn run_live_record(
     raw_fps: u32,
     raw_mbps: u32,
     target_res: u32,
+    enable_game: bool,
+    game_vol: u32,
     enable_desk: bool,
     desk_vol: u32,
     enable_mic: bool,
     mic_vol: u32,
     mic_device: str,
+    test_game_pid: u32,
     save_on_end: bool,
     allow_static_backoff: bool,
     child_mode: bool,
@@ -989,7 +1050,7 @@ priv fn run_live_record(
     let bitrate_bps: u32 = mbps * 1000000u32
     let ram_cfg = blippy_core.Config {
         bitrate_mbps: mbps
-        game_audio: enable_desk
+        game_audio: enable_game
         desktop_audio: enable_desk
         mic_audio: enable_mic
     }
@@ -1008,10 +1069,13 @@ priv fn run_live_record(
     let run_secs: u64 = if max_run_secs > 600u64 { 600u64 } else { max_run_secs }
 
     WinHost.wasapi_set_audio_opts(
+        if enable_game { 1i32 } else { 0i32 },
+        blippy_core.sanitize_volume(game_vol, 200u32),
         if enable_desk { 1i32 } else { 0i32 },
         blippy_core.sanitize_volume(desk_vol, 200u32),
         blippy_core.sanitize_volume(mic_vol, 200u32)
     )
+    WinHost.wasapi_set_game_pid(test_game_pid)
     WinHost.wasapi_set_mic_device(std.bytes.of_str(mic_device))
     if WinHost.wasapi_start(if enable_mic { 1i32 } else { 0i32 }) != 0i32 {
         return 5u8
@@ -1042,7 +1106,7 @@ priv fn run_live_record(
         let session_started = WinHost.now_100ns()
         let rc = run_capture_session(
             stop_at, fps, bitrate_bps, target_res, keep_hns,
-            save_on_end, allow_static_backoff, child_mode, force_mf, sound_on_save, first_open, save_path,
+            save_on_end, allow_static_backoff, child_mode, force_mf, sound_on_save, first_open, test_game_pid, save_path,
             mut last_w, mut last_h,
             mut video_ring, mut pcm_ring,
             mut pcm_buf, mut pkt_buf
@@ -1219,17 +1283,15 @@ priv fn run_child_recorder() -> u8 needs { std.sys.Env, WinHost, Nvenc, WinMf, W
         return 0u8
     }
     let save_dir = resolve_save_dir(cfg)
-    let enable_desk = cfg.desktop_audio || cfg.game_audio
-    let dv = if cfg.desktop_audio { cfg.desktop_volume } else { 0u32 }
-    let gv = if cfg.game_audio { cfg.game_volume } else { 0u32 }
-    let desk_vol = if dv > gv { dv } else { gv }
+    let test_pid = parse_test_game_pid_env()
     let backoff = cfg.capture_mode != "juegos"
     run_live_record(
         cfg.seconds.to_u64(), 0u64,
         blippy_core.sanitize_fps(cfg.fps),
         blippy_core.clamp_mbps(cfg.bitrate_mbps),
         blippy_core.sanitize_resolution(cfg.resolution),
-        enable_desk, desk_vol, cfg.mic_audio, cfg.mic_volume, cfg.mic_device,
+        cfg.game_audio, cfg.game_volume, cfg.desktop_audio, cfg.desktop_volume,
+        cfg.mic_audio, cfg.mic_volume, cfg.mic_device, test_pid,
         false, backoff, true, false, cfg.sound_on_save, save_dir
     )
 }
@@ -1295,7 +1357,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
                             provide { Nvenc } {
                                 return run_live_record(
                                     60u64, secs, fps, mbps, 0u32,
-                                    true, 100u32, enable_mic, 100u32, "",
+                                    true, 100u32, true, 100u32, enable_mic, 100u32, "", 0u32,
                                     false, false, false, force_mf, false, ""
                                 )
                             }
@@ -1311,6 +1373,25 @@ pub fn main() -> u8 needs { std.sys.Env } {
             let fps: u32 = if args.len() >= 5u64 && args[4u64] == "120" { 120u32 } else { 60u32 }
             let force_mf = args.len() >= 6u64 && args[5u64] == "mf"
             let mbps: u32 = if args.len() >= 7u64 { parse_u64_default(args[6u64], 60u64).to_u32() } else { 60u32 }
+            let test_pid: u32 = parse_test_game_pid_env()
+            let i_arg: u64 = 7u64
+            while i_arg + 1u64 < args.len() {
+                if args[i_arg] == "--test-game-pid" {
+                    test_pid = parse_u64_default(args[i_arg + 1u64], 0u64).to_u32()
+                }
+                i_arg += 1u64
+            }
+            let b_eg = true
+            let b_gv: u32 = 100u32
+            let b_ed = true
+            let b_dv: u32 = 100u32
+            if test_pid > 0u32 {
+                let bcfg = load_config()
+                b_eg = bcfg.game_audio
+                b_gv = bcfg.game_volume
+                b_ed = bcfg.desktop_audio
+                b_dv = bcfg.desktop_volume
+            }
             provide { WinMf } {
                 provide { WinSaveHost } {
                     provide { WinSaveMf } {
@@ -1318,7 +1399,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
                             provide { Nvenc } {
                                 return run_live_record(
                                     60u64, secs, fps, mbps, 0u32,
-                                    true, 100u32, enable_mic, 100u32, "",
+                                    b_eg, b_gv, b_ed, b_dv, enable_mic, 100u32, "", test_pid,
                                     true, false, false, force_mf, false, out_path
                                 )
                             }

@@ -59,9 +59,9 @@ static const GUID kNvEncH264ProfileHighGuid = {
     0xe7cbc309, 0x4f7a, 0x4b89, { 0xaf, 0x2a, 0xd5, 0x37, 0xc9, 0x2b, 0xe3, 0x10 }
 };
 
-/* {FC0A8D3E-45F8-4CF8-80C7-298871590EBF} */
-static const GUID kNvEncPresetP1Guid = {
-    0xfc0a8d3e, 0x45f8, 0x4cf8, { 0x80, 0xc7, 0x29, 0x88, 0x71, 0x59, 0x0e, 0xbf }
+/* {36850110-3A07-441F-94D5-3670631F91F6} */
+static const GUID kNvEncPresetP3Guid = {
+    0x36850110, 0x3a07, 0x441f, { 0x94, 0xd5, 0x36, 0x70, 0x63, 0x1f, 0x91, 0xf6 }
 };
 
 typedef enum {
@@ -762,7 +762,7 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     st = s->fn.nvEncGetEncodePresetConfigEx(
         s->encoder,
         kNvEncCodecH264Guid,
-        kNvEncPresetP1Guid,
+        kNvEncPresetP3Guid,
         NV_ENC_TUNING_INFO_LOW_LATENCY,
         &preset_cfg);
     if (st != NV_ENC_SUCCESS) {
@@ -777,9 +777,9 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     cfg.gopLength = fps * 2;
     cfg.frameIntervalP = 1; /* 0 B-frames: instant encode, zero reorder delay. */
 
-    /* Strict 1.0x ceiling + tight 0.25 s VBV prevents VBR spikes from bloating RAM. */
+    /* Strict 1.0x ceiling + 0.50 s VBV smooths fast camera pans without bloating RAM. */
     uint32_t max_bitrate = bitrate_bps;
-    uint32_t vbv_size = bitrate_bps / 4u;
+    uint32_t vbv_size = bitrate_bps / 2u;
     if (vbv_size < 1u) {
         vbv_size = 1u;
     }
@@ -809,7 +809,7 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     memset(&init_params, 0, sizeof(init_params));
     init_params.version = NV_ENC_INITIALIZE_PARAMS_VER;
     init_params.encodeGUID = kNvEncCodecH264Guid;
-    init_params.presetGUID = kNvEncPresetP1Guid;
+    init_params.presetGUID = kNvEncPresetP3Guid;
     init_params.encodeWidth = width;
     init_params.encodeHeight = height;
     init_params.darWidth = width;

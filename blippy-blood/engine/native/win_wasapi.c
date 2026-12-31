@@ -11,23 +11,40 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Single-thread WASAPI capture hub (system loopback + optional default mic).
-// Fixed power-of-2 ring (zero heap growth after startup) mirroring MAX_POOL=6 philosophy.
-// Lock order: g_ctrl_lock (start/stop) | g_ch_lock (slot lifecycle only).
+// Single-thread WASAPI capture hub:
+//   - When game_pid > 0: process loopback INCLUDE_TREE (slot 0, game) + EXCLUDE_TREE (slot 1, desktop)
+//     via ActivateAudioInterfaceAsync (mmdevapi.dll, Win10 2004+); anti-duplication mask if EXCLUDE fails.
+//   - When game_pid == 0: up to MAX_RENDER_CH active eRender loopback endpoints (desktop) when enabled.
+//   - Optional mic_device capture on slot MIC_CH (4).
+// Fixed power-of-2 ring (zero heap growth after startup), lazy open (0 B allocated when channel disabled).
+// Lock order: g_ctrl_lock (start/stop/reconfig) | g_ch_lock (slot lifecycle only).
 // Ring hot path is lock-free SPSC:
-//   Producer (read_ch on wasapi_thread): sole writer of head, last_data_tick, last_qpc_hns.
+//   Producer (read_ch on wasapi_thread): sole writer of head, last_data_tick, qpc_seq/last_qpc_*.
 //   Consumer (win_wasapi_drain_at):      sole writer of tail.
 
 #define MAX_RENDER_CH 4
 #define MIC_CH        4
-#define MAX_CH        5          // Slots 0..3 = active eRender loopback endpoints; slot 4 = mic
+#define MAX_CH        5          // Slots 0..3 = game/desktop loopbacks; slot 4 = mic
 #define RING_FRAMES 65536u       // Power-of-2 (~1.36 s @ 48 kHz) to eliminate wrap discontinuity
 #define RING_MASK   (RING_FRAMES - 1u)
 #define STALL_FRAMES 4800u       // 100 ms fallback threshold before letting a dry channel yield
 #define STALL_MS     100ULL      // Exclude a channel with no frames delivered for > 100 ms
 
+#define CH_ROLE_NONE     0
+#define CH_ROLE_GAME_INC 1
+#define CH_ROLE_DESK_EXC 2
+#define CH_ROLE_DESK_SYS 3
+#define CH_ROLE_MIC      4
+
 #ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
 #define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#endif
+
+#ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+#define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
+#endif
+#ifndef AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
+#define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x08000000
 #endif
 
 typedef struct {
@@ -37,7 +54,8 @@ typedef struct {
     IAudioCaptureClient *cap;
     HANDLE ev;
     uint16_t channels;
-    // Shared with win_wasapi_drain_at() / win_wasapi_last_qpc_hns() under g_ch_lock (slot lifecycle).
+    int32_t role;
+    // Shared with win_wasapi_drain_at() / win_wasapi_last_qpc_pending() under g_ch_lock (slot lifecycle).
     volatile LONG active;
     int16_t *ring;
     volatile LONG head;
@@ -55,12 +73,42 @@ static SRWLOCK g_ctrl_lock = SRWLOCK_INIT;
 static SRWLOCK g_ch_lock = SRWLOCK_INIT;
 static HANDLE g_thread = NULL;
 static HANDLE g_stop_ev = NULL;
+static HANDLE g_reconfig_ev = NULL;
 static volatile LONG g_running = 0;
 static volatile LONG g_want_mic = 0;
+static volatile LONG g_enable_game = 1;
+static volatile LONG g_game_vol = 100;
 static volatile LONG g_enable_desk = 1;
 static volatile LONG g_desk_vol = 100;
 static volatile LONG g_mic_vol = 100;
+static volatile LONG g_game_pid = 0;
+static volatile LONG g_fallback_combine = 0; // 1 only if ActivateAudioInterfaceAsync unavailable
 static wchar_t g_mic_device_id[256];
+
+void win_wasapi_set_audio_opts(
+    int32_t enable_game, uint32_t game_vol,
+    int32_t enable_desk, uint32_t desk_vol, uint32_t mic_vol) {
+    if (game_vol > 200u) game_vol = 200u;
+    if (desk_vol > 200u) desk_vol = 200u;
+    if (mic_vol > 200u) mic_vol = 200u;
+    LONG eg = enable_game ? 1 : 0;
+    LONG ed = enable_desk ? 1 : 0;
+    LONG prev_eg = InterlockedExchange(&g_enable_game, eg);
+    LONG prev_ed = InterlockedExchange(&g_enable_desk, ed);
+    InterlockedExchange(&g_game_vol, (LONG)game_vol);
+    InterlockedExchange(&g_desk_vol, (LONG)desk_vol);
+    InterlockedExchange(&g_mic_vol, (LONG)mic_vol);
+    if ((prev_eg != eg || prev_ed != ed) && g_reconfig_ev) {
+        SetEvent(g_reconfig_ev);
+    }
+}
+
+void win_wasapi_set_game_pid(uint32_t pid) {
+    LONG prev = InterlockedExchange(&g_game_pid, (LONG)pid);
+    if (prev != (LONG)pid && g_reconfig_ev) {
+        SetEvent(g_reconfig_ev);
+    }
+}
 
 void win_wasapi_set_mic_device(const uint8_t *id_utf8, size_t len) {
     wchar_t wide[256];
@@ -78,27 +126,260 @@ void win_wasapi_set_mic_device(const uint8_t *id_utf8, size_t len) {
     ReleaseSRWLockExclusive(&g_ctrl_lock);
 }
 
-void win_wasapi_set_audio_opts(int32_t enable_desk, uint32_t desk_vol, uint32_t mic_vol) {
-    if (desk_vol > 200u) desk_vol = 200u;
-    if (mic_vol > 200u) mic_vol = 200u;
-    InterlockedExchange(&g_enable_desk, enable_desk ? 1 : 0);
-    InterlockedExchange(&g_desk_vol, (LONG)desk_vol);
-    InterlockedExchange(&g_mic_vol, (LONG)mic_vol);
-}
-
 static const GUID kCLSID_MMDeviceEnumerator   = { 0xBCDE0395, 0xE52F, 0x467C, { 0x8E,0x3D,0xC4,0x57,0x92,0x91,0x69,0x2E } };
 static const GUID kIID_IMMDeviceEnumerator    = { 0xA95664D2, 0x9614, 0x4F35, { 0xA7,0x46,0xDE,0x8D,0xB6,0x36,0x17,0xE6 } };
 static const GUID kIID_IMMDeviceCollection    = { 0x0BD7A1BE, 0x7A1A, 0x44DB, { 0x83,0x97,0xCC,0x53,0x92,0x38,0x7B,0x5E } };
 static const GUID kIID_IAudioClient           = { 0x1CB9AD4C, 0xDBFA, 0x4c32, { 0xB1,0x78,0xC2,0xF5,0x68,0xA7,0x03,0xB2 } };
 static const GUID kIID_IAudioCaptureClient    = { 0xC8ADBD64, 0xE71E, 0x48a0, { 0xA4,0xDE,0x18,0x5C,0x39,0x5C,0xD3,0x17 } };
 static const GUID kSubTypeFloat               = { 0x00000003, 0x0000, 0x0010, { 0x80,0x00,0x00,0xAA,0x00,0x38,0x9B,0x71 } };
+static const GUID kIID_IUnknown               = { 0x00000000, 0x0000, 0x0000, { 0xC0,0x00,0x00,0x00,0x00,0x00,0x00,0x46 } };
+static const GUID kIID_IAgileObject           = { 0x94EA2B94, 0xE9CC, 0x49E0, { 0xC0,0xFF,0xEE,0x64,0xCA,0x8F,0x5B,0x90 } };
+static const GUID kIID_IActAudioCompletion    = { 0x41D949AB, 0x9862, 0x444A, { 0x80,0xF6,0xC2,0x61,0x33,0x4D,0xA5,0xEB } };
+
+// Minimal ABI definitions for Windows 10 2004+ WASAPI Process Loopback (avoids SDK version drift).
+typedef struct {
+    DWORD TargetProcessId;
+    DWORD ProcessLoopbackMode; // 0 = INCLUDE_TARGET_PROCESS_TREE, 1 = EXCLUDE_TARGET_PROCESS_TREE
+} BlippyProcLoopbackParams;
+
+typedef struct {
+    DWORD ActivationType; // 1 = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK
+    BlippyProcLoopbackParams ProcessLoopbackParams;
+} BlippyActivationParams;
+
+typedef struct {
+    WORD  vt;          // 65 = VT_BLOB
+    WORD  wReserved1;
+    WORD  wReserved2;
+    WORD  wReserved3;
+    DWORD cbSize;
+    DWORD _pad;
+    BYTE *pBlobData;
+} BlippyBlobPropVariant;
+
+_Static_assert(sizeof(BlippyProcLoopbackParams) == 8, "ProcessLoopbackParams size");
+_Static_assert(sizeof(BlippyActivationParams) == 12, "ActivationParams size");
+_Static_assert(sizeof(BlippyBlobPropVariant) == 24, "x64 PROPVARIANT VT_BLOB size");
+
+typedef struct BlippyActOp BlippyActOp;
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(BlippyActOp *This, REFIID riid, void **ppv);
+    ULONG   (STDMETHODCALLTYPE *AddRef)(BlippyActOp *This);
+    ULONG   (STDMETHODCALLTYPE *Release)(BlippyActOp *This);
+    HRESULT (STDMETHODCALLTYPE *GetActivateResult)(BlippyActOp *This, HRESULT *activateResult, IUnknown **activatedInterface);
+} BlippyActOpVtbl;
+struct BlippyActOp {
+    const BlippyActOpVtbl *lpVtbl;
+};
+
+typedef HRESULT (WINAPI *pfn_ActivateAudioInterfaceAsync)(
+    LPCWSTR deviceInterfacePath,
+    REFIID riid,
+    void *activationParams,
+    void *completionHandler,
+    BlippyActOp **activationOperation);
+
+// Heap-allocated, atomically refcounted COM completion handler (never stack-allocated, safe on timeout).
+typedef struct BlippyActHandler {
+    const void *lpVtbl;
+    volatile LONG refcount;
+    HANDLE done_ev;
+} BlippyActHandler;
+
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(BlippyActHandler *This, REFIID riid, void **ppv);
+    ULONG   (STDMETHODCALLTYPE *AddRef)(BlippyActHandler *This);
+    ULONG   (STDMETHODCALLTYPE *Release)(BlippyActHandler *This);
+    HRESULT (STDMETHODCALLTYPE *ActivateCompleted)(BlippyActHandler *This, BlippyActOp *op);
+} BlippyActHandlerVtbl;
+
+static HRESULT STDMETHODCALLTYPE act_h_qi(BlippyActHandler *self, REFIID riid, void **ppv) {
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, &kIID_IUnknown) ||
+        IsEqualIID(riid, &kIID_IAgileObject) ||
+        IsEqualIID(riid, &kIID_IActAudioCompletion)) {
+        *ppv = self;
+        InterlockedIncrement(&self->refcount);
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE act_h_addref(BlippyActHandler *self) {
+    return (ULONG)InterlockedIncrement(&self->refcount);
+}
+
+static ULONG STDMETHODCALLTYPE act_h_release(BlippyActHandler *self) {
+    LONG r = InterlockedDecrement(&self->refcount);
+    if (r == 0) {
+        if (self->done_ev) CloseHandle(self->done_ev);
+        free(self);
+    }
+    return (ULONG)r;
+}
+
+static HRESULT STDMETHODCALLTYPE act_h_completed(BlippyActHandler *self, BlippyActOp *op) {
+    (void)op;
+    if (self->done_ev) SetEvent(self->done_ev);
+    return S_OK;
+}
+
+static const BlippyActHandlerVtbl kActHandlerVtbl = {
+    act_h_qi,
+    act_h_addref,
+    act_h_release,
+    act_h_completed
+};
+
+static HMODULE g_mmdevapi_dll = NULL;
+static pfn_ActivateAudioInterfaceAsync g_fn_activate_async = NULL;
+static int g_act_api_loaded = 0; // 0 = untried, 1 = available, -1 = unavailable
+
+static int ensure_activate_async(void) {
+    if (g_act_api_loaded != 0) return (g_act_api_loaded > 0);
+    g_mmdevapi_dll = LoadLibraryExW(L"mmdevapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (g_mmdevapi_dll) {
+        g_fn_activate_async = (pfn_ActivateAudioInterfaceAsync)GetProcAddress(
+            g_mmdevapi_dll, "ActivateAudioInterfaceAsync");
+    }
+    g_act_api_loaded = (g_fn_activate_async != NULL) ? 1 : -1;
+    return (g_act_api_loaded > 0);
+}
+
+static int open_ch_process_loopback(WasapiCh *c, DWORD pid, int include_tree) {
+    if (pid == 0 || !ensure_activate_async()) return -1;
+
+    BlippyActHandler *handler = (BlippyActHandler *)calloc(1, sizeof(BlippyActHandler));
+    if (!handler) return -2;
+    handler->lpVtbl = &kActHandlerVtbl;
+    handler->refcount = 1;
+    handler->done_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!handler->done_ev) {
+        free(handler);
+        return -2;
+    }
+
+    BlippyActivationParams params;
+    ZeroMemory(&params, sizeof(params));
+    params.ActivationType = 1u; // AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK
+    params.ProcessLoopbackParams.TargetProcessId = pid;
+    params.ProcessLoopbackParams.ProcessLoopbackMode = include_tree ? 0u : 1u;
+
+    BlippyBlobPropVariant pv;
+    ZeroMemory(&pv, sizeof(pv));
+    pv.vt = 65u; // VT_BLOB
+    pv.cbSize = (DWORD)sizeof(params);
+    pv.pBlobData = (BYTE *)&params;
+
+    BlippyActOp *op = NULL;
+    HRESULT hr = g_fn_activate_async(
+        L"VAD\\Process_Loopback",
+        &kIID_IAudioClient,
+        &pv,
+        handler,
+        &op);
+    if (FAILED(hr) || !op) {
+        act_h_release(handler);
+        return -3;
+    }
+
+    DWORD wr = WaitForSingleObject(handler->done_ev, 1000u);
+    if (wr != WAIT_OBJECT_0) {
+        op->lpVtbl->Release(op);
+        act_h_release(handler);
+        return -4;
+    }
+
+    HRESULT act_hr = E_FAIL;
+    IUnknown *unk = NULL;
+    hr = op->lpVtbl->GetActivateResult(op, &act_hr, &unk);
+    op->lpVtbl->Release(op);
+    act_h_release(handler);
+    if (FAILED(hr) || FAILED(act_hr) || !unk) {
+        if (unk) IUnknown_Release(unk);
+        return -5;
+    }
+
+    IAudioClient *client = NULL;
+    hr = IUnknown_QueryInterface(unk, &kIID_IAudioClient, (void **)&client);
+    IUnknown_Release(unk);
+    if (FAILED(hr) || !client) return -6;
+
+    // Do NOT call GetMixFormat() on process loopback (returns E_NOTIMPL).
+    // Initialize directly at 48 kHz stereo 32-bit float.
+    WAVEFORMATEXTENSIBLE fmt;
+    ZeroMemory(&fmt, sizeof(fmt));
+    fmt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    fmt.Format.nChannels = 2;
+    fmt.Format.nSamplesPerSec = 48000;
+    fmt.Format.nBlockAlign = 8;
+    fmt.Format.nAvgBytesPerSec = 48000u * 8u;
+    fmt.Format.wBitsPerSample = 32;
+    fmt.Format.cbSize = 22;
+    fmt.Samples.wValidBitsPerSample = 32;
+    fmt.dwChannelMask = 0x3u;
+    fmt.SubFormat = kSubTypeFloat;
+
+    DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK |
+                  AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+                  AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                  AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+
+    IAudioCaptureClient *cap = NULL;
+    HANDLE ev = NULL;
+    int16_t *ring = NULL;
+    int rc = -7;
+
+    ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!ev) goto fail_pl;
+    if (FAILED(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, flags, 1000000, 0, &fmt.Format, NULL))) {
+        rc = -8;
+        goto fail_pl;
+    }
+    if (FAILED(IAudioClient_SetEventHandle(client, ev))) { rc = -9; goto fail_pl; }
+    if (FAILED(IAudioClient_GetService(client, &kIID_IAudioCaptureClient, (void **)&cap)) || !cap) {
+        rc = -10;
+        goto fail_pl;
+    }
+    ring = (int16_t *)calloc((size_t)RING_FRAMES * 2u, sizeof(int16_t));
+    if (!ring) { rc = -11; goto fail_pl; }
+    if (FAILED(IAudioClient_Start(client))) { rc = -12; goto fail_pl; }
+
+    AcquireSRWLockExclusive(&g_ch_lock);
+    c->dev = NULL;
+    c->client = client;
+    c->cap = cap;
+    c->ev = ev;
+    c->channels = 2;
+    c->role = include_tree ? CH_ROLE_GAME_INC : CH_ROLE_DESK_EXC;
+    c->ring = ring;
+    InterlockedExchange(&c->head, 0);
+    InterlockedExchange(&c->tail, 0);
+    InterlockedExchange64(&c->last_data_tick, (LONG64)GetTickCount64());
+    InterlockedExchange64(&c->last_qpc_hns, 0);
+    InterlockedExchange(&c->qpc_seq, 0);
+    InterlockedExchange(&c->last_qpc_head, 0);
+    InterlockedExchange(&c->active, 1);
+    ReleaseSRWLockExclusive(&g_ch_lock);
+    return 0;
+
+fail_pl:
+    if (client) IAudioClient_Stop(client);
+    if (cap) IAudioCaptureClient_Release(cap);
+    if (client) IAudioClient_Release(client);
+    if (ev) CloseHandle(ev);
+    if (ring) free(ring);
+    return rc;
+}
 
 static wchar_t g_render_ids[MAX_RENDER_CH][256];
 
 static int is_render_id_open(const wchar_t *id, const int ok_render[MAX_RENDER_CH]) {
     if (!id || id[0] == L'\0') return 0;
     for (int i = 0; i < MAX_RENDER_CH; i++) {
-        if (ok_render[i] == 0 && g_render_ids[i][0] != L'\0' && wcscmp(g_render_ids[i], id) == 0) {
+        if (ok_render[i] == 0 && g_ch[i].role == CH_ROLE_DESK_SYS &&
+            g_render_ids[i][0] != L'\0' && wcscmp(g_render_ids[i], id) == 0) {
             return 1;
         }
     }
@@ -107,9 +388,9 @@ static int is_render_id_open(const wchar_t *id, const int ok_render[MAX_RENDER_C
 
 static int open_ch_dev(WasapiCh *c, int is_mic, IMMDevice *pre_dev, const wchar_t *dev_id);
 
-static void open_missing_render_devices(int ok_render[MAX_RENDER_CH]) {
+static void open_missing_render_devices(int ok_render[MAX_RENDER_CH], int start_slot) {
     int free_slot = -1;
-    for (int i = 0; i < MAX_RENDER_CH; i++) {
+    for (int i = start_slot; i < MAX_RENDER_CH; i++) {
         if (ok_render[i] != 0) { free_slot = i; break; }
     }
     if (free_slot < 0) return;
@@ -124,7 +405,7 @@ static void open_missing_render_devices(int ok_render[MAX_RENDER_CH]) {
         if (SUCCEEDED(IMMDeviceCollection_GetCount(col, &count))) {
             for (UINT i = 0u; i < count; i++) {
                 int slot = -1;
-                for (int s = 0; s < MAX_RENDER_CH; s++) {
+                for (int s = start_slot; s < MAX_RENDER_CH; s++) {
                     if (ok_render[s] != 0) { slot = s; break; }
                 }
                 if (slot < 0) break;
@@ -287,6 +568,7 @@ static int open_ch_dev(WasapiCh *c, int is_mic, IMMDevice *pre_dev, const wchar_
     c->cap = cap;
     c->ev = ev;
     c->channels = ch;
+    c->role = is_mic ? CH_ROLE_MIC : CH_ROLE_DESK_SYS;
     c->ring = ring;
     InterlockedExchange(&c->head, 0);
     InterlockedExchange(&c->tail, 0);
@@ -323,6 +605,7 @@ static void close_ch(WasapiCh *c) {
     InterlockedExchange(&c->qpc_seq, 0);
     InterlockedExchange(&c->last_qpc_head, 0);
     c->channels = 0;
+    c->role = CH_ROLE_NONE;
     ReleaseSRWLockExclusive(&g_ch_lock);
 
     release_ch_resources(dev, client, cap, ev, ring);
@@ -392,7 +675,7 @@ static void convert_to_stereo_i16(const float *src, uint16_t ch, uint32_t frames
 }
 
 // Returns 0 on success, -1 if device was lost/invalidated and channel must be closed.
-static int read_ch(WasapiCh *c, int is_mic) {
+static int read_ch(WasapiCh *c, int role) {
     if (!c->cap || !c->ring) return -1;
     UINT32 pkt = 0;
     int zero_iters = 0;
@@ -416,10 +699,27 @@ static int read_ch(WasapiCh *c, int is_mic) {
         }
         zero_iters = 0;
 
-        int32_t en_desk = (InterlockedCompareExchange(&g_enable_desk, 0, 0) != 0);
-        uint32_t vol = (uint32_t)InterlockedCompareExchange(is_mic ? &g_mic_vol : &g_desk_vol, 0, 0);
+        int32_t enabled = 1;
+        uint32_t vol = 100u;
+        if (role == CH_ROLE_MIC) {
+            enabled = (InterlockedCompareExchange(&g_want_mic, 0, 0) != 0);
+            vol = (uint32_t)InterlockedCompareExchange(&g_mic_vol, 0, 0);
+        } else if (role == CH_ROLE_GAME_INC) {
+            enabled = (InterlockedCompareExchange(&g_enable_game, 0, 0) != 0);
+            vol = (uint32_t)InterlockedCompareExchange(&g_game_vol, 0, 0);
+        } else if (role == CH_ROLE_DESK_SYS && InterlockedCompareExchange(&g_fallback_combine, 0, 0) != 0) {
+            int32_t eg = (InterlockedCompareExchange(&g_enable_game, 0, 0) != 0);
+            int32_t ed = (InterlockedCompareExchange(&g_enable_desk, 0, 0) != 0);
+            uint32_t gv = eg ? (uint32_t)InterlockedCompareExchange(&g_game_vol, 0, 0) : 0u;
+            uint32_t dv = ed ? (uint32_t)InterlockedCompareExchange(&g_desk_vol, 0, 0) : 0u;
+            enabled = (eg || ed);
+            vol = (gv > dv) ? gv : dv;
+        } else {
+            enabled = (InterlockedCompareExchange(&g_enable_desk, 0, 0) != 0);
+            vol = (uint32_t)InterlockedCompareExchange(&g_desk_vol, 0, 0);
+        }
         if (vol > 200u) vol = 200u;
-        int silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) || !data || (!is_mic && !en_desk) || (vol == 0u);
+        int silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) || !data || !enabled || (vol == 0u);
         uint16_t ch = c->channels;
 
         // Lock-free SPSC producer: drop newest frames beyond available space (never write c->tail).
@@ -473,6 +773,121 @@ static int read_ch(WasapiCh *c, int is_mic) {
 typedef HANDLE (WINAPI *pfn_AvSetMmThreadCharacteristicsW)(LPCWSTR, LPDWORD);
 typedef BOOL (WINAPI *pfn_AvRevertMmThreadCharacteristics)(HANDLE);
 
+static void close_render_slots(int ok_render[MAX_RENDER_CH]) {
+    for (int i = 0; i < MAX_RENDER_CH; i++) {
+        if (ok_render[i] == 0) {
+            close_ch(&g_ch[i]);
+            ok_render[i] = -1;
+            g_render_ids[i][0] = L'\0';
+        }
+    }
+}
+
+static void sync_loopback_slots(
+    int ok_render[MAX_RENDER_CH],
+    DWORD *cur_pid, int *cur_en_game, int *cur_en_desk,
+    int *desktop_masked, int *pl_failed_for_pid) {
+    DWORD pid = (DWORD)InterlockedCompareExchange(&g_game_pid, 0, 0);
+    int en_game = (InterlockedCompareExchange(&g_enable_game, 0, 0) != 0);
+    int en_desk = (InterlockedCompareExchange(&g_enable_desk, 0, 0) != 0);
+
+    if (pid != *cur_pid) {
+        // Mode or target game changed: tear down loopback slots cleanly before re-opening.
+        close_render_slots(ok_render);
+        *cur_pid = pid;
+        *desktop_masked = 0;
+        *pl_failed_for_pid = 0;
+        InterlockedExchange(&g_fallback_combine, 0);
+    }
+
+    if (pid > 0 && !(*pl_failed_for_pid)) {
+        // Game active: slot 0 = INCLUDE_TREE (game), slot 1 = EXCLUDE_TREE (desktop).
+        // Close any leftover system loopback slots from earlier fallback.
+        for (int i = 2; i < MAX_RENDER_CH; i++) {
+            if (ok_render[i] == 0) {
+                close_ch(&g_ch[i]);
+                ok_render[i] = -1;
+                g_render_ids[i][0] = L'\0';
+            }
+        }
+        // Slot 0: Game INCLUDE
+        if (en_game) {
+            if (ok_render[0] == 0 && g_ch[0].role != CH_ROLE_GAME_INC) {
+                close_ch(&g_ch[0]);
+                ok_render[0] = -1;
+                g_render_ids[0][0] = L'\0';
+            }
+            if (ok_render[0] != 0) {
+                if (open_ch_process_loopback(&g_ch[0], pid, 1) == 0) {
+                    ok_render[0] = 0;
+                } else if (!ensure_activate_async()) {
+                    *pl_failed_for_pid = 1;
+                    InterlockedExchange(&g_fallback_combine, 1);
+                }
+            }
+        } else if (ok_render[0] == 0) {
+            close_ch(&g_ch[0]);
+            ok_render[0] = -1;
+            g_render_ids[0][0] = L'\0';
+        }
+
+        // Slot 1: Desktop EXCLUDE (with anti-duplication mask if EXCLUDE fails while Game INCLUDE is active).
+        if (!(*pl_failed_for_pid)) {
+            if (en_desk) {
+                if (ok_render[1] == 0 && g_ch[1].role != CH_ROLE_DESK_EXC && ok_render[0] == 0) {
+                    // Anti-duplication: mask fallback desktop while Game INCLUDE is active.
+                    close_ch(&g_ch[1]);
+                    ok_render[1] = -1;
+                    g_render_ids[1][0] = L'\0';
+                    *desktop_masked = 1;
+                } else if (ok_render[1] != 0) {
+                    if (open_ch_process_loopback(&g_ch[1], pid, 0) == 0) {
+                        ok_render[1] = 0;
+                        *desktop_masked = 0;
+                    } else if (!ensure_activate_async()) {
+                        *pl_failed_for_pid = 1;
+                        InterlockedExchange(&g_fallback_combine, 1);
+                    } else if (ok_render[0] == 0) {
+                        // Game INCLUDE is active: NEVER open system eRender fallback (would double game +6 dB).
+                        *desktop_masked = 1;
+                    } else {
+                        // Game INCLUDE is off/failed: safe to fall back to system eRender endpoints.
+                        *desktop_masked = 0;
+                        open_missing_render_devices(ok_render, 1);
+                    }
+                }
+            } else {
+                if (ok_render[1] == 0) {
+                    close_ch(&g_ch[1]);
+                    ok_render[1] = -1;
+                    g_render_ids[1][0] = L'\0';
+                }
+                *desktop_masked = 0;
+            }
+        }
+    }
+
+    if (pid == 0 || *pl_failed_for_pid) {
+        // No game (or legacy Windows < 2004 fallback): use active eRender loopback endpoints.
+        int want_sys = (*pl_failed_for_pid) ? (en_game || en_desk) : en_desk;
+        if (want_sys) {
+            for (int i = 0; i < MAX_RENDER_CH; i++) {
+                if (ok_render[i] == 0 && g_ch[i].role != CH_ROLE_DESK_SYS) {
+                    close_ch(&g_ch[i]);
+                    ok_render[i] = -1;
+                    g_render_ids[i][0] = L'\0';
+                }
+            }
+            open_missing_render_devices(ok_render, 0);
+        } else {
+            close_render_slots(ok_render);
+        }
+    }
+
+    *cur_en_game = en_game;
+    *cur_en_desk = en_desk;
+}
+
 static DWORD WINAPI wasapi_thread(LPVOID param) {
     (void)param;
     HRESULT co_hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -498,33 +913,50 @@ static DWORD WINAPI wasapi_thread(LPVOID param) {
         ok_render[i] = -1;
         g_render_ids[i][0] = L'\0';
     }
-    open_missing_render_devices(ok_render);
+    DWORD cur_pid = 0;
+    int cur_en_game = -1;
+    int cur_en_desk = -1;
+    int desktop_masked = 0;
+    int pl_failed_for_pid = 0;
+    sync_loopback_slots(ok_render, &cur_pid, &cur_en_game, &cur_en_desk, &desktop_masked, &pl_failed_for_pid);
+
     int want_mic = (InterlockedCompareExchange(&g_want_mic, 0, 0) != 0);
     int ok_mic = want_mic ? open_ch(&g_ch[MIC_CH], 1) : -1;
     ULONGLONG next_render_scan = GetTickCount64() + 2000ULL;
     ULONGLONG retry_mic_tick = (!want_mic || ok_mic == 0) ? 0ULL : (GetTickCount64() + 1000ULL);
 
     while (InterlockedCompareExchange(&g_running, 0, 0) != 0) {
-        HANDLE hs[1 + MAX_CH];
+        HANDLE hs[2 + MAX_CH];
         DWORD nh = 0;
         hs[nh++] = g_stop_ev;
+        if (g_reconfig_ev) hs[nh++] = g_reconfig_ev;
         for (int i = 0; i < MAX_RENDER_CH; i++) {
             if (ok_render[i] == 0 && g_ch[i].ev) hs[nh++] = g_ch[i].ev;
         }
         if (ok_mic == 0 && g_ch[MIC_CH].ev) hs[nh++] = g_ch[MIC_CH].ev;
 
-        DWORD wait_ms = (nh > 1) ? 100u : 500u;
+        DWORD wait_ms = (nh > 2) ? 100u : 500u;
         WaitForMultipleObjects(nh, hs, FALSE, wait_ms);
 
         if (InterlockedCompareExchange(&g_running, 0, 0) == 0) break;
+
+        // Apply game_pid / enable_* changes in < 1 ms when g_reconfig_ev fires.
+        DWORD new_pid = (DWORD)InterlockedCompareExchange(&g_game_pid, 0, 0);
+        int new_eg = (InterlockedCompareExchange(&g_enable_game, 0, 0) != 0);
+        int new_ed = (InterlockedCompareExchange(&g_enable_desk, 0, 0) != 0);
+        if (new_pid != cur_pid || new_eg != cur_en_game || new_ed != cur_en_desk) {
+            sync_loopback_slots(ok_render, &cur_pid, &cur_en_game, &cur_en_desk, &desktop_masked, &pl_failed_for_pid);
+            next_render_scan = GetTickCount64() + 2000ULL;
+        }
+
         for (int i = 0; i < MAX_RENDER_CH; i++) {
-            if (ok_render[i] == 0 && read_ch(&g_ch[i], 0) != 0) {
+            if (ok_render[i] == 0 && read_ch(&g_ch[i], g_ch[i].role) != 0) {
                 close_ch(&g_ch[i]);
                 ok_render[i] = -1;
                 g_render_ids[i][0] = L'\0';
             }
         }
-        if (ok_mic == 0 && read_ch(&g_ch[MIC_CH], 1) != 0) {
+        if (ok_mic == 0 && read_ch(&g_ch[MIC_CH], CH_ROLE_MIC) != 0) {
             close_ch(&g_ch[MIC_CH]);
             ok_mic = -1;
             retry_mic_tick = GetTickCount64() + 1000ULL;
@@ -532,7 +964,7 @@ static DWORD WINAPI wasapi_thread(LPVOID param) {
 
         ULONGLONG now = GetTickCount64();
         if (now >= next_render_scan) {
-            open_missing_render_devices(ok_render);
+            sync_loopback_slots(ok_render, &cur_pid, &cur_en_game, &cur_en_desk, &desktop_masked, &pl_failed_for_pid);
             next_render_scan = now + 2000ULL;
         }
         if (want_mic && ok_mic != 0 && now >= retry_mic_tick) {
@@ -541,12 +973,7 @@ static DWORD WINAPI wasapi_thread(LPVOID param) {
         }
     }
 
-    for (int i = 0; i < MAX_RENDER_CH; i++) {
-        if (ok_render[i] == 0) {
-            close_ch(&g_ch[i]);
-            g_render_ids[i][0] = L'\0';
-        }
-    }
+    close_render_slots(ok_render);
     if (ok_mic == 0) close_ch(&g_ch[MIC_CH]);
     if (mmcss_handle && fn_revert_mm) {
         fn_revert_mm(mmcss_handle);
@@ -566,7 +993,10 @@ int32_t win_wasapi_start(int32_t enable_mic) {
     }
     InterlockedExchange(&g_want_mic, enable_mic ? 1 : 0);
     g_stop_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!g_stop_ev) {
+    g_reconfig_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!g_stop_ev || !g_reconfig_ev) {
+        if (g_stop_ev) { CloseHandle(g_stop_ev); g_stop_ev = NULL; }
+        if (g_reconfig_ev) { CloseHandle(g_reconfig_ev); g_reconfig_ev = NULL; }
         ReleaseSRWLockExclusive(&g_ctrl_lock);
         return -1;
     }
@@ -574,8 +1004,8 @@ int32_t win_wasapi_start(int32_t enable_mic) {
     g_thread = CreateThread(NULL, 0, wasapi_thread, NULL, 0, NULL);
     if (!g_thread) {
         InterlockedExchange(&g_running, 0);
-        CloseHandle(g_stop_ev);
-        g_stop_ev = NULL;
+        CloseHandle(g_stop_ev); g_stop_ev = NULL;
+        CloseHandle(g_reconfig_ev); g_reconfig_ev = NULL;
         ReleaseSRWLockExclusive(&g_ctrl_lock);
         return -2;
     }
@@ -585,7 +1015,7 @@ int32_t win_wasapi_start(int32_t enable_mic) {
 
 void win_wasapi_stop(void) {
     AcquireSRWLockExclusive(&g_ctrl_lock);
-    if (InterlockedExchange(&g_running, 0) == 0 && !g_thread && !g_stop_ev) {
+    if (InterlockedExchange(&g_running, 0) == 0 && !g_thread && !g_stop_ev && !g_reconfig_ev) {
         ReleaseSRWLockExclusive(&g_ctrl_lock);
         return;
     }
@@ -599,6 +1029,10 @@ void win_wasapi_stop(void) {
     if (g_stop_ev) {
         CloseHandle(g_stop_ev);
         g_stop_ev = NULL;
+    }
+    if (g_reconfig_ev) {
+        CloseHandle(g_reconfig_ev);
+        g_reconfig_ev = NULL;
     }
     ReleaseSRWLockExclusive(&g_ctrl_lock);
 }
