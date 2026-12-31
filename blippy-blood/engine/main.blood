@@ -187,8 +187,11 @@ priv fn drain_audio_to_pcm(
         accum_frames += got
         if accum_frames >= PCM_CHUNK_FRAMES {
             let chunk_pts = audio_origin_hns + (audio_frames_emitted.to_i64() * HNS_PER_SEC) / AUDIO_RATE.to_i64()
-            // Resync timeline after prolonged silence or WASAPI ring overflow using real WASAPI QPC position.
-            if now_hns - chunk_pts > 2500000i64 {
+            // Resync timeline ONLY on genuine prolonged silence / WASAPI ring overflow (>1.5s, exceeding
+            // the 1.36s RING_FRAMES buffer). Shorter capture-thread stalls (e.g. 200-800ms during heavy
+            // motion or ring relinearize) lose zero audio samples; resyncing early would stamp those valid
+            // buffered samples late and permanently desync the rest of the clip.
+            if now_hns - chunk_pts > 15000000i64 {
                 let qpc_abs = WinHost.wasapi_last_qpc_hns(0i32)
                 if qpc_abs <= 0i64 {
                     qpc_abs = WinHost.wasapi_last_qpc_hns(1i32)
@@ -197,7 +200,7 @@ priv fn drain_audio_to_pcm(
                 if qpc_abs > 0i64 {
                     let qpc_session = WinHost.abs_to_session_100ns(qpc_abs.to_u64())
                     let cand = qpc_session - PCM_CHUNK_HNS
-                    if cand > chunk_pts && now_hns - cand <= 2500000i64 && qpc_session <= now_hns + 500000i64 {
+                    if cand > chunk_pts && now_hns - cand <= 15000000i64 && qpc_session <= now_hns + 500000i64 {
                         anchored = cand
                     }
                 }
