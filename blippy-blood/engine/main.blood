@@ -188,7 +188,7 @@ priv fn drain_audio_to_pcm(
         if accum_frames >= PCM_CHUNK_FRAMES {
             let chunk_pts = audio_origin_hns + (audio_frames_emitted.to_i64() * HNS_PER_SEC) / AUDIO_RATE.to_i64()
             // Resync timeline after prolonged silence or WASAPI ring overflow using real WASAPI QPC position.
-            if now_hns - chunk_pts > 1000000i64 {
+            if now_hns - chunk_pts > 2500000i64 {
                 let qpc_abs = WinHost.wasapi_last_qpc_hns(0i32)
                 if qpc_abs <= 0i64 {
                     qpc_abs = WinHost.wasapi_last_qpc_hns(1i32)
@@ -197,13 +197,15 @@ priv fn drain_audio_to_pcm(
                 if qpc_abs > 0i64 {
                     let qpc_session = WinHost.abs_to_session_100ns(qpc_abs.to_u64())
                     let cand = qpc_session - PCM_CHUNK_HNS
-                    if cand > chunk_pts && now_hns - cand <= 1000000i64 && qpc_session <= now_hns + 500000i64 {
+                    if cand > chunk_pts && now_hns - cand <= 2500000i64 && qpc_session <= now_hns + 500000i64 {
                         anchored = cand
                     }
                 }
-                audio_origin_hns = anchored
-                audio_frames_emitted = 0u64
-                chunk_pts = audio_origin_hns
+                if anchored > chunk_pts {
+                    audio_origin_hns = anchored
+                    audio_frames_emitted = 0u64
+                    chunk_pts = audio_origin_hns
+                }
             }
             audio_frames_emitted += PCM_CHUNK_FRAMES
             if !chunk_nonzero {
@@ -253,6 +255,7 @@ priv fn encode_pcm_snapshot_to_aac(
     pcm_lengths: [u64],
     pcm_pts: [i64],
     base_pts: i64,
+    max_audio_hns: i64,
     mut a_data: Vec<u8>,
     mut a_offsets: Vec<u64>,
     mut a_lengths: Vec<u64>
@@ -275,18 +278,25 @@ priv fn encode_pcm_snapshot_to_aac(
     let pushed: u64 = 0u64
 
     loop (i: u64 = 0u64) {
-        if i >= n { break }
+        if i >= n || next_pts >= max_audio_hns { break }
         let m_pts = pcm_pts[i]
         if m_pts < base_pts {
             continue(i + 1u64)
         }
         let target_rel: i64 = m_pts - base_pts
-        while target_rel - next_pts >= PCM_CHUNK_HNS {
+        // Skip stale/overlapping chunks so reconnects or resyncs never push audio later than video.
+        if target_rel + PCM_CHUNK_HNS <= next_pts {
+            continue(i + 1u64)
+        }
+        while target_rel - next_pts >= PCM_CHUNK_HNS && next_pts < max_audio_hns {
             if WinSaveMf.aac_push_bytes(aac_h, zero_bytes, next_pts) != 0i32 {
                 return false
             }
-            next_pts += PCM_CHUNK_HNS
             pushed += 1u64
+            next_pts = (pushed.to_i64() * PCM_CHUNK_FRAMES.to_i64() * HNS_PER_SEC) / AUDIO_RATE.to_i64()
+        }
+        if next_pts >= max_audio_hns {
+            break
         }
         let m_len = pcm_lengths[i]
         let rc = if m_len > 0u64 {
@@ -299,8 +309,8 @@ priv fn encode_pcm_snapshot_to_aac(
         if rc != 0i32 {
             return false
         }
-        next_pts += PCM_CHUNK_HNS
         pushed += 1u64
+        next_pts = (pushed.to_i64() * PCM_CHUNK_FRAMES.to_i64() * HNS_PER_SEC) / AUDIO_RATE.to_i64()
         continue(i + 1u64)
     }
     if pushed == 0u64 {
@@ -483,22 +493,23 @@ priv fn save_snapshot_to_mp4(move snap: SaveSnapshot, is_bg: bool) -> u8 needs {
     if is_bg {
         let _ = WinSaveHost.set_current_thread_bg_eco()
     }
-    let a_data: Vec<u8> = Vec.new()
-    let a_offsets: Vec<u64> = Vec.new()
-    let a_lengths: Vec<u64> = Vec.new()
-    if !encode_pcm_snapshot_to_aac(
-        snap.pcm_data, snap.pcm_offsets, snap.pcm_lengths, snap.pcm_pts,
-        snap.base_pts, mut a_data, mut a_offsets, mut a_lengths
-    ) {
-        return 16u8
-    }
-
     let frame_dur: i64 = HNS_PER_SEC / snap.fps.to_i64()
     let tail_span: i64 = snap.end_now_hns - (snap.base_pts + snap.prev_pts)
     let last_dur: i64 = if tail_span > frame_dur {
         if tail_span > HNS_PER_SEC * 2i64 { HNS_PER_SEC * 2i64 } else { tail_span }
     } else {
         frame_dur
+    }
+    let max_audio_hns: i64 = snap.prev_pts + last_dur + PCM_CHUNK_HNS
+
+    let a_data: Vec<u8> = Vec.new()
+    let a_offsets: Vec<u64> = Vec.new()
+    let a_lengths: Vec<u64> = Vec.new()
+    if !encode_pcm_snapshot_to_aac(
+        snap.pcm_data, snap.pcm_offsets, snap.pcm_lengths, snap.pcm_pts,
+        snap.base_pts, max_audio_hns, mut a_data, mut a_offsets, mut a_lengths
+    ) {
+        return 16u8
     }
 
     let (total_sz, prefix, moov) = blippy_mp4_mux.mp4_stream_parts(
