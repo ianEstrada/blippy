@@ -34,6 +34,20 @@
 2. Run it — single standalone **`2.73 MB`** `.exe`, no installer or extra files.
 3. Press **`F9`** (or your custom hotkey) anytime to save your clip.
 
+## Performance
+
+<div align="center">
+
+![Blippy vs Clippy 0.5.1 Performance Highlights](docs/assets/perf-hero.svg)
+
+<br>
+
+![Verified Live Benchmark Matrix: Blippy v0.0.2 vs Clippy 0.5.1](docs/assets/perf-matrix.svg)
+
+</div>
+
+<sub>Measured on Ryzen 5 7500F · RTX 2080 · Windows 11 with Fortnite open in background (`4,863 MB` WS), identical config (`1920×1080 · 60 fps · 60 s · 60 Mbps`). Active desktop totals sum both Blippy processes (`tray + --record`).</sub>
+
 ## Why Blippy?
 
 - **Blood + C11 native capture engine** linked with a thin Rust `egui` UI into a single **`2.73 MB`** `.exe` (`-25.4%` smaller than Clippy 0.5.1's `3.66 MB`).
@@ -53,20 +67,6 @@
 | **Video Buffer & Muxer** | Contiguous circular `VideoRing` (GOP-aligned trim, hysteresis buffer shrink) + zero-alloc streaming **Blood** MP4 muxer (`ftyp`+`mdat`+`moov`). |
 | **Live Audio** | Native C11 WASAPI capture mixed into a single `RAW PCM i16` @ 48 kHz ring with exact 64-bit aligned digital-zero checks, silence/overflow PTS resync, and AAC encoding only on save. |
 | **UI Shell** | Thin Rust `eframe`/`egui` staticlib (`opt-level = "z"`, LTO) for Settings & Editor, calling Blood `@export` + C11 (`win_ui_bridge.c`) for config/RAM sanitization, IPC, autostart, logging, mic enumeration, and HTTPS-only updates. |
-
-## Performance
-
-<div align="center">
-
-![Blippy vs Clippy 0.5.1 Performance Highlights](docs/assets/perf-hero.svg)
-
-<br>
-
-![Verified Live Benchmark Matrix: Blippy v0.0.2 vs Clippy 0.5.1](docs/assets/perf-matrix.svg)
-
-</div>
-
-<sub>Measured on Ryzen 5 7500F · RTX 2080 · Windows 11 with Fortnite open in background (`4,863 MB` WS), identical config (`1920×1080 · 60 fps · 60 s · 60 Mbps`). Active desktop totals sum both Blippy processes (`tray + --record`).</sub>
 
 ---
 
