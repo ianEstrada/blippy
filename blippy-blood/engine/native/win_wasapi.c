@@ -63,11 +63,105 @@ void win_wasapi_set_audio_opts(int32_t enable_desk, uint32_t desk_vol, uint32_t 
     InterlockedExchange(&g_mic_vol, (LONG)mic_vol);
 }
 
-static const GUID kCLSID_MMDeviceEnumerator = { 0xBCDE0395, 0xE52F, 0x467C, { 0x8E,0x3D,0xC4,0x57,0x92,0x91,0x69,0x2E } };
-static const GUID kIID_IMMDeviceEnumerator  = { 0xA95664D2, 0x9614, 0x4F35, { 0xA7,0x46,0xDE,0x8D,0xB6,0x36,0x17,0xE6 } };
-static const GUID kIID_IAudioClient         = { 0x1CB9AD4C, 0xDBFA, 0x4c32, { 0xB1,0x78,0xC2,0xF5,0x68,0xA7,0x03,0xB2 } };
-static const GUID kIID_IAudioCaptureClient  = { 0xC8ADBD64, 0xE71E, 0x48a0, { 0xA4,0xDE,0x18,0x5C,0x39,0x5C,0xD3,0x17 } };
-static const GUID kSubTypeFloat             = { 0x00000003, 0x0000, 0x0010, { 0x80,0x00,0x00,0xAA,0x00,0x38,0x9B,0x71 } };
+static const GUID kCLSID_MMDeviceEnumerator   = { 0xBCDE0395, 0xE52F, 0x467C, { 0x8E,0x3D,0xC4,0x57,0x92,0x91,0x69,0x2E } };
+static const GUID kIID_IMMDeviceEnumerator    = { 0xA95664D2, 0x9614, 0x4F35, { 0xA7,0x46,0xDE,0x8D,0xB6,0x36,0x17,0xE6 } };
+static const GUID kIID_IMMDeviceCollection    = { 0x0BD7A1BE, 0x7A1A, 0x44DB, { 0x83,0x97,0xCC,0x53,0x92,0x38,0x7B,0x5E } };
+static const GUID kIID_IAudioClient           = { 0x1CB9AD4C, 0xDBFA, 0x4c32, { 0xB1,0x78,0xC2,0xF5,0x68,0xA7,0x03,0xB2 } };
+static const GUID kIID_IAudioCaptureClient    = { 0xC8ADBD64, 0xE71E, 0x48a0, { 0xA4,0xDE,0x18,0x5C,0x39,0x5C,0xD3,0x17 } };
+static const GUID kIID_IAudioMeterInformation = { 0xC02216F6, 0x8C67, 0x4B5B, { 0x9D,0x00,0xD0,0x08,0xE7,0x3E,0x00,0x64 } };
+static const GUID kSubTypeFloat               = { 0x00000003, 0x0000, 0x0010, { 0x80,0x00,0x00,0xAA,0x00,0x38,0x9B,0x71 } };
+
+// Minimal COM vtable wrapper for IAudioMeterInformation::GetPeakValue (avoids extra SDK header dep).
+typedef struct BlippyAudioMeterVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *This, REFIID riid, void **ppv);
+    ULONG   (STDMETHODCALLTYPE *AddRef)(void *This);
+    ULONG   (STDMETHODCALLTYPE *Release)(void *This);
+    HRESULT (STDMETHODCALLTYPE *GetPeakValue)(void *This, float *pfPeak);
+} BlippyAudioMeterVtbl;
+
+typedef struct BlippyAudioMeter {
+    BlippyAudioMeterVtbl *lpVtbl;
+} BlippyAudioMeter;
+
+static wchar_t g_desk_dev_id[256] = { 0 };
+static ULONGLONG g_desk_last_pkt_tick = 0ULL;
+
+static float probe_device_peak(IMMDevice *dev) {
+    if (!dev) return 0.0f;
+    BlippyAudioMeter *meter = NULL;
+    if (FAILED(IMMDevice_Activate(dev, &kIID_IAudioMeterInformation, CLSCTX_ALL, NULL, (void **)&meter)) || !meter) {
+        return 0.0f;
+    }
+    float peak = 0.0f;
+    if (FAILED(meter->lpVtbl->GetPeakValue(meter, &peak))) {
+        peak = 0.0f;
+    }
+    meter->lpVtbl->Release(meter);
+    return peak;
+}
+
+static IMMDevice *find_best_render_device(wchar_t *out_id, size_t out_cap) {
+    if (out_id && out_cap > 0u) out_id[0] = L'\0';
+    IMMDeviceEnumerator *en = NULL;
+    if (FAILED(CoCreateInstance(&kCLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &kIID_IMMDeviceEnumerator, (void **)&en)) || !en) {
+        return NULL;
+    }
+
+    IMMDevice *def_dev = NULL;
+    wchar_t def_id[256] = { 0 };
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eConsole, &def_dev)) && def_dev) {
+        LPWSTR wid = NULL;
+        if (SUCCEEDED(IMMDevice_GetId(def_dev, &wid)) && wid) {
+            lstrcpynW(def_id, wid, 256);
+            CoTaskMemFree(wid);
+        }
+    }
+
+    IMMDevice *best_dev = def_dev;
+    float best_peak = def_dev ? probe_device_peak(def_dev) : 0.0f;
+    wchar_t best_id[256];
+    lstrcpynW(best_id, def_id, 256);
+
+    // If default endpoint is silent, check other active render endpoints (e.g. front-panel 2nd output / headset).
+    if (best_peak <= 0.00001f) {
+        IMMDeviceCollection *col = NULL;
+        if (SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(en, eRender, DEVICE_STATE_ACTIVE, &col)) && col) {
+            UINT count = 0u;
+            if (SUCCEEDED(IMMDeviceCollection_GetCount(col, &count))) {
+                for (UINT i = 0u; i < count; i++) {
+                    IMMDevice *d = NULL;
+                    if (FAILED(IMMDeviceCollection_Item(col, i, &d)) || !d) continue;
+                    LPWSTR wid = NULL;
+                    wchar_t cur_id[256] = { 0 };
+                    if (SUCCEEDED(IMMDevice_GetId(d, &wid)) && wid) {
+                        lstrcpynW(cur_id, wid, 256);
+                        CoTaskMemFree(wid);
+                    }
+                    if (def_id[0] != L'\0' && wcscmp(cur_id, def_id) == 0) {
+                        IMMDevice_Release(d);
+                        continue;
+                    }
+                    float pk = probe_device_peak(d);
+                    if (pk > best_peak && pk > 0.00001f) {
+                        if (best_dev) IMMDevice_Release(best_dev);
+                        best_dev = d;
+                        best_peak = pk;
+                        lstrcpynW(best_id, cur_id, 256);
+                    } else {
+                        IMMDevice_Release(d);
+                    }
+                }
+            }
+            IMMDeviceCollection_Release(col);
+        }
+    }
+
+    IMMDeviceEnumerator_Release(en);
+    if (best_dev && out_id && out_cap > 0u) {
+        lstrcpynW(out_id, best_id, (int)out_cap);
+    }
+    return best_dev;
+}
 
 #ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
 #define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
@@ -110,8 +204,8 @@ static void release_ch_resources(
     if (ring)   { free(ring); }
 }
 
-static int open_ch(WasapiCh *c, int is_mic) {
-    IMMDevice *dev = NULL;
+static int open_ch_dev(WasapiCh *c, int is_mic, IMMDevice *pre_dev, const wchar_t *dev_id) {
+    IMMDevice *dev = pre_dev;
     IAudioClient *client = NULL;
     IAudioCaptureClient *cap = NULL;
     HANDLE ev = NULL;
@@ -119,14 +213,16 @@ static int open_ch(WasapiCh *c, int is_mic) {
     uint16_t ch = 2;
     int rc = -1;
 
-    IMMDeviceEnumerator *en = NULL;
-    if (FAILED(CoCreateInstance(&kCLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &kIID_IMMDeviceEnumerator, (void **)&en)) || !en) {
-        goto fail;
+    if (!dev) {
+        IMMDeviceEnumerator *en = NULL;
+        if (FAILED(CoCreateInstance(&kCLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &kIID_IMMDeviceEnumerator, (void **)&en)) || !en) {
+            goto fail;
+        }
+        HRESULT hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(
+            en, is_mic ? eCapture : eRender, eConsole, &dev);
+        IMMDeviceEnumerator_Release(en);
+        if (FAILED(hr) || !dev) { rc = -2; goto fail; }
     }
-    HRESULT hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(
-        en, is_mic ? eCapture : eRender, eConsole, &dev);
-    IMMDeviceEnumerator_Release(en);
-    if (FAILED(hr) || !dev) { rc = -2; goto fail; }
 
     if (FAILED(IMMDevice_Activate(dev, &kIID_IAudioClient, CLSCTX_ALL, NULL, (void **)&client)) || !client) {
         rc = -3;
@@ -189,11 +285,30 @@ static int open_ch(WasapiCh *c, int is_mic) {
     InterlockedExchange64(&c->last_qpc_hns, 0);
     InterlockedExchange(&c->active, 1);
     ReleaseSRWLockExclusive(&g_ch_lock);
+    if (!is_mic) {
+        if (dev_id && dev_id[0] != L'\0') {
+            lstrcpynW(g_desk_dev_id, dev_id, 256);
+        } else {
+            g_desk_dev_id[0] = L'\0';
+        }
+        g_desk_last_pkt_tick = GetTickCount64();
+    }
     return 0;
 
 fail:
     release_ch_resources(dev, client, cap, ev, ring);
     return rc;
+}
+
+static int open_ch(WasapiCh *c, int is_mic) {
+    if (!is_mic) {
+        wchar_t id[256] = { 0 };
+        IMMDevice *best = find_best_render_device(id, 256);
+        if (best) {
+            return open_ch_dev(c, 0, best, id);
+        }
+    }
+    return open_ch_dev(c, is_mic, NULL, NULL);
 }
 
 static void close_ch(WasapiCh *c) {
@@ -338,7 +453,11 @@ static int read_ch(WasapiCh *c, int is_mic) {
         if (qpc_pos != 0u && (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) == 0u) {
             InterlockedExchange64(&c->last_qpc_hns, (LONG64)qpc_pos);
         }
-        InterlockedExchange64(&c->last_data_tick, (LONG64)GetTickCount64());
+        ULONGLONG tick_now = GetTickCount64();
+        InterlockedExchange64(&c->last_data_tick, (LONG64)tick_now);
+        if (!is_mic) {
+            g_desk_last_pkt_tick = tick_now;
+        }
 
         hr = IAudioCaptureClient_ReleaseBuffer(c->cap, frames);
         if (FAILED(hr)) return -1;
@@ -416,6 +535,22 @@ static DWORD WINAPI wasapi_thread(LPVOID param) {
         if (ok_desk != 0 && now >= retry_desk_tick) {
             ok_desk = open_ch(&g_ch[0], 0);
             retry_desk_tick = (ok_desk == 0) ? 0ULL : (GetTickCount64() + 1000ULL);
+        } else if (ok_desk == 0 && (now - g_desk_last_pkt_tick) >= 1500ULL) {
+            // Current render endpoint delivered 0 packets for >=1.5s; auto-switch if another output is playing audio.
+            wchar_t best_id[256] = { 0 };
+            IMMDevice *best = find_best_render_device(best_id, 256);
+            if (best) {
+                if (best_id[0] != L'\0' && wcscmp(best_id, g_desk_dev_id) != 0) {
+                    close_ch(&g_ch[0]);
+                    ok_desk = open_ch_dev(&g_ch[0], 0, best, best_id);
+                    retry_desk_tick = (ok_desk == 0) ? 0ULL : (GetTickCount64() + 1000ULL);
+                } else {
+                    IMMDevice_Release(best);
+                    g_desk_last_pkt_tick = now;
+                }
+            } else {
+                g_desk_last_pkt_tick = now;
+            }
         }
         if (want_mic && ok_mic != 0 && now >= retry_mic_tick) {
             ok_mic = open_ch(&g_ch[1], 1);
