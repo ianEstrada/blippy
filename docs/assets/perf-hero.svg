@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 426" width="920" height="426" role="img" aria-label="Blippy v1.0 vs Clippy 0.5.1 Performance Highlights">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 426" width="920" height="426" role="img" aria-label="Blippy v1.1 vs Clippy 0.5.1 Performance Highlights">
   <defs>
     <linearGradient id="bg-hero" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#09090d"/>
@@ -50,12 +50,12 @@
   <text x="486" y="96" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="12" font-weight="700">1080p60 3CH CPU</text>
 
   <rect x="686" y="28" width="202" height="92" rx="12" fill="url(#tile-fill)" stroke="url(#tile-stroke)" stroke-width="1"/>
-  <text x="704" y="72" fill="#FFFFFF" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="31" font-weight="800" letter-spacing="-0.6">2.77 MB</text>
-  <text x="704" y="96" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="12" font-weight="700">BLOOD ENGINE · -24.3%</text>
+  <text x="704" y="72" fill="#FFFFFF" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="31" font-weight="800" letter-spacing="-0.6">2.79 MB</text>
+  <text x="704" y="96" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="12" font-weight="700">BLOOD ENGINE · -23.9%</text>
 
   <!-- Divider + Section title -->
   <line x1="32" y1="142" x2="888" y2="142" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1"/>
-  <text x="32" y="170" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="15" font-weight="700">Clippy 0.5.1 (Rust) vs Blippy v1.0 (Blood) — Lower Is Better</text>
+  <text x="32" y="170" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="15" font-weight="700">Clippy 0.5.1 (Rust) vs Blippy v1.1 (Blood) — Lower Is Better</text>
 
   <!-- Legend -->
   <rect x="680" y="159" width="11" height="11" rx="3" fill="#52525B"/>
