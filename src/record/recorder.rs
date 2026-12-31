@@ -447,6 +447,8 @@ fn session(
     let mut prev_visible: Option<bool> = None;
     let mut ring = VideoRing::new(0);
     let mut prev_keep_secs = cfg.seconds;
+    // Cuándo empezó a sobrar >50% de capacidad en VideoRing (histéresis de 15 s para liberar picos).
+    let mut bloated_since: Option<i64> = None;
     // Desde cuándo el juego está adelante en el monitor que se graba, y si ya se avisó que ahí no llegan imágenes.
     let mut front_since: Option<i64> = None;
     let mut stall_told = false;
@@ -684,6 +686,23 @@ fn session(
         if shrunk_keep {
             ring.shrink_to_fit();
             mem::reclaim_all();
+            bloated_since = None;
+        } else {
+            const MIN_AUTO_SHRINK_CAP: usize = 32 * 1024 * 1024;
+            const AUTO_SHRINK_WAIT: i64 = 15 * 10_000_000;
+            let cap = ring.capacity();
+            let live = ring.byte_len();
+            if cap > MIN_AUTO_SHRINK_CAP && cap > live.saturating_mul(3) / 2 {
+                let since = *bloated_since.get_or_insert(now);
+                if now - since >= AUTO_SHRINK_WAIT {
+                    if ring.shrink_with_headroom(15, 16 * 1024 * 1024) {
+                        mem::reclaim_all();
+                    }
+                    bloated_since = None;
+                }
+            } else {
+                bloated_since = None;
+            }
         }
         au.masks.retain(|m| m.1 > a_min_pts);
 
@@ -878,15 +897,18 @@ fn save_clip(
     }
     let job = mux::Job { path, video_type, video_data, video_meta, base, frame_dur, qoa_audio, audio };
     let notify = notify.clone();
-    std::thread::spawn(move || match mux::write(job) {
-        Ok(p) => {
-            log(&format!("clip guardado: {}", p.display()));
-            notify(Event::Saved(p));
+    std::thread::spawn(move || {
+        match mux::write(job) {
+            Ok(p) => {
+                log(&format!("clip guardado: {}", p.display()));
+                notify(Event::Saved(p));
+            }
+            Err(e) => {
+                log(&format!("no se pudo guardar el clip: {e:?}"));
+                notify(Event::SaveFailed(e.to_string()));
+            }
         }
-        Err(e) => {
-            log(&format!("no se pudo guardar el clip: {e:?}"));
-            notify(Event::SaveFailed(e.to_string()));
-        }
+        mem::reclaim_all();
     });
     true
 }

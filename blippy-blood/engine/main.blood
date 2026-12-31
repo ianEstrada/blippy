@@ -1,0 +1,1112 @@
+namespace blippy_engine
+
+extern service WinHost {
+    fn init_tray(show_icon: i32) -> i32 = "win_init_tray"
+    fn fg_epoch() -> u64 = "win_fg_epoch"
+    fn should_quit() -> i32 = "win_should_quit"
+    fn take_save_request() -> i32 = "win_take_save_request"
+    fn take_reload_request() -> i32 = "win_take_reload_request"
+    fn rebind_hotkey(mods: u32, vk: u32) -> i32 = "win_rebind_hotkey"
+    fn take_ui_request() -> i32 = "win_take_ui_request"
+    fn spawn_self(mode: i32) -> i32 = "win_spawn_self"
+    fn hotkey_ok() -> i32 = "win_hotkey_ok"
+    fn set_tray_status(state: i32) = "win_set_tray_status"
+    fn wait_events(timeout_ms: u32) = "win_wait_events"
+    fn trim_working_set() = "win_trim_working_set"
+    fn query_foreground(
+        mut wx: i64, mut wy: i64, mut ww: i64, mut wh: i64,
+        mut mx: i64, mut my: i64, mut mw: i64, mut mh: i64,
+        mut name_buf: [u8], mut out_len: u32
+    ) -> i32 = "win_query_foreground"
+    fn shutdown_tray() = "win_shutdown_tray"
+    fn rec_parent_init() -> i32 = "win_rec_parent_init"
+    fn rec_spawn() -> i32 = "win_rec_spawn"
+    fn rec_is_alive() -> i32 = "win_rec_is_alive"
+    fn rec_signal_save() = "win_rec_signal_save"
+    fn rec_signal_stop() = "win_rec_signal_stop"
+    fn rec_wait_exit(timeout_ms: u32) -> i32 = "win_rec_wait_exit"
+    fn rec_parent_shutdown() = "win_rec_parent_shutdown"
+    fn rec_child_init() -> i32 = "win_rec_child_init"
+    fn rec_child_poll(mut out_flags: u32) -> i32 = "win_rec_child_poll"
+    fn rec_child_sleep_ms(ms: u32) = "win_rec_child_sleep_ms"
+    fn rec_child_close() = "win_rec_child_close"
+    fn now_100ns() -> i64 = "win_now_100ns"
+    fn sleep_100ns(hns: i64) = "win_sleep_100ns"
+    fn time_shutdown() = "win_time_shutdown"
+    fn dxgi_set_target_short(target_short: u32) = "win_dxgi_set_target_short"
+    fn dxgi_open(mut out_w: u32, mut out_h: u32, mut out_is_nvidia: i32) -> i32 = "win_dxgi_open"
+    fn dxgi_poll() -> i32 = "win_dxgi_poll"
+    fn dxgi_take_dirty() -> i32 = "win_dxgi_take_dirty"
+    fn dxgi_device_ptr() -> u64 = "win_dxgi_device_ptr"
+    fn dxgi_tex_ptr() -> u64 = "win_dxgi_tex_ptr"
+    fn dxgi_trim() = "win_dxgi_trim"
+    fn dxgi_close() = "win_dxgi_close"
+    fn wasapi_set_audio_opts(enable_desk: i32, desk_vol: u32, mic_vol: u32) = "win_wasapi_set_audio_opts"
+    fn wasapi_start(enable_mic: i32) -> i32 = "win_wasapi_start"
+    fn wasapi_stop() = "win_wasapi_stop"
+    fn wasapi_drain_at(mut out_pcm: [i16], dst_offset_elems: u32, max_frames: u32) -> u32 = "win_wasapi_drain_at"
+    fn wasapi_drain_bytes_at(mut dst_bytes: [u8], dst_off_bytes: u64, max_frames: u32, mut out_all_zero: i32) -> u32 = "win_wasapi_drain_bytes_at"
+    fn copy_from_ptr(src_ptr: u64, mut dst: [u8], len: u32) -> i32 = "win_copy_from_ptr"
+    fn read_file_utf8(path_utf8: [u8], mut dst: [u8], mut out_len: u32) -> i32 = "win_read_file_utf8"
+    fn local_stamp(mut dst: [u8], mut out_len: u32) -> i32 = "win_local_stamp"
+    fn read_seq_header(nvenc_session: u64, mut dst: [u8], mut out_len: u32) -> i32 = "win_read_seq_header"
+    fn extract_sps_pps(
+        annexb: [u8],
+        mut sps_out: [u8], mut sps_len: u32,
+        mut pps_out: [u8], mut pps_len: u32
+    ) -> i32 = "win_extract_sps_pps"
+    fn file_open_tmp(path_utf8: [u8], mut out_handle: u64) -> i32 = "win_file_open_tmp"
+    fn file_write(handle: u64, data: [u8]) -> i32 = "win_file_write"
+    fn file_write_annexb_avcc(handle: u64, data: [u8], offset: u64, pkt_len: u64) -> i32 = "win_file_write_annexb_avcc"
+    fn file_commit(handle: u64) -> i32 = "win_file_commit"
+    fn file_abort(handle: u64) = "win_file_abort"
+}
+
+extern service WinMf {
+    fn aac_open(sample_rate: u32, channels: u32, bitrate_bps: u32, mut out_handle: u64) -> i32 = "win_mf_aac_open"
+    fn aac_push(handle: u64, pcm: [i16], pts_100ns: i64) -> i32 = "win_mf_aac_push"
+    fn aac_push_bytes(handle: u64, pcm_bytes: [u8], pts_100ns: i64) -> i32 = "win_mf_aac_push_bytes"
+    fn aac_finish(handle: u64) -> i32 = "win_mf_aac_finish"
+    fn aac_data_len(handle: u64) -> u64 = "win_mf_aac_data_len"
+    fn aac_count(handle: u64) -> u64 = "win_mf_aac_count"
+    fn aac_copy_data(handle: u64, mut dst: [u8]) -> i32 = "win_mf_aac_copy_data"
+    fn aac_copy_meta(handle: u64, mut dst_offsets: [u64], mut dst_lengths: [u64]) -> i32 = "win_mf_aac_copy_meta"
+    fn aac_close(handle: u64) = "win_mf_aac_close"
+    fn h264_open(
+        d3d11_dev_ptr: u64, width: u32, height: u32, fps: u32, bitrate_bps: u32,
+        mut out_handle: u64, mut out_is_hw: i32
+    ) -> i32 = "win_mf_h264_open"
+    fn h264_encode(
+        handle: u64, d3d11_nv12_tex_ptr: u64, pts_100ns: i64, force_idr: i32,
+        mut out_data: u64, mut out_len: u32, mut out_pts: i64, mut out_is_idr: i32
+    ) -> i32 = "win_mf_h264_encode"
+    fn h264_read_seq_header(handle: u64, mut dst: [u8], mut out_len: u32) -> i32 = "win_mf_h264_read_seq_header"
+    fn h264_close(handle: u64) = "win_mf_h264_close"
+}
+
+extern service Nvenc {
+    fn create(
+        d3d11_device: u64, width: u32, height: u32, fps: u32, bitrate_bps: u32, use_bgra: i32,
+        mut out_session: u64
+    ) -> i32 = "nvenc_create"
+    fn encode(
+        session: u64, d3d11_tex: u64, pts_100ns: i64, force_idr: i32,
+        mut out_data: u64, mut out_len: u32, mut out_pts: i64, mut out_is_idr: i32
+    ) -> i32 = "nvenc_encode"
+    fn destroy(session: u64) = "nvenc_destroy"
+}
+
+extern service RustUi {
+    fn run(mode: i32, path_utf8: [u8]) -> i32 = "blippy_ui_run"
+}
+
+priv const HNS_PER_SEC: i64 = 10000000i64
+priv const SHRINK_INTERVAL_HNS: i64 = 150000000i64
+priv const SHRINK_MIN_CAP: u64 = 16777216u64 // 16 MB floor
+priv const PCM_SHRINK_MIN_CAP: u64 = 1048576u64 // 1 MB floor for 1-track stereo RAW PCM ring
+priv const PKT_BUF_BASE: u64 = 262144u64     // 256 KB reusable staging buffer
+priv const AUDIO_RATE: u32 = 48000u32
+priv const AUDIO_BITRATE_BPS: u32 = 192000u32
+priv const PCM_CHUNK_FRAMES: u64 = 1024u64    // Exact AAC frame size (4,096 B stereo i16)
+priv const PCM_CHUNK_BYTES: u64 = 4096u64
+priv const PCM_CHUNK_HNS: i64 = 213333i64     // 1024 / 48000 * 1e7
+priv const AUDIO_POLL_HNS: i64 = 850000i64    // ~85 ms batch drain (matches Blippy Rust)
+priv const MAX_ENC_FAILS: u32 = 8u32
+priv const KEY_EVERY_HNS: i64 = 20000000i64
+priv const UI_POLL_HNS: i64 = 500000i64       // 20 Hz tray/hotkey/IPC poll aligned with 50 ms backoff
+priv const STATIC_IDLE_AFTER_HNS: i64 = 5000000i64 // 500 ms static desktop -> 20 Hz VFR backoff
+priv const STATIC_POLL_HNS: i64 = 500000i64 // 50 ms backoff interval
+priv const ENC_NVENC: i32 = 0i32
+priv const ENC_MF: i32 = 1i32
+priv const REC_FLAG_SAVE: u32 = 1u32
+priv const REC_FLAG_STOP: u32 = 2u32
+priv const TRAY_IDLE: i32 = 0i32
+priv const TRAY_RECORDING: i32 = 1i32
+priv const TRAY_ERROR: i32 = 2i32
+
+priv fn check_foreground(mut name_buf: [u8]) -> bool needs { WinHost } {
+    let wx: i64 = 0i64
+    let wy: i64 = 0i64
+    let ww: i64 = 0i64
+    let wh: i64 = 0i64
+    let mx: i64 = 0i64
+    let my: i64 = 0i64
+    let mw: i64 = 0i64
+    let mh: i64 = 0i64
+    let out_len: u32 = 0u32
+    let ok = WinHost.query_foreground(
+        mut wx, mut wy, mut ww, mut wh,
+        mut mx, mut my, mut mw, mut mh,
+        mut name_buf, mut out_len
+    )
+    if ok == 0i32 || out_len == 0u32 || out_len.to_u64() > name_buf.len() {
+        return false
+    }
+    if !blippy_core.is_fullscreen(wx, wy, ww, wh, mx, my, mw, mh, 2i64) {
+        return false
+    }
+    let slice = name_buf[0..out_len.to_u64()]
+    let name = std.text.from_utf8_slice(slice) catch { std.Malformed { .. } => return false }
+    blippy_core.is_game_process(name)
+}
+
+// Direct raw-byte 1-track stereo i16 PCM drain (~0.01M cyc/s; zero codec on live path).
+// Uses fast 64-bit exact digital-zero check (NO mic gating/threshold) for silent 0-byte markers.
+priv fn drain_audio_to_pcm(
+    mut audio_origin_hns: i64,
+    mut audio_frames_emitted: u64,
+    mut pcm_buf: [u8],
+    mut accum_frames: u64,
+    mut chunk_nonzero: bool,
+    mut pcm_ring: blippy_core.VideoRing,
+    audio_keep_hns: i64,
+    now_hns: i64
+) needs { WinHost } {
+    let empty: Vec<u8> = Vec.new()
+    while true {
+        let need: u64 = PCM_CHUNK_FRAMES - accum_frames
+        let dst_off: u64 = accum_frames * 4u64
+        let is_zero: i32 = 1i32
+        let got: u64 = WinHost.wasapi_drain_bytes_at(mut pcm_buf, dst_off, need.to_u32(), mut is_zero).to_u64()
+        if got == 0u64 {
+            break
+        }
+        if is_zero == 0i32 {
+            chunk_nonzero = true
+        }
+        accum_frames += got
+        if accum_frames >= PCM_CHUNK_FRAMES {
+            let chunk_pts = audio_origin_hns + (audio_frames_emitted.to_i64() * HNS_PER_SEC) / AUDIO_RATE.to_i64()
+            // Resync timeline after prolonged silence or WASAPI ring overflow so audio never falls behind keep_hns.
+            if now_hns - chunk_pts > 2500000i64 {
+                audio_origin_hns = now_hns - PCM_CHUNK_HNS
+                audio_frames_emitted = 0u64
+                chunk_pts = audio_origin_hns
+            }
+            audio_frames_emitted += PCM_CHUNK_FRAMES
+            if !chunk_nonzero {
+                blippy_core.push_packet(mut pcm_ring, empty, chunk_pts, true)
+            } else {
+                blippy_core.push_packet(mut pcm_ring, pcm_buf, chunk_pts, true)
+            }
+            blippy_core.trim_before(mut pcm_ring, now_hns - audio_keep_hns)
+            accum_frames = 0u64
+            chunk_nonzero = false
+        }
+    }
+}
+
+priv fn maybe_shrink_ring(mut r: blippy_core.VideoRing, min_cap: u64) {
+    let cap = r.buf.len()
+    if cap > min_cap && cap * 2u64 > r.live_bytes * 3u64 {
+        let _ = blippy_core.shrink_with_headroom(mut r, 25u64, min_cap)
+    }
+}
+
+priv fn encode_pcm_ring_to_aac(
+    pcm_ring: blippy_core.VideoRing,
+    base_pts: i64,
+    mut a_data: Vec<u8>,
+    mut a_offsets: Vec<u64>,
+    mut a_lengths: Vec<u64>
+) -> bool needs { WinMf } {
+    a_data = Vec.new()
+    a_offsets = Vec.new()
+    a_lengths = Vec.new()
+    let n = pcm_ring.meta.len()
+    if n == 0u64 {
+        return true
+    }
+    let aac_h: u64 = 0u64
+    if WinMf.aac_open(AUDIO_RATE, 2u32, AUDIO_BITRATE_BPS, mut aac_h) != 0i32 || aac_h == 0u64 {
+        return false
+    }
+    defer WinMf.aac_close(aac_h)
+
+    let zero_bytes: Vec<u8> = Vec.filled(PCM_CHUNK_BYTES, 0u8)
+    let next_pts: i64 = 0i64
+    let pushed: u64 = 0u64
+
+    loop (i: u64 = 0u64) {
+        if i >= n { break }
+        let .Some(m) = pcm_ring.meta.get(i) else { break }
+        if m.pts < base_pts {
+            continue(i + 1u64)
+        }
+        let target_rel: i64 = m.pts - base_pts
+        while target_rel - next_pts >= PCM_CHUNK_HNS {
+            if WinMf.aac_push_bytes(aac_h, zero_bytes, next_pts) != 0i32 {
+                return false
+            }
+            next_pts += PCM_CHUNK_HNS
+            pushed += 1u64
+        }
+        let rc = if m.len > 0u64 {
+            let chunk = pcm_ring.buf.view_range(m.offset, m.offset + m.len)
+            WinMf.aac_push_bytes(aac_h, chunk, next_pts)
+        } else {
+            WinMf.aac_push_bytes(aac_h, zero_bytes, next_pts)
+        }
+        if rc != 0i32 {
+            return false
+        }
+        next_pts += PCM_CHUNK_HNS
+        pushed += 1u64
+        continue(i + 1u64)
+    }
+    if pushed == 0u64 {
+        return true
+    }
+    if WinMf.aac_finish(aac_h) != 0i32 {
+        return false
+    }
+    let dlen = WinMf.aac_data_len(aac_h)
+    let acount = WinMf.aac_count(aac_h)
+    if dlen == 0u64 || acount == 0u64 {
+        return true
+    }
+    let tmp_data: Vec<u8> = Vec.filled(dlen, 0u8)
+    let tmp_off: Vec<u64> = Vec.filled(acount, 0u64)
+    let tmp_len: Vec<u64> = Vec.filled(acount, 0u64)
+    if WinMf.aac_copy_data(aac_h, mut tmp_data) != 0i32 {
+        return false
+    }
+    if WinMf.aac_copy_meta(aac_h, mut tmp_off, mut tmp_len) != 0i32 {
+        return false
+    }
+    a_data = move tmp_data
+    a_offsets = move tmp_off
+    a_lengths = move tmp_len
+    true
+}
+
+// Zero-duplication streaming MP4 save: writes ftyp+mdat header (40-48 B), streams
+// each Annex-B packet as AVCC straight from video_ring, writes AAC, then moov (~KB).
+priv fn save_ring_to_mp4(
+    enc_kind: i32,
+    enc_handle: u64,
+    width: u32,
+    height: u32,
+    fps: u32,
+    end_now_hns: i64,
+    video_ring: blippy_core.VideoRing,
+    qoa_ring: blippy_core.VideoRing,
+    out_path: str
+) -> u8 needs { WinHost, WinMf } {
+    if width == 0u32 || height == 0u32 {
+        return 10u8
+    }
+    let vn = video_ring.meta.len()
+    if vn == 0u64 || video_ring.live_bytes == 0u64 {
+        return 10u8
+    }
+
+    let v_offsets: Vec<u64> = Vec.with_capacity(vn)
+    let v_lengths: Vec<u64> = Vec.with_capacity(vn)
+    let v_pts: Vec<i64> = Vec.with_capacity(vn)
+    let v_flags: Vec<u8> = Vec.with_capacity(vn)
+
+    let have_base = false
+    let base_pts: i64 = 0i64
+    let prev_pts: i64 = 0i64
+    let first_kf_off: u64 = 0u64
+    let first_kf_len: u64 = 0u64
+
+    loop (i: u64 = 0u64) {
+        if i >= vn { break }
+        let .Some(m) = video_ring.meta.get(i) else { break }
+        if m.len == 0u64 {
+            continue(i + 1u64)
+        }
+        if !have_base {
+            if !m.key {
+                continue(i + 1u64)
+            }
+            have_base = true
+            base_pts = m.pts
+            first_kf_off = m.offset
+            first_kf_len = m.len
+        }
+        let rel = m.pts - base_pts
+        let mono = if v_pts.is_empty() { 0i64 } else if rel < prev_pts { prev_pts } else { rel }
+        prev_pts = mono
+        v_offsets.push(m.offset)
+        v_lengths.push(m.len)
+        v_pts.push(mono)
+        v_flags.push(if m.key { 1u8 } else { 0u8 })
+        continue(i + 1u64)
+    }
+    if v_offsets.is_empty() {
+        return 11u8
+    }
+
+    let sps_buf: Vec<u8> = Vec.filled(256u64, 0u8)
+    let pps_buf: Vec<u8> = Vec.filled(256u64, 0u8)
+    let sps_len: u32 = 0u32
+    let pps_len: u32 = 0u32
+    let have_sps_pps = false
+
+    if enc_handle != 0u64 {
+        let seq_buf: Vec<u8> = Vec.filled(4096u64, 0u8)
+        let seq_len: u32 = 0u32
+        let seq_rc = if enc_kind == ENC_MF {
+            WinMf.h264_read_seq_header(enc_handle, mut seq_buf, mut seq_len)
+        } else {
+            WinHost.read_seq_header(enc_handle, mut seq_buf, mut seq_len)
+        }
+        if seq_rc == 0i32 && seq_len > 0u32 && seq_len.to_u64() <= seq_buf.len() {
+            let seq_slice = seq_buf[0..seq_len.to_u64()]
+            if WinHost.extract_sps_pps(seq_slice, mut sps_buf, mut sps_len, mut pps_buf, mut pps_len) == 0i32
+                && sps_len >= 4u32 && sps_len.to_u64() <= sps_buf.len()
+                && pps_len >= 1u32 && pps_len.to_u64() <= pps_buf.len() {
+                have_sps_pps = true
+            }
+        }
+    }
+    if !have_sps_pps && first_kf_len > 0u64 {
+        let kf = video_ring.buf.view_range(first_kf_off, first_kf_off + first_kf_len)
+        if WinHost.extract_sps_pps(kf, mut sps_buf, mut sps_len, mut pps_buf, mut pps_len) == 0i32
+            && sps_len >= 4u32 && sps_len.to_u64() <= sps_buf.len()
+            && pps_len >= 1u32 && pps_len.to_u64() <= pps_buf.len() {
+            have_sps_pps = true
+        }
+    }
+    if !have_sps_pps {
+        return 12u8
+    }
+
+    let sps = sps_buf[0..sps_len.to_u64()]
+    let pps = pps_buf[0..pps_len.to_u64()]
+
+    let a_data: Vec<u8> = Vec.new()
+    let a_offsets: Vec<u64> = Vec.new()
+    let a_lengths: Vec<u64> = Vec.new()
+    if !encode_pcm_ring_to_aac(qoa_ring, base_pts, mut a_data, mut a_offsets, mut a_lengths) {
+        return 16u8
+    }
+
+    let v_data = video_ring.buf.view_of()
+    let frame_dur: i64 = HNS_PER_SEC / fps.to_i64()
+    let tail_span: i64 = end_now_hns - (base_pts + prev_pts)
+    let last_dur: i64 = if tail_span > frame_dur {
+        if tail_span > HNS_PER_SEC * 2i64 { HNS_PER_SEC * 2i64 } else { tail_span }
+    } else {
+        frame_dur
+    }
+
+    let (total_sz, prefix, moov) = blippy_mp4_mux.mp4_stream_parts(
+        width, height, sps, pps,
+        v_data, v_offsets, v_lengths, v_pts, v_flags, last_dur,
+        a_data, a_offsets, a_lengths, AUDIO_RATE, 2u16
+    )
+    if total_sz <= 0i64 {
+        return 13u8
+    }
+
+    let fh: u64 = 0u64
+    let path_bytes = std.bytes.of_str(out_path)
+    if WinHost.file_open_tmp(path_bytes, mut fh) != 0i32 || fh == 0u64 {
+        return 15u8
+    }
+
+    if WinHost.file_write(fh, prefix) != 0i32 {
+        WinHost.file_abort(fh)
+        return 15u8
+    }
+    let vc = v_offsets.len()
+    loop (i: u64 = 0u64) {
+        if i >= vc { break }
+        if WinHost.file_write_annexb_avcc(fh, v_data, v_offsets[i], v_lengths[i]) != 0i32 {
+            WinHost.file_abort(fh)
+            return 14u8
+        }
+        continue(i + 1u64)
+    }
+    let ac = a_offsets.len()
+    loop (j: u64 = 0u64) {
+        if j >= ac { break }
+        let ao = a_offsets[j]
+        let al = a_lengths[j]
+        if WinHost.file_write(fh, a_data[ao..ao + al]) != 0i32 {
+            WinHost.file_abort(fh)
+            return 15u8
+        }
+        continue(j + 1u64)
+    }
+    if WinHost.file_write(fh, moov) != 0i32 {
+        WinHost.file_abort(fh)
+        return 15u8
+    }
+    if WinHost.file_commit(fh) != 0i32 {
+        return 15u8
+    }
+    0u8
+}
+
+priv fn close_encoder(enc_kind: i32, enc_handle: u64) needs { Nvenc, WinMf } {
+    if enc_handle == 0u64 {
+        return
+    }
+    if enc_kind == ENC_MF {
+        WinMf.h264_close(enc_handle)
+    } else {
+        Nvenc.destroy(enc_handle)
+    }
+}
+
+priv fn run_capture_session(
+    stop_at: i64,
+    fps: u32,
+    bitrate_bps: u32,
+    target_res: u32,
+    keep_hns: i64,
+    save_on_end: bool,
+    allow_static_backoff: bool,
+    child_mode: bool,
+    force_mf: bool,
+    save_path: str,
+    mut last_w: u32,
+    mut last_h: u32,
+    mut video_ring: blippy_core.VideoRing,
+    mut pcm_ring: blippy_core.VideoRing,
+    mut pcm_buf: [u8],
+    mut pkt_buf: Vec<u8>
+) -> u8 needs { WinHost, Nvenc, WinMf } {
+    WinHost.dxgi_set_target_short(blippy_core.sanitize_resolution(target_res))
+    let w: u32 = 0u32
+    let h: u32 = 0u32
+    let is_nv: i32 = 0i32
+    if WinHost.dxgi_open(mut w, mut h, mut is_nv) != 0i32 {
+        return 2u8
+    }
+    defer WinHost.dxgi_close()
+    if (last_w != 0u32 && last_w != w) || (last_h != 0u32 && last_h != h) {
+        blippy_core.clear_ring(mut video_ring)
+        blippy_core.clear_ring(mut pcm_ring)
+    }
+    last_w = w
+    last_h = h
+
+    let enc_kind: i32 = ENC_NVENC
+    let enc_handle: u64 = 0u64
+    let opened = false
+    let dev_ptr = WinHost.dxgi_device_ptr()
+
+    // Direct NVENC (NV12 BT.709 DXBC, lowest Priv on NVIDIA); automatic MF H.264 HW -> SW fallback.
+    if !force_mf && is_nv != 0i32 {
+        let nv_h: u64 = 0u64
+        if Nvenc.create(dev_ptr, w, h, fps, bitrate_bps, 0i32, mut nv_h) == 0i32 && nv_h != 0u64 {
+            enc_kind = ENC_NVENC
+            enc_handle = nv_h
+            opened = true
+        }
+    }
+    if !opened {
+        let mf_h: u64 = 0u64
+        let is_hw: i32 = 0i32
+        if WinMf.h264_open(dev_ptr, w, h, fps, bitrate_bps, mut mf_h, mut is_hw) == 0i32 && mf_h != 0u64 {
+            enc_kind = ENC_MF
+            enc_handle = mf_h
+            opened = true
+        }
+    }
+    if !opened {
+        return 4u8
+    }
+    defer close_encoder(enc_kind, enc_handle)
+
+    // Discard stale WASAPI audio buffered during DXGI/encoder init or retry backoff.
+    let tmp_z: i32 = 0i32
+    while WinHost.wasapi_drain_bytes_at(mut pcm_buf, 0u64, PCM_CHUNK_FRAMES.to_u32(), mut tmp_z) > 0u32 {}
+
+    let frame_dur: i64 = HNS_PER_SEC / fps.to_i64()
+    let heartbeat: i64 = HNS_PER_SEC
+    let last_enc: i64 = -heartbeat
+    let last_key: i64 = -KEY_EVERY_HNS
+    let start_now = WinHost.now_100ns()
+    let next_frame: i64 = start_now
+    let next_audio: i64 = start_now + AUDIO_POLL_HNS
+    let next_shrink: i64 = start_now + SHRINK_INTERVAL_HNS
+    let next_ui_poll: i64 = start_now
+    let last_dirty_at: i64 = start_now
+    let audio_keep_hns: i64 = keep_hns + KEY_EVERY_HNS
+    let enc_fails: u32 = 0u32
+    let stop_flag = false
+
+    let accum_frames: u64 = 0u64
+    let chunk_nonzero = false
+    let audio_origin_hns: i64 = start_now
+    let audio_frames_emitted: u64 = 0u64
+
+    WinHost.dxgi_trim()
+    WinHost.trim_working_set()
+
+    while !stop_flag {
+        let now = WinHost.now_100ns()
+        if stop_at != 0i64 && now >= stop_at {
+            break
+        }
+
+        if now >= next_ui_poll {
+            let save_req = false
+            if child_mode {
+                let flags: u32 = 0u32
+                let _ = WinHost.rec_child_poll(mut flags)
+                if (flags & REC_FLAG_STOP) != 0u32 {
+                    stop_flag = true
+                    break
+                }
+                if (flags & REC_FLAG_SAVE) != 0u32 {
+                    save_req = true
+                }
+            } else {
+                WinHost.wait_events(0u32)
+                if WinHost.should_quit() != 0i32 {
+                    stop_flag = true
+                    break
+                }
+                if WinHost.take_save_request() != 0i32 {
+                    save_req = true
+                }
+            }
+            if save_req && !save_path.is_empty() {
+                drain_audio_to_pcm(
+                    mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
+                    mut chunk_nonzero, mut pcm_ring, audio_keep_hns, now
+                )
+                let save_rc = if save_on_end {
+                    save_ring_to_mp4(enc_kind, enc_handle, w, h, fps, now, video_ring, pcm_ring, save_path)
+                } else {
+                    let out_file = unique_clip_path(save_path)
+                    save_ring_to_mp4(enc_kind, enc_handle, w, h, fps, now, video_ring, pcm_ring, out_file)
+                }
+                WinHost.dxgi_trim()
+                WinHost.trim_working_set()
+                if save_rc != 0u8 && save_on_end {
+                    return save_rc
+                }
+            }
+            next_ui_poll = now + UI_POLL_HNS
+        }
+
+        if now >= next_frame {
+            let pr = WinHost.dxgi_poll()
+            if pr == -6i32 {
+                return 6u8
+            }
+            if pr < 0i32 {
+                return 1u8
+            }
+            let dirty = WinHost.dxgi_take_dirty() != 0i32
+            if dirty {
+                last_dirty_at = now
+            }
+            if blippy_core.should_encode_frame(dirty, now - last_enc, heartbeat) {
+                let force_idr: i32 = if now - last_key >= KEY_EVERY_HNS { 1i32 } else { 0i32 }
+                let out_ptr: u64 = 0u64
+                let out_len: u32 = 0u32
+                let out_pts: i64 = 0i64
+                let out_idr: i32 = 0i32
+                let tex_ptr = WinHost.dxgi_tex_ptr()
+                let enc_rc = if enc_kind == ENC_MF {
+                    WinMf.h264_encode(
+                        enc_handle, tex_ptr, now, force_idr,
+                        mut out_ptr, mut out_len, mut out_pts, mut out_idr
+                    )
+                } else {
+                    Nvenc.encode(
+                        enc_handle, tex_ptr, now, force_idr,
+                        mut out_ptr, mut out_len, mut out_pts, mut out_idr
+                    )
+                }
+                if enc_rc == 0i32 {
+                    enc_fails = 0u32
+                    if out_len > 0u32 && out_ptr != 0u64 {
+                        let plen = out_len.to_u64()
+                        if plen > pkt_buf.len() {
+                            pkt_buf = Vec.filled(plen, 0u8)
+                        }
+                        if WinHost.copy_from_ptr(out_ptr, mut pkt_buf, out_len) == 0i32 {
+                            let is_key = out_idr != 0i32
+                            let pkt_slice = pkt_buf[0..plen]
+                            blippy_core.push_packet(mut video_ring, pkt_slice, out_pts, is_key)
+                            blippy_core.trim_before(mut video_ring, out_pts - keep_hns)
+                            last_enc = now
+                            if is_key {
+                                last_key = now
+                            }
+                        }
+                        if plen <= PKT_BUF_BASE && pkt_buf.len() > PKT_BUF_BASE * 4u64 {
+                            pkt_buf = Vec.filled(PKT_BUF_BASE, 0u8)
+                        }
+                    }
+                } else {
+                    enc_fails += 1u32
+                    if enc_fails >= MAX_ENC_FAILS {
+                        return 1u8
+                    }
+                }
+            }
+            let step = if allow_static_backoff && (now - last_dirty_at >= STATIC_IDLE_AFTER_HNS) {
+                STATIC_POLL_HNS
+            } else {
+                frame_dur
+            }
+            next_frame += step
+            if next_frame <= now {
+                next_frame = now + step
+            }
+        }
+
+        if now >= next_audio {
+            drain_audio_to_pcm(
+                mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
+                mut chunk_nonzero, mut pcm_ring, audio_keep_hns, now
+            )
+            next_audio = now + AUDIO_POLL_HNS
+        }
+
+        if now >= next_shrink {
+            maybe_shrink_ring(mut video_ring, SHRINK_MIN_CAP)
+            maybe_shrink_ring(mut pcm_ring, PCM_SHRINK_MIN_CAP)
+            next_shrink = now + SHRINK_INTERVAL_HNS
+        }
+
+        let wake_at = if next_ui_poll < next_frame { next_ui_poll } else { next_frame }
+        let left = wake_at - WinHost.now_100ns()
+        if left > 0i64 {
+            // High-resolution waitable timer in both modes (avoids 15.6 ms tick oversleep and busy-spin).
+            WinHost.sleep_100ns(left)
+        }
+    }
+
+    if save_on_end && !save_path.is_empty() {
+        let end_now = WinHost.now_100ns()
+        drain_audio_to_pcm(
+            mut audio_origin_hns, mut audio_frames_emitted, mut pcm_buf, mut accum_frames,
+            mut chunk_nonzero, mut pcm_ring, audio_keep_hns, end_now
+        )
+        return save_ring_to_mp4(enc_kind, enc_handle, w, h, fps, end_now, video_ring, pcm_ring, save_path)
+    }
+    0u8
+}
+
+priv fn run_live_record(
+    buffer_secs: u64,
+    max_run_secs: u64,
+    raw_fps: u32,
+    raw_mbps: u32,
+    target_res: u32,
+    enable_desk: bool,
+    desk_vol: u32,
+    enable_mic: bool,
+    mic_vol: u32,
+    save_on_end: bool,
+    allow_static_backoff: bool,
+    child_mode: bool,
+    force_mf: bool,
+    save_path: str
+) -> u8 needs { WinHost, Nvenc, WinMf } {
+    let fps: u32 = if raw_fps == 0u32 { 60u32 } else if raw_fps > 240u32 { 240u32 } else { raw_fps }
+    let mbps: u32 = blippy_core.clamp_mbps(raw_mbps)
+    let bitrate_bps: u32 = mbps * 1000000u32
+    let keep_secs: u64 = if buffer_secs < blippy_core.MIN_SECONDS.to_u64() {
+        blippy_core.MIN_SECONDS.to_u64()
+    } else if buffer_secs > blippy_core.MAX_SECONDS.to_u64() {
+        blippy_core.MAX_SECONDS.to_u64()
+    } else {
+        buffer_secs
+    }
+    let keep_hns: i64 = keep_secs.to_i64() * HNS_PER_SEC
+    let run_secs: u64 = if max_run_secs > 600u64 { 600u64 } else { max_run_secs }
+
+    WinHost.wasapi_set_audio_opts(
+        if enable_desk { 1i32 } else { 0i32 },
+        blippy_core.sanitize_volume(desk_vol, 200u32),
+        blippy_core.sanitize_volume(mic_vol, 200u32)
+    )
+    if WinHost.wasapi_start(if enable_mic { 1i32 } else { 0i32 }) != 0i32 {
+        return 5u8
+    }
+    defer WinHost.wasapi_stop()
+
+    let video_ring = blippy_core.new_ring(0u64) // Lazy 0-byte start; grows on first packet, shrinks to >=16 MB
+    let pcm_ring = blippy_core.new_ring(0u64)   // Lazy 0-byte 1-track stereo RAW PCM ring (~11 MiB/min active, 0 B silent)
+    let pcm_buf: Vec<u8> = Vec.filled(PCM_CHUNK_BYTES, 0u8)
+    let pkt_buf: Vec<u8> = Vec.filled(PKT_BUF_BASE, 0u8)
+    let stop_at: i64 = if run_secs == 0u64 { 0i64 } else { WinHost.now_100ns() + run_secs.to_i64() * HNS_PER_SEC }
+
+    let last_w: u32 = 0u32
+    let last_h: u32 = 0u32
+    let retries: u32 = 0u32
+    let last_rc: u8 = 0u8
+    while stop_at == 0i64 || WinHost.now_100ns() < stop_at {
+        if child_mode {
+            let flags: u32 = 0u32
+            let _ = WinHost.rec_child_poll(mut flags)
+            if (flags & REC_FLAG_STOP) != 0u32 {
+                return 0u8
+            }
+        } else if WinHost.should_quit() != 0i32 {
+            break
+        }
+        let rc = run_capture_session(
+            stop_at, fps, bitrate_bps, target_res, keep_hns,
+            save_on_end, allow_static_backoff, child_mode, force_mf, save_path,
+            mut last_w, mut last_h,
+            mut video_ring, mut pcm_ring,
+            mut pcm_buf, mut pkt_buf
+        )
+        last_rc = rc
+        if rc == 0u8 || rc >= 10u8 {
+            return rc
+        }
+        if rc == 1u8 && retries < 5u32 {
+            retries += 1u32
+            blippy_core.clear_ring(mut pcm_ring)
+            if child_mode {
+                WinHost.rec_child_sleep_ms(250u32)
+            } else {
+                WinHost.sleep_100ns(2500000i64)
+            }
+            continue
+        }
+        break
+    }
+    if save_on_end && !save_path.is_empty() && video_ring.live_bytes > 0u64 && last_w > 0u32 && last_h > 0u32 {
+        return save_ring_to_mp4(ENC_NVENC, 0u64, last_w, last_h, fps, WinHost.now_100ns(), video_ring, pcm_ring, save_path)
+    }
+    last_rc
+}
+
+priv fn parse_u64_default(s: str, fallback: u64) -> u64 {
+    std.num.parse_u64(s) catch {
+        std.Malformed { .. } => fallback
+        std.Overflow { .. } => fallback
+    }
+}
+
+priv fn default_save_dir() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("USERPROFILE") {
+        .Some(home) => {
+            let p = home.clone()
+            p.push("\\Videos\\Blippy")
+            p
+        }
+        .None => "."
+    }
+}
+
+priv fn resolve_save_dir(cfg: blippy_core.FullConfig) -> str needs { std.sys.Env } {
+    if !cfg.output_dir.is_empty() { cfg.output_dir.clone() } else { default_save_dir() }
+}
+
+priv fn unique_clip_path(dir: str) -> str needs { WinHost } {
+    let stamp_buf: Vec<u8> = Vec.filled(48u64, 0u8)
+    let stamp_len: u32 = 0u32
+    let p = dir.clone()
+    p.push("\\Blippy_")
+    if WinHost.local_stamp(mut stamp_buf, mut stamp_len) == 0i32
+        && stamp_len > 0u32 && stamp_len.to_u64() <= stamp_buf.len() {
+        let s = std.text.from_utf8_slice(stamp_buf[0..stamp_len.to_u64()]) catch { std.Malformed { .. } => "clip" }
+        p.push(s)
+    } else {
+        p.push("clip")
+    }
+    p.push(".mp4")
+    p
+}
+
+priv fn load_config() -> blippy_core.FullConfig needs { std.sys.Env, WinHost } {
+    let def_cfg = blippy_core.default_full_config()
+    let appdata = match std.sys.Env.var("APPDATA") {
+        .Some(d) => d
+        .None => return def_cfg
+    }
+    let path = appdata.clone()
+    path.push("\\Blippy\\config.json")
+    let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
+    let out_len: u32 = 0u32
+    if WinHost.read_file_utf8(std.bytes.of_str(path), mut buf, mut out_len) != 0i32
+        || out_len == 0u32 || out_len.to_u64() > buf.len() {
+        return def_cfg
+    }
+    let start_off: u64 = if out_len >= 3u32 && buf[0u64] == 0xEFu8 && buf[1u64] == 0xBBu8 && buf[2u64] == 0xBFu8 {
+        3u64
+    } else {
+        0u64
+    }
+    let txt = std.text.from_utf8_slice(buf[start_off..out_len.to_u64()]) catch { std.Malformed { .. } => return def_cfg }
+    std.json.decode<blippy_core.FullConfig>(txt) catch { std.json.Bad { .. } => def_cfg }
+}
+
+priv fn apply_hotkey(cfg: blippy_core.FullConfig) needs { WinHost } {
+    let vk = blippy_core.sanitize_vk(cfg.hotkey_vk)
+    // clippy matches Win32 directly: MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4.
+    let win_mods: u32 = blippy_core.sanitize_mods(cfg.hotkey_mods)
+    let _ = WinHost.rebind_hotkey(win_mods, vk)
+}
+
+priv fn run_child_recorder() -> u8 needs { std.sys.Env, WinHost, Nvenc, WinMf } {
+    if WinHost.rec_child_init() != 0i32 {
+        return 7u8
+    }
+    defer WinHost.rec_child_close()
+    defer WinHost.time_shutdown()
+
+    let cfg = load_config()
+    if !cfg.enabled {
+        return 0u8
+    }
+    let save_dir = resolve_save_dir(cfg)
+    let enable_desk = cfg.desktop_audio || cfg.game_audio
+    let dv = if cfg.desktop_audio { cfg.desktop_volume } else { 0u32 }
+    let gv = if cfg.game_audio { cfg.game_volume } else { 0u32 }
+    let desk_vol = if dv > gv { dv } else { gv }
+    let backoff = cfg.capture_mode != "juegos"
+    run_live_record(
+        cfg.seconds.to_u64(), 0u64,
+        blippy_core.sanitize_fps(cfg.fps),
+        blippy_core.clamp_mbps(cfg.bitrate_mbps),
+        blippy_core.sanitize_resolution(cfg.resolution),
+        enable_desk, desk_vol, cfg.mic_audio, cfg.mic_volume,
+        false, backoff, true, false, save_dir
+    )
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args = std.os.args()
+    // Direct UI child-process modes (Rust eframe staticlib linked right into this single EXE).
+    if args.len() >= 1u64 && args[0u64] == "--settings" {
+        provide { RustUi } {
+            let empty: Vec<u8> = Vec.new()
+            let rc = RustUi.run(1i32, empty)
+            return if rc == 0i32 { 0u8 } else { 1u8 }
+        }
+    }
+    if args.len() >= 1u64 && args[0u64] == "--editor" {
+        provide { RustUi } {
+            let pbytes: Vec<u8> = if args.len() >= 2u64 { std.bytes.of_str(args[1u64]) } else { Vec.new() }
+            let rc = RustUi.run(2i32, pbytes)
+            return if rc == 0i32 { 0u8 } else { 1u8 }
+        }
+    }
+
+    provide { WinHost } {
+        provide { WinMf } {
+            provide { Nvenc } {
+                // Dedicated capture child process: exiting frees 100% of NVIDIA's ~43 MB D3D11 driver commit.
+                if args.len() >= 1u64 && args[0u64] == "--record" {
+                    return run_child_recorder()
+                }
+
+                let is_bench = args.len() >= 1u64 && (args[0u64] == "--record-bench" || args[0u64] == "--save-bench")
+                let is_bg = args.len() >= 1u64 && args[0u64] == "--background"
+                let init_rc = WinHost.init_tray(1i32)
+                if init_rc != 0i32 {
+                    // Double-clicking Blippy.exe while tray runs opens/focuses Settings.
+                    if init_rc == -1i32 && !is_bg && !is_bench {
+                        let _ = WinHost.spawn_self(1i32)
+                        return 0u8
+                    }
+                    return 1u8
+                }
+                defer WinHost.shutdown_tray()
+                defer WinHost.time_shutdown()
+
+                if args.len() >= 1u64 && args[0u64] == "--record-bench" {
+                    let enable_mic = args.len() >= 2u64 && args[1u64] == "3ch"
+                    let fps: u32 = if args.len() >= 3u64 && args[2u64] == "120" { 120u32 } else { 60u32 }
+                    let secs: u64 = if args.len() >= 4u64 { parse_u64_default(args[3u64], 14u64) } else { 14u64 }
+                    let force_mf = args.len() >= 5u64 && args[4u64] == "mf"
+                    let mbps: u32 = if args.len() >= 6u64 { parse_u64_default(args[5u64], 60u64).to_u32() } else { 60u32 }
+                    return run_live_record(
+                        60u64, secs, fps, mbps, 0u32,
+                        true, 100u32, enable_mic, 100u32,
+                        false, false, false, force_mf, ""
+                    )
+                }
+                if args.len() >= 2u64 && args[0u64] == "--save-bench" {
+                    let out_path = args[1u64].clone()
+                    let secs: u64 = if args.len() >= 3u64 { parse_u64_default(args[2u64], 5u64) } else { 5u64 }
+                    let enable_mic = args.len() >= 4u64 && args[3u64] == "3ch"
+                    let fps: u32 = if args.len() >= 5u64 && args[4u64] == "120" { 120u32 } else { 60u32 }
+                    let force_mf = args.len() >= 6u64 && args[5u64] == "mf"
+                    let mbps: u32 = if args.len() >= 7u64 { parse_u64_default(args[6u64], 60u64).to_u32() } else { 60u32 }
+                    return run_live_record(
+                        60u64, secs, fps, mbps, 0u32,
+                        true, 100u32, enable_mic, 100u32,
+                        true, false, false, force_mf, out_path
+                    )
+                }
+
+                if WinHost.rec_parent_init() != 0i32 {
+                    return 1u8
+                }
+                defer WinHost.rec_parent_shutdown()
+
+                // Double-click (no --background): launch Settings UI child cleanly.
+                if !is_bg {
+                    let _ = WinHost.spawn_self(1i32)
+                }
+
+                let cfg = load_config()
+                apply_hotkey(cfg)
+                let _hk = WinHost.hotkey_ok()
+
+                // Tray process NEVER loads d3d11/nvwgf2umx/nvEncodeAPI64/mfplat/OpenGL (~0.54 MB WS / ~3.36 MB Priv).
+                WinHost.set_tray_status(TRAY_IDLE)
+                WinHost.trim_working_set()
+
+                let name_buf: Vec<u8> = Vec.filled(1024u64, 0u8)
+                let last_status: i32 = TRAY_IDLE
+                let next_retry_hns: i64 = 0i64
+                let retry_step: u32 = 0u32
+                let spawn_at_hns: i64 = 0i64
+                let pending_stop = false
+                let last_fg_epoch: u64 = 0u64
+                let fg_is_game = false
+                let next_fg_check: i64 = 0i64
+
+                while WinHost.should_quit() == 0i32 {
+                    let reloaded = false
+                    if WinHost.take_reload_request() != 0i32 {
+                        cfg = load_config()
+                        apply_hotkey(cfg)
+                        reloaded = true
+                        next_retry_hns = 0i64
+                        retry_step = 0u32
+                        spawn_at_hns = 0i64
+                        last_fg_epoch = 0u64
+                        if WinHost.rec_is_alive() != 0i32 {
+                            WinHost.rec_signal_stop()
+                            let _ = WinHost.rec_wait_exit(2500u32)
+                            pending_stop = WinHost.rec_is_alive() != 0i32
+                        } else {
+                            pending_stop = false
+                        }
+                    }
+
+                    let ui_req = WinHost.take_ui_request()
+                    if (ui_req & 1i32) != 0i32 {
+                        let _ = WinHost.spawn_self(1i32)
+                    }
+                    if (ui_req & 2i32) != 0i32 {
+                        let _ = WinHost.spawn_self(2i32)
+                    }
+
+                    let alive = WinHost.rec_is_alive() != 0i32
+                    let now_sup = WinHost.now_100ns()
+                    if pending_stop {
+                        if alive {
+                            WinHost.rec_signal_stop()
+                            let _ = WinHost.rec_wait_exit(1000u32)
+                            alive = WinHost.rec_is_alive() != 0i32
+                        }
+                        if !alive {
+                            pending_stop = false
+                            spawn_at_hns = 0i64
+                            retry_step = 0u32
+                        }
+                    }
+                    if alive && spawn_at_hns != 0i64 && (now_sup - spawn_at_hns) >= 100000000i64 {
+                        retry_step = 0u32
+                        spawn_at_hns = 0i64
+                    }
+                    if cfg.enabled && cfg.capture_mode == "juegos" {
+                        // Re-check on foreground change, plus every 10 s (a game can go fullscreen after activation).
+                        let ep = WinHost.fg_epoch()
+                        let now_fg = WinHost.now_100ns()
+                        if reloaded || ep != last_fg_epoch || now_fg >= next_fg_check {
+                            last_fg_epoch = ep
+                            next_fg_check = now_fg + 100000000i64
+                            fg_is_game = check_foreground(mut name_buf)
+                        }
+                    } else {
+                        fg_is_game = false
+                    }
+                    let want_rec = cfg.enabled && (cfg.capture_mode != "juegos" || fg_is_game)
+
+                    if !pending_stop && want_rec && !alive {
+                        let now = WinHost.now_100ns()
+                        // If a previously spawned child exited before stabilizing, apply exponential backoff.
+                        if spawn_at_hns != 0i64 && (now - spawn_at_hns) < 100000000i64 {
+                            let delay: i64 = if retry_step == 0u32 {
+                                20000000i64
+                            } else if retry_step == 1u32 {
+                                50000000i64
+                            } else {
+                                150000000i64
+                            }
+                            if retry_step < 2u32 {
+                                retry_step += 1u32
+                            }
+                            next_retry_hns = now + delay
+                            spawn_at_hns = 0i64
+                            if last_status != TRAY_ERROR {
+                                WinHost.set_tray_status(TRAY_ERROR)
+                                last_status = TRAY_ERROR
+                            }
+                        }
+                        if (reloaded && retry_step == 0u32) || now >= next_retry_hns {
+                            if WinHost.rec_spawn() == 0i32 {
+                                alive = true
+                                spawn_at_hns = now
+                                if last_status != TRAY_RECORDING {
+                                    WinHost.set_tray_status(TRAY_RECORDING)
+                                    last_status = TRAY_RECORDING
+                                }
+                            } else {
+                                let delay: i64 = if retry_step == 0u32 {
+                                    20000000i64
+                                } else if retry_step == 1u32 {
+                                    50000000i64
+                                } else {
+                                    150000000i64
+                                }
+                                if retry_step < 2u32 {
+                                    retry_step += 1u32
+                                }
+                                next_retry_hns = now + delay
+                                spawn_at_hns = 0i64
+                                if last_status != TRAY_ERROR {
+                                    WinHost.set_tray_status(TRAY_ERROR)
+                                    last_status = TRAY_ERROR
+                                }
+                            }
+                        }
+                    } else if !reloaded && !want_rec && alive {
+                        WinHost.rec_signal_stop()
+                        let _ = WinHost.rec_wait_exit(2500u32)
+                        alive = WinHost.rec_is_alive() != 0i32
+                        if !alive {
+                            spawn_at_hns = 0i64
+                            retry_step = 0u32
+                            if last_status != TRAY_IDLE {
+                                WinHost.set_tray_status(TRAY_IDLE)
+                                WinHost.trim_working_set()
+                                last_status = TRAY_IDLE
+                            }
+                        }
+                    } else if !alive && !want_rec && last_status != TRAY_IDLE {
+                        spawn_at_hns = 0i64
+                        retry_step = 0u32
+                        WinHost.set_tray_status(TRAY_IDLE)
+                        WinHost.trim_working_set()
+                        last_status = TRAY_IDLE
+                    } else if !alive && last_status == TRAY_RECORDING {
+                        WinHost.set_tray_status(TRAY_IDLE)
+                        WinHost.trim_working_set()
+                        last_status = TRAY_IDLE
+                    }
+
+                    if WinHost.take_save_request() != 0i32 && alive {
+                        WinHost.rec_signal_save()
+                    }
+                    WinHost.wait_events(2000u32)
+                }
+                0u8
+            }
+        }
+    }
+}

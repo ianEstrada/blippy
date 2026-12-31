@@ -3,3 +3,7 @@
 *.pdb
 /.claude/launch.json
 /.claude/worktrees/
+*.lib
+blippy-blood/ui_shell/target/
+blippy-blood/engine/vendor/
+.blood/

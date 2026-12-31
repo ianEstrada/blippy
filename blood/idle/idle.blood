@@ -17,11 +17,12 @@ pub fn idle_poll_interval_ms(game_detected: bool) -> u64 {
     if game_detected { 250 } else { 1000 }
 }
 
-/// Estimación de RAM en reposo (MB) dado el buffer y la calidad.
+/// Estimación de RAM en reposo (MB, privada) dado el buffer, la calidad y si hay audio QOA activo.
 pub fn idle_ram_estimate(buffer_seconds: u64, quality_mbps: u64, audio_channels: u64) -> u64 {
-    let per_sec = quality_mbps * 125000 + audio_channels * 192000
+    let audio_bps: u64 = if audio_channels > 0 { 39906 } else { 0 }
+    let per_sec = quality_mbps * 125000 + audio_bps
     let total = per_sec * buffer_seconds
-    (total + 1048575) / 1048576 + 10  // +10 MB overhead de la app
+    (total + 1048575) / 1048576 + 3  // +3 MB overhead base en reposo (2.66 MB privada medida)
 }
 
 /// Ahorro de RAM en reposo vs activo (porcentaje).

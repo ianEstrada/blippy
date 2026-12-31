@@ -1,0 +1,1786 @@
+namespace blippy_mp4_mux
+
+// Zero-dependency, zero-allocation ISO BMFF (MP4) muxer for H.264 + optional AAC-LC.
+// Produces ftyp + mdat + moov with VFR run-length encoded stts, exact 90 kHz cumulative
+// timestamp rounding, AVCC sample conversion, and 32-bit stco or 64-bit co64 offsets.
+//
+// Error codes returned by blippy_mp4_size / blippy_mp4_write:
+//   -1: invalid parameters, mismatched lengths, or out-of-bounds packet slice
+//   -2: missing or too-short SPS/PPS (need >= 4 bytes SPS, >= 1 byte PPS after start-code strip)
+//   -3: no video packets
+//   -4: integer overflow / box size exceeded
+//   -5: output buffer too small (blippy_mp4_write only)
+
+priv const ERR_INVALID: i64 = -1
+priv const ERR_NO_SPS_PPS: i64 = -2
+priv const ERR_NO_VIDEO: i64 = -3
+priv const ERR_OVERFLOW: i64 = -4
+priv const ERR_BUF_SMALL: i64 = -5
+
+priv const V_TIMESCALE: u64 = 90000
+priv const U32_MAX: u64 = 0xFFFF_FFFF
+priv const I64_MAX_U64: u64 = 0x7FFF_FFFF_FFFF_FFFF
+priv const FTYP_SIZE: u64 = 32
+priv const HDLR_SIZE: u64 = 45
+priv const DINF_SIZE: u64 = 36
+priv const VMHD_SIZE: u64 = 20
+priv const SMHD_SIZE: u64 = 16
+priv const STSC_SIZE: u64 = 28
+priv const STCO_SIZE: u64 = 20
+priv const CO64_SIZE: u64 = 24
+priv const ESDS_SIZE: u64 = 39
+priv const MP4A_FIXED: u64 = 36
+priv const AVC1_FIXED: u64 = 86
+priv const AVCC_FIXED: u64 = 19
+priv const STSD_HEADER: u64 = 16
+priv const AUDIO_STTS_SIZE: u64 = 24
+priv const AAC_SAMPLES_PER_FRAME: u64 = 1024
+
+@derive(Copy)
+priv struct Span {
+    pub start: u64
+    pub len: u64
+}
+
+@derive(Copy)
+priv struct Writer {
+    pub pos: u64
+}
+
+priv struct Layout {
+    pub has_audio: bool
+    pub sps_start: u64
+    pub sps_len: u64
+    pub pps_start: u64
+    pub pps_len: u64
+    pub v_count: u64
+    pub a_count: u64
+    pub v_total_bytes: u64
+    pub a_total_bytes: u64
+    pub mdat_header_size: u64
+    pub mdat_size: u64
+    pub v_data_offset: u64
+    pub a_data_offset: u64
+    pub v_use_co64: bool
+    pub a_use_co64: bool
+    pub v_dur_90k: u64
+    pub a_dur_sr: u64
+    pub a_dur_90k: u64
+    pub movie_dur_90k: u64
+    pub stts_runs: u64
+    pub kf_count: u64
+    pub mvhd_size: u64
+    pub v_tkhd_size: u64
+    pub v_mdhd_size: u64
+    pub a_tkhd_size: u64
+    pub a_mdhd_size: u64
+    pub v_stbl_size: u64
+    pub a_stbl_size: u64
+    pub v_trak_size: u64
+    pub a_trak_size: u64
+    pub moov_size: u64
+    pub total_size: u64
+    pub freq_idx: u8
+    pub chan_cfg: u8
+    pub avg_bitrate: u32
+    pub max_bitrate: u32
+    pub error: i64
+}
+
+priv fn empty_layout(err: i64) -> Layout {
+    Layout {
+        has_audio: false
+        sps_start: 0
+        sps_len: 0
+        pps_start: 0
+        pps_len: 0
+        v_count: 0
+        a_count: 0
+        v_total_bytes: 0
+        a_total_bytes: 0
+        mdat_header_size: 0
+        mdat_size: 0
+        v_data_offset: 0
+        a_data_offset: 0
+        v_use_co64: false
+        a_use_co64: false
+        v_dur_90k: 0
+        a_dur_sr: 0
+        a_dur_90k: 0
+        movie_dur_90k: 0
+        stts_runs: 0
+        kf_count: 0
+        mvhd_size: 0
+        v_tkhd_size: 0
+        v_mdhd_size: 0
+        a_tkhd_size: 0
+        a_mdhd_size: 0
+        v_stbl_size: 0
+        a_stbl_size: 0
+        v_trak_size: 0
+        a_trak_size: 0
+        moov_size: 0
+        total_size: 0
+        freq_idx: 0
+        chan_cfg: 0
+        avg_bitrate: 0
+        max_bitrate: 0
+        error: err
+    }
+}
+
+priv fn checked_add(a: u64, b: u64) -> Option<u64> {
+    if b > std.u64.MAX - a {
+        .None
+    } else {
+        .Some(a + b)
+    }
+}
+
+priv fn checked_mul(a: u64, b: u64) -> Option<u64> {
+    if a == 0 || b == 0 {
+        .Some(0)
+    } else if a > std.u64.MAX / b {
+        .None
+    } else {
+        .Some(a * b)
+    }
+}
+
+// Strips a single leading Annex-B start code (00 00 01 or 00 00 00 01) from SPS/PPS
+// without touching trailing bytes inside valid RBSP payloads.
+priv fn strip_param_set(data: [u8]) -> Span {
+    let n = data.len()
+    let start: u64 = 0
+    if n >= 4 && data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 1 {
+        start = 4
+    } else if n >= 3 && data[0] == 0 && data[1] == 0 && data[2] == 1 {
+        start = 3
+    }
+    Span { start: start, len: n - start }
+}
+
+// Finds the index of the next 3-byte sequence `00 00 01` in data[from..end].
+// Returns end if not found. Uses exact 3-byte skip when data[i+2] > 1.
+priv fn find_start_code_3(data: [u8], from: u64, end: u64) -> u64 {
+    if end < 3 || from > end - 3 {
+        return end
+    }
+    let limit = end - 2
+    let i = from
+    while i < limit {
+        let b2 = data[i + 2]
+        if b2 > 1 {
+            i += 3
+        } else if b2 == 0 {
+            i += 1
+        } else {
+            if data[i] == 0 && data[i + 1] == 0 {
+                return i
+            }
+            i += 3
+        }
+    }
+    end
+}
+
+// Trims trailing 0x00 bytes from data[start..end].
+priv fn trim_trailing_zeros(data: [u8], start: u64, end: u64) -> u64 {
+    let e = end
+    while e > start && data[e - 1] == 0 {
+        e -= 1
+    }
+    e
+}
+
+// Computes exact AVCC byte length (sum of 4 + nal_len for each non-empty NAL)
+// for a single Annex-B packet slice data[pkt_start..pkt_end].
+// Returns -4 on overflow.
+priv fn annexb_avcc_len(data: [u8], pkt_start: u64, pkt_end: u64) -> i64 {
+    if pkt_end <= pkt_start {
+        return 0
+    }
+    let total: u64 = 0
+    let first_sc = find_start_code_3(data, pkt_start, pkt_end)
+    if first_sc >= pkt_end {
+        // No start code: treat whole non-empty trimmed slice as a single raw NAL.
+        let nal_end = trim_trailing_zeros(data, pkt_start, pkt_end)
+        if nal_end > pkt_start {
+            let nal_len = nal_end - pkt_start
+            if nal_len > U32_MAX {
+                return ERR_OVERFLOW
+            }
+            let next_total = checked_add(4, nal_len)
+            if next_total is .Some(v) {
+                if v > I64_MAX_U64 {
+                    return ERR_OVERFLOW
+                }
+                return v.to_i64()
+            } else {
+                return ERR_OVERFLOW
+            }
+        }
+        return 0
+    }
+
+    let pos = first_sc
+    while pos < pkt_end {
+        let nal_start = pos + 3
+        if nal_start >= pkt_end {
+            break
+        }
+        let next_sc = find_start_code_3(data, nal_start, pkt_end)
+        let nal_end = if next_sc < pkt_end {
+            // Exclude leading zero byte of a 4-byte start code and any trailing zeros.
+            let raw_end = if next_sc > nal_start && data[next_sc - 1] == 0 {
+                next_sc - 1
+            } else {
+                next_sc
+            }
+            trim_trailing_zeros(data, nal_start, raw_end)
+        } else {
+            trim_trailing_zeros(data, nal_start, pkt_end)
+        }
+        if nal_end > nal_start {
+            let nal_len = nal_end - nal_start
+            if nal_len > U32_MAX {
+                return ERR_OVERFLOW
+            }
+            let add_opt = checked_add(total, 4)
+            if add_opt is .Some(t1) {
+                let add2 = checked_add(t1, nal_len)
+                if add2 is .Some(t2) {
+                    if t2 > I64_MAX_U64 {
+                        return ERR_OVERFLOW
+                    }
+                    total = t2
+                } else {
+                    return ERR_OVERFLOW
+                }
+            } else {
+                return ERR_OVERFLOW
+            }
+        }
+        pos = next_sc
+    }
+    total.to_i64()
+}
+
+// Converts non-negative 100ns relative duration into 90 kHz ticks with nearest rounding
+// and overflow-safe quotient/remainder math (90000 / 10000000 == 9 / 1000).
+priv fn rel_100ns_to_90k(rel: i64) -> Option<u64> {
+    if rel <= 0 {
+        return .Some(0)
+    }
+    let u = rel.to_u64()
+    let q = u / 1000
+    let r = u % 1000
+    let q9 = checked_mul(q, 9)
+    if q9 is .Some(hi) {
+        let lo = (r * 9 + 500) / 1000
+        checked_add(hi, lo)
+    } else {
+        .None
+    }
+}
+
+priv fn scale_audio_to_90k(a_dur_sr: u64, sample_rate: u64) -> Option<u64> {
+    let q = a_dur_sr / sample_rate
+    let r = a_dur_sr % sample_rate
+    let q90 = checked_mul(q, V_TIMESCALE)
+    if q90 is .Some(hi) {
+        let r90 = checked_mul(r, V_TIMESCALE)
+        if r90 is .Some(num) {
+            let half = sample_rate / 2
+            let lo_num = checked_add(num, half)
+            if lo_num is .Some(ln) {
+                checked_add(hi, ln / sample_rate)
+            } else {
+                .None
+            }
+        } else {
+            .None
+        }
+    } else {
+        .None
+    }
+}
+
+priv fn aac_freq_index(sample_rate: u32) -> i64 {
+    match sample_rate {
+        96000 => 0
+        88200 => 1
+        64000 => 2
+        48000 => 3
+        44100 => 4
+        32000 => 5
+        24000 => 6
+        22050 => 7
+        16000 => 8
+        12000 => 9
+        11025 => 10
+        8000 => 11
+        7350 => 12
+        _ => -1
+    }
+}
+
+priv fn aac_channel_config(channels: u16) -> i64 {
+    if channels >= 1 && channels <= 6 {
+        channels.to_i64()
+    } else if channels == 8 {
+        7
+    } else {
+        -1
+    }
+}
+
+priv fn compute_layout(
+    width: u32,
+    height: u32,
+    sps: [u8],
+    pps: [u8],
+    v_data: [u8],
+    v_offsets: [u64],
+    v_lengths: [u64],
+    v_pts_100ns: [i64],
+    v_flags: [u8],
+    last_dur_100ns: i64,
+    a_data: [u8],
+    a_offsets: [u64],
+    a_lengths: [u64],
+    sample_rate: u32,
+    channels: u16
+) -> Layout {
+    if width == 0 || height == 0 || width > 65535 || height > 65535 {
+        return empty_layout(ERR_INVALID)
+    }
+    if last_dur_100ns < 0 {
+        return empty_layout(ERR_INVALID)
+    }
+
+    let sps_span = strip_param_set(sps)
+    let pps_span = strip_param_set(pps)
+    if sps_span.len < 4 || pps_span.len < 1 {
+        return empty_layout(ERR_NO_SPS_PPS)
+    }
+    if sps_span.len > 65535 || pps_span.len > 65535 {
+        return empty_layout(ERR_INVALID)
+    }
+
+    let v_count = v_lengths.len()
+    if v_count == 0 {
+        return empty_layout(ERR_NO_VIDEO)
+    }
+    if v_offsets.len() != v_count || v_pts_100ns.len() != v_count || v_flags.len() != v_count {
+        return empty_layout(ERR_INVALID)
+    }
+    if v_count > U32_MAX {
+        return empty_layout(ERR_OVERFLOW)
+    }
+
+    let a_count = a_lengths.len()
+    if a_offsets.len() != a_count {
+        return empty_layout(ERR_INVALID)
+    }
+    let has_audio = a_count > 0 && sample_rate > 0 && channels > 0
+    if a_count > 0 && !has_audio {
+        return empty_layout(ERR_INVALID)
+    }
+    if a_count > U32_MAX {
+        return empty_layout(ERR_OVERFLOW)
+    }
+
+    let freq_idx: u8 = 0
+    let chan_cfg: u8 = 0
+    if has_audio {
+        let fi = aac_freq_index(sample_rate)
+        let cc = aac_channel_config(channels)
+        if fi < 0 || cc < 0 {
+            return empty_layout(ERR_INVALID)
+        }
+        freq_idx = fi.to_u8()
+        chan_cfg = cc.to_u8()
+    }
+
+    // Validate video packets and sum AVCC sizes + keyframes + run-length stts entries.
+    let v_data_len = v_data.len()
+    let v_total_bytes: u64 = 0
+    let kf_count: u64 = 0
+    let stts_runs: u64 = 0
+    let has_prev_delta = false
+    let prev_delta: u32 = 0
+    let cur_90k: u64 = 0
+    let base_pts = v_pts_100ns[0]
+
+    let i: u64 = 0
+    while i < v_count {
+        let off = v_offsets[i]
+        let len = v_lengths[i]
+        let end_opt = checked_add(off, len)
+        let pkt_end: u64 = 0
+        if end_opt is .Some(e) {
+            if e > v_data_len {
+                return empty_layout(ERR_INVALID)
+            }
+            pkt_end = e
+        } else {
+            return empty_layout(ERR_OVERFLOW)
+        }
+
+        let avcc_sz = annexb_avcc_len(v_data, off, pkt_end)
+        if avcc_sz < 0 {
+            return empty_layout(avcc_sz)
+        }
+        let next_v = checked_add(v_total_bytes, avcc_sz.to_u64())
+        if next_v is .Some(nv) {
+            v_total_bytes = nv
+        } else {
+            return empty_layout(ERR_OVERFLOW)
+        }
+
+        if (v_flags[i] & 1) != 0 {
+            kf_count += 1
+        }
+
+        let delta64: u64 = 1
+        if i + 1 < v_count {
+            let next_pts = v_pts_100ns[i + 1]
+            let rel: i64 = if next_pts > base_pts {
+                let diff_u = std.i64.cast_unsigned(std.i64.wrapping_sub(next_pts, base_pts))
+                if diff_u > std.i64.MAX.to_u64() {
+                    return empty_layout(ERR_OVERFLOW)
+                }
+                diff_u.to_i64()
+            } else {
+                0
+            }
+            let end_90k_opt = rel_100ns_to_90k(rel)
+            if end_90k_opt is .Some(end_90k) {
+                delta64 = if end_90k > cur_90k { end_90k - cur_90k } else { 1 }
+            } else {
+                return empty_layout(ERR_OVERFLOW)
+            }
+        } else {
+            let last_opt = rel_100ns_to_90k(last_dur_100ns)
+            if last_opt is .Some(ld) {
+                delta64 = if ld > 0 { ld } else { 1 }
+            } else {
+                return empty_layout(ERR_OVERFLOW)
+            }
+        }
+        if delta64 > U32_MAX {
+            return empty_layout(ERR_OVERFLOW)
+        }
+        let next_cur = checked_add(cur_90k, delta64)
+        if next_cur is .Some(nc) {
+            cur_90k = nc
+        } else {
+            return empty_layout(ERR_OVERFLOW)
+        }
+        let delta32 = delta64.to_u32()
+        if !has_prev_delta || delta32 != prev_delta {
+            stts_runs += 1
+            prev_delta = delta32
+            has_prev_delta = true
+        }
+        i += 1
+    }
+    let v_dur_90k = cur_90k
+
+    // Validate audio frames and sum total bytes.
+    let a_total_bytes: u64 = 0
+    let a_dur_sr: u64 = 0
+    let a_dur_90k: u64 = 0
+    let avg_bitrate: u32 = 0
+    let max_bitrate: u32 = 0
+    if has_audio {
+        let a_data_len = a_data.len()
+        let j: u64 = 0
+        while j < a_count {
+            let off = a_offsets[j]
+            let len = a_lengths[j]
+            if len > U32_MAX {
+                return empty_layout(ERR_OVERFLOW)
+            }
+            let end_opt = checked_add(off, len)
+            if end_opt is .Some(e) {
+                if e > a_data_len {
+                    return empty_layout(ERR_INVALID)
+                }
+            } else {
+                return empty_layout(ERR_OVERFLOW)
+            }
+            let next_a = checked_add(a_total_bytes, len)
+            if next_a is .Some(na) {
+                a_total_bytes = na
+            } else {
+                return empty_layout(ERR_OVERFLOW)
+            }
+            j += 1
+        }
+        let adsr_opt = checked_mul(a_count, AAC_SAMPLES_PER_FRAME)
+        if adsr_opt is .Some(adsr) {
+            a_dur_sr = adsr
+        } else {
+            return empty_layout(ERR_OVERFLOW)
+        }
+        let ad90_opt = scale_audio_to_90k(a_dur_sr, sample_rate.to_u64())
+        if ad90_opt is .Some(ad90) {
+            a_dur_90k = ad90
+        } else {
+            return empty_layout(ERR_OVERFLOW)
+        }
+        if a_dur_sr > 0 {
+            let bits = checked_mul(a_total_bytes, 8)
+            if bits is .Some(b) {
+                let q = b / a_dur_sr
+                let r = b % a_dur_sr
+                let sr64 = sample_rate.to_u64()
+                let hi_opt = checked_mul(q, sr64)
+                let lo_opt = checked_mul(r, sr64)
+                if hi_opt is .Some(hi) {
+                    if lo_opt is .Some(lo) {
+                        let br_opt = checked_add(hi, lo / a_dur_sr)
+                        if br_opt is .Some(br) {
+                            let clamped = if br > U32_MAX { U32_MAX } else { br }
+                            avg_bitrate = clamped.to_u32()
+                        }
+                    }
+                }
+            }
+            max_bitrate = if avg_bitrate > 128000 { avg_bitrate } else { 128000 }
+        }
+    }
+
+    let movie_dur_90k = if has_audio && a_dur_90k > v_dur_90k { a_dur_90k } else { v_dur_90k }
+
+    // mdat sizing (32-bit header if payload + 8 <= U32_MAX, else 64-bit largesize header).
+    let payload_bytes_opt = checked_add(v_total_bytes, a_total_bytes)
+    let payload_bytes: u64 = 0
+    if payload_bytes_opt is .Some(pb) {
+        payload_bytes = pb
+    } else {
+        return empty_layout(ERR_OVERFLOW)
+    }
+    let mdat_header_size: u64 = if payload_bytes <= U32_MAX - 8 { 8 } else { 16 }
+    let mdat_size_opt = checked_add(payload_bytes, mdat_header_size)
+    let mdat_size: u64 = 0
+    if mdat_size_opt is .Some(ms) {
+        mdat_size = ms
+    } else {
+        return empty_layout(ERR_OVERFLOW)
+    }
+
+    let v_data_offset = FTYP_SIZE + mdat_header_size
+    let a_data_offset_opt = checked_add(v_data_offset, v_total_bytes)
+    let a_data_offset: u64 = 0
+    if a_data_offset_opt is .Some(ado) {
+        a_data_offset = ado
+    } else {
+        return empty_layout(ERR_OVERFLOW)
+    }
+    let v_use_co64 = v_data_offset > U32_MAX
+    let a_use_co64 = a_data_offset > U32_MAX
+
+    // moov box sizing.
+    let mvhd_size: u64 = if movie_dur_90k > U32_MAX { 120 } else { 108 }
+    let v_tkhd_size: u64 = if v_dur_90k > U32_MAX { 104 } else { 92 }
+    let v_mdhd_size: u64 = if v_dur_90k > U32_MAX { 44 } else { 32 }
+    let a_tkhd_size: u64 = if a_dur_90k > U32_MAX { 104 } else { 92 }
+    let a_mdhd_size: u64 = if a_dur_sr > U32_MAX { 44 } else { 32 }
+
+    let avcc_size = AVCC_FIXED + sps_span.len + pps_span.len
+    let avc1_size = AVC1_FIXED + avcc_size
+    let v_stsd_size = STSD_HEADER + avc1_size
+    let v_stts_size = 16 + stts_runs * 8
+    let v_stss_size: u64 = if kf_count > 0 { 16 + kf_count * 4 } else { 0 }
+    let v_stsz_size = 20 + v_count * 4
+    let v_stco_size = if v_use_co64 { CO64_SIZE } else { STCO_SIZE }
+    let v_stbl_size = 8 + v_stsd_size + v_stts_size + v_stss_size + STSC_SIZE + v_stsz_size + v_stco_size
+    let v_minf_size = 8 + VMHD_SIZE + DINF_SIZE + v_stbl_size
+    let v_mdia_size = 8 + v_mdhd_size + HDLR_SIZE + v_minf_size
+    let v_trak_size = 8 + v_tkhd_size + v_mdia_size
+
+    let a_stbl_size: u64 = 0
+    let a_trak_size: u64 = 0
+    if has_audio {
+        let a_stsd_size = STSD_HEADER + MP4A_FIXED + ESDS_SIZE
+        let a_stsz_size = 20 + a_count * 4
+        let a_stco_size = if a_use_co64 { CO64_SIZE } else { STCO_SIZE }
+        a_stbl_size = 8 + a_stsd_size + AUDIO_STTS_SIZE + STSC_SIZE + a_stsz_size + a_stco_size
+        let a_minf_size = 8 + SMHD_SIZE + DINF_SIZE + a_stbl_size
+        let a_mdia_size = 8 + a_mdhd_size + HDLR_SIZE + a_minf_size
+        a_trak_size = 8 + a_tkhd_size + a_mdia_size
+    }
+
+    let moov_size = 8 + mvhd_size + v_trak_size + a_trak_size
+    if moov_size > U32_MAX || v_trak_size > U32_MAX || a_trak_size > U32_MAX {
+        return empty_layout(ERR_OVERFLOW)
+    }
+
+    let total_opt = checked_add(FTYP_SIZE + mdat_size, moov_size)
+    let total_size: u64 = 0
+    if total_opt is .Some(ts) {
+        if ts > I64_MAX_U64 {
+            return empty_layout(ERR_OVERFLOW)
+        }
+        total_size = ts
+    } else {
+        return empty_layout(ERR_OVERFLOW)
+    }
+
+    Layout {
+        has_audio: has_audio
+        sps_start: sps_span.start
+        sps_len: sps_span.len
+        pps_start: pps_span.start
+        pps_len: pps_span.len
+        v_count: v_count
+        a_count: a_count
+        v_total_bytes: v_total_bytes
+        a_total_bytes: a_total_bytes
+        mdat_header_size: mdat_header_size
+        mdat_size: mdat_size
+        v_data_offset: v_data_offset
+        a_data_offset: a_data_offset
+        v_use_co64: v_use_co64
+        a_use_co64: a_use_co64
+        v_dur_90k: v_dur_90k
+        a_dur_sr: a_dur_sr
+        a_dur_90k: a_dur_90k
+        movie_dur_90k: movie_dur_90k
+        stts_runs: stts_runs
+        kf_count: kf_count
+        mvhd_size: mvhd_size
+        v_tkhd_size: v_tkhd_size
+        v_mdhd_size: v_mdhd_size
+        a_tkhd_size: a_tkhd_size
+        a_mdhd_size: a_mdhd_size
+        v_stbl_size: v_stbl_size
+        a_stbl_size: a_stbl_size
+        v_trak_size: v_trak_size
+        a_trak_size: a_trak_size
+        moov_size: moov_size
+        total_size: total_size
+        freq_idx: freq_idx
+        chan_cfg: chan_cfg
+        avg_bitrate: avg_bitrate
+        max_bitrate: max_bitrate
+        error: 0
+    }
+}
+
+// ---------- Big-endian writer helpers (zero heap allocations) ----------
+
+priv fn put_u8(mut w: Writer, mut out: [u8], v: u8) {
+    out[w.pos] = v
+    w.pos += 1
+}
+
+priv fn put_u16_be(mut w: Writer, mut out: [u8], v: u16) {
+    let p = w.pos
+    out[p] = ((v >> 8) & 0xFF).to_u8()
+    out[p + 1] = (v & 0xFF).to_u8()
+    w.pos = p + 2
+}
+
+priv fn put_u32_be(mut w: Writer, mut out: [u8], v: u32) {
+    let p = w.pos
+    out[p] = ((v >> 24) & 0xFF).to_u8()
+    out[p + 1] = ((v >> 16) & 0xFF).to_u8()
+    out[p + 2] = ((v >> 8) & 0xFF).to_u8()
+    out[p + 3] = (v & 0xFF).to_u8()
+    w.pos = p + 4
+}
+
+priv fn put_u64_be(mut w: Writer, mut out: [u8], v: u64) {
+    let hi = (v >> 32).to_u32()
+    let lo = (v & 0xFFFF_FFFF).to_u32()
+    put_u32_be(mut w, mut out, hi)
+    put_u32_be(mut w, mut out, lo)
+}
+
+priv fn put_fourcc(mut w: Writer, mut out: [u8], a: u8, b: u8, c: u8, d: u8) {
+    let p = w.pos
+    out[p] = a
+    out[p + 1] = b
+    out[p + 2] = c
+    out[p + 3] = d
+    w.pos = p + 4
+}
+
+priv fn put_zeros(mut w: Writer, mut out: [u8], count: u64) {
+    let p = w.pos
+    let i: u64 = 0
+    while i < count {
+        out[p + i] = 0
+        i += 1
+    }
+    w.pos = p + count
+}
+
+priv fn put_slice_range(mut w: Writer, mut out: [u8], src: [u8], start: u64, len: u64) {
+    let p = w.pos
+    let i: u64 = 0
+    while i < len {
+        out[p + i] = src[start + i]
+        i += 1
+    }
+    w.pos = p + len
+}
+
+priv fn put_unity_matrix(mut w: Writer, mut out: [u8]) {
+    put_u32_be(mut w, mut out, 0x0001_0000)
+    put_u32_be(mut w, mut out, 0)
+    put_u32_be(mut w, mut out, 0)
+    put_u32_be(mut w, mut out, 0)
+    put_u32_be(mut w, mut out, 0x0001_0000)
+    put_u32_be(mut w, mut out, 0)
+    put_u32_be(mut w, mut out, 0)
+    put_u32_be(mut w, mut out, 0)
+    put_u32_be(mut w, mut out, 0x4000_0000)
+}
+
+// Writes an Annex-B packet converted to AVCC (4-byte BE length + NAL bytes) into out.
+// Returns the exact number of bytes written for this sample.
+priv fn write_annexb_as_avcc(mut w: Writer, mut out: [u8], data: [u8], pkt_start: u64, pkt_end: u64) -> u32 {
+    if pkt_end <= pkt_start {
+        return 0
+    }
+    let start_pos = w.pos
+    let first_sc = find_start_code_3(data, pkt_start, pkt_end)
+    if first_sc >= pkt_end {
+        let nal_end = trim_trailing_zeros(data, pkt_start, pkt_end)
+        if nal_end > pkt_start {
+            let nal_len = nal_end - pkt_start
+            put_u32_be(mut w, mut out, nal_len.to_u32())
+            put_slice_range(mut w, mut out, data, pkt_start, nal_len)
+        }
+        return (w.pos - start_pos).to_u32()
+    }
+
+    let pos = first_sc
+    while pos < pkt_end {
+        let nal_start = pos + 3
+        if nal_start >= pkt_end {
+            break
+        }
+        let next_sc = find_start_code_3(data, nal_start, pkt_end)
+        let nal_end = if next_sc < pkt_end {
+            let raw_end = if next_sc > nal_start && data[next_sc - 1] == 0 {
+                next_sc - 1
+            } else {
+                next_sc
+            }
+            trim_trailing_zeros(data, nal_start, raw_end)
+        } else {
+            trim_trailing_zeros(data, nal_start, pkt_end)
+        }
+        if nal_end > nal_start {
+            let nal_len = nal_end - nal_start
+            put_u32_be(mut w, mut out, nal_len.to_u32())
+            put_slice_range(mut w, mut out, data, nal_start, nal_len)
+        }
+        pos = next_sc
+    }
+    (w.pos - start_pos).to_u32()
+}
+
+// ---------- Box writers ----------
+
+priv fn write_ftyp(mut w: Writer, mut out: [u8]) {
+    put_u32_be(mut w, mut out, FTYP_SIZE.to_u32())
+    put_fourcc(mut w, mut out, 'f', 't', 'y', 'p')
+    put_fourcc(mut w, mut out, 'i', 's', 'o', 'm')
+    put_u32_be(mut w, mut out, 512)
+    put_fourcc(mut w, mut out, 'i', 's', 'o', 'm')
+    put_fourcc(mut w, mut out, 'i', 's', 'o', '2')
+    put_fourcc(mut w, mut out, 'a', 'v', 'c', '1')
+    put_fourcc(mut w, mut out, 'm', 'p', '4', '1')
+}
+
+priv fn write_mvhd(mut w: Writer, mut out: [u8], l: Layout) {
+    put_u32_be(mut w, mut out, l.mvhd_size.to_u32())
+    put_fourcc(mut w, mut out, 'm', 'v', 'h', 'd')
+    if l.movie_dur_90k > U32_MAX {
+        put_u32_be(mut w, mut out, 0x0100_0000) // version 1
+        put_u64_be(mut w, mut out, 0)           // creation_time
+        put_u64_be(mut w, mut out, 0)           // modification_time
+        put_u32_be(mut w, mut out, V_TIMESCALE.to_u32())
+        put_u64_be(mut w, mut out, l.movie_dur_90k)
+    } else {
+        put_u32_be(mut w, mut out, 0)           // version 0
+        put_u32_be(mut w, mut out, 0)           // creation_time
+        put_u32_be(mut w, mut out, 0)           // modification_time
+        put_u32_be(mut w, mut out, V_TIMESCALE.to_u32())
+        put_u32_be(mut w, mut out, l.movie_dur_90k.to_u32())
+    }
+    put_u32_be(mut w, mut out, 0x0001_0000) // rate = 1.0
+    put_u16_be(mut w, mut out, 0x0100)      // volume = 1.0
+    put_zeros(mut w, mut out, 10)           // reserved
+    put_unity_matrix(mut w, mut out)
+    put_zeros(mut w, mut out, 24)           // pre_defined
+    let next_id: u32 = if l.has_audio { 3 } else { 2 }
+    put_u32_be(mut w, mut out, next_id)
+}
+
+priv fn write_tkhd(
+    mut w: Writer,
+    mut out: [u8],
+    box_size: u64,
+    track_id: u32,
+    duration: u64,
+    volume: u16,
+    width: u32,
+    height: u32
+) {
+    put_u32_be(mut w, mut out, box_size.to_u32())
+    put_fourcc(mut w, mut out, 't', 'k', 'h', 'd')
+    if duration > U32_MAX {
+        put_u32_be(mut w, mut out, 0x0100_0003) // version 1, flags = 3
+        put_u64_be(mut w, mut out, 0)
+        put_u64_be(mut w, mut out, 0)
+        put_u32_be(mut w, mut out, track_id)
+        put_u32_be(mut w, mut out, 0)
+        put_u64_be(mut w, mut out, duration)
+    } else {
+        put_u32_be(mut w, mut out, 0x0000_0003) // version 0, flags = 3
+        put_u32_be(mut w, mut out, 0)
+        put_u32_be(mut w, mut out, 0)
+        put_u32_be(mut w, mut out, track_id)
+        put_u32_be(mut w, mut out, 0)
+        put_u32_be(mut w, mut out, duration.to_u32())
+    }
+    put_zeros(mut w, mut out, 8)  // reserved
+    put_u16_be(mut w, mut out, 0) // layer
+    put_u16_be(mut w, mut out, 0) // alternate_group
+    put_u16_be(mut w, mut out, volume)
+    put_u16_be(mut w, mut out, 0) // reserved
+    put_unity_matrix(mut w, mut out)
+    put_u32_be(mut w, mut out, width << 16)
+    put_u32_be(mut w, mut out, height << 16)
+}
+
+priv fn write_mdhd(mut w: Writer, mut out: [u8], box_size: u64, timescale: u32, duration: u64) {
+    put_u32_be(mut w, mut out, box_size.to_u32())
+    put_fourcc(mut w, mut out, 'm', 'd', 'h', 'd')
+    if duration > U32_MAX {
+        put_u32_be(mut w, mut out, 0x0100_0000) // version 1
+        put_u64_be(mut w, mut out, 0)
+        put_u64_be(mut w, mut out, 0)
+        put_u32_be(mut w, mut out, timescale)
+        put_u64_be(mut w, mut out, duration)
+    } else {
+        put_u32_be(mut w, mut out, 0) // version 0
+        put_u32_be(mut w, mut out, 0)
+        put_u32_be(mut w, mut out, 0)
+        put_u32_be(mut w, mut out, timescale)
+        put_u32_be(mut w, mut out, duration.to_u32())
+    }
+    put_u16_be(mut w, mut out, 0x55C4) // "und"
+    put_u16_be(mut w, mut out, 0)      // pre_defined
+}
+
+priv fn write_hdlr_video(mut w: Writer, mut out: [u8]) {
+    put_u32_be(mut w, mut out, HDLR_SIZE.to_u32())
+    put_fourcc(mut w, mut out, 'h', 'd', 'l', 'r')
+    put_u32_be(mut w, mut out, 0) // version/flags
+    put_u32_be(mut w, mut out, 0) // pre_defined
+    put_fourcc(mut w, mut out, 'v', 'i', 'd', 'e')
+    put_zeros(mut w, mut out, 12)
+    // "VideoHandler\0" (13 bytes)
+    put_u8(mut w, mut out, 'V')
+    put_u8(mut w, mut out, 'i')
+    put_u8(mut w, mut out, 'd')
+    put_u8(mut w, mut out, 'e')
+    put_u8(mut w, mut out, 'o')
+    put_u8(mut w, mut out, 'H')
+    put_u8(mut w, mut out, 'a')
+    put_u8(mut w, mut out, 'n')
+    put_u8(mut w, mut out, 'd')
+    put_u8(mut w, mut out, 'l')
+    put_u8(mut w, mut out, 'e')
+    put_u8(mut w, mut out, 'r')
+    put_u8(mut w, mut out, 0)
+}
+
+priv fn write_hdlr_audio(mut w: Writer, mut out: [u8]) {
+    put_u32_be(mut w, mut out, HDLR_SIZE.to_u32())
+    put_fourcc(mut w, mut out, 'h', 'd', 'l', 'r')
+    put_u32_be(mut w, mut out, 0) // version/flags
+    put_u32_be(mut w, mut out, 0) // pre_defined
+    put_fourcc(mut w, mut out, 's', 'o', 'u', 'n')
+    put_zeros(mut w, mut out, 12)
+    // "SoundHandler\0" (13 bytes)
+    put_u8(mut w, mut out, 'S')
+    put_u8(mut w, mut out, 'o')
+    put_u8(mut w, mut out, 'u')
+    put_u8(mut w, mut out, 'n')
+    put_u8(mut w, mut out, 'd')
+    put_u8(mut w, mut out, 'H')
+    put_u8(mut w, mut out, 'a')
+    put_u8(mut w, mut out, 'n')
+    put_u8(mut w, mut out, 'd')
+    put_u8(mut w, mut out, 'l')
+    put_u8(mut w, mut out, 'e')
+    put_u8(mut w, mut out, 'r')
+    put_u8(mut w, mut out, 0)
+}
+
+priv fn write_dinf(mut w: Writer, mut out: [u8]) {
+    put_u32_be(mut w, mut out, DINF_SIZE.to_u32())
+    put_fourcc(mut w, mut out, 'd', 'i', 'n', 'f')
+    put_u32_be(mut w, mut out, 28)
+    put_fourcc(mut w, mut out, 'd', 'r', 'e', 'f')
+    put_u32_be(mut w, mut out, 0) // version/flags
+    put_u32_be(mut w, mut out, 1) // entry_count
+    put_u32_be(mut w, mut out, 12)
+    put_fourcc(mut w, mut out, 'u', 'r', 'l', ' ')
+    put_u32_be(mut w, mut out, 1) // flags = self-contained
+}
+
+priv fn write_stsc_single(mut w: Writer, mut out: [u8], sample_count: u32) {
+    put_u32_be(mut w, mut out, STSC_SIZE.to_u32())
+    put_fourcc(mut w, mut out, 's', 't', 's', 'c')
+    put_u32_be(mut w, mut out, 0)            // version/flags
+    put_u32_be(mut w, mut out, 1)            // entry_count
+    put_u32_be(mut w, mut out, 1)            // first_chunk
+    put_u32_be(mut w, mut out, sample_count) // samples_per_chunk
+    put_u32_be(mut w, mut out, 1)            // sample_description_index
+}
+
+priv fn write_chunk_offset(mut w: Writer, mut out: [u8], offset: u64, use_co64: bool) {
+    if use_co64 {
+        put_u32_be(mut w, mut out, CO64_SIZE.to_u32())
+        put_fourcc(mut w, mut out, 'c', 'o', '6', '4')
+        put_u32_be(mut w, mut out, 0)
+        put_u32_be(mut w, mut out, 1)
+        put_u64_be(mut w, mut out, offset)
+    } else {
+        put_u32_be(mut w, mut out, STCO_SIZE.to_u32())
+        put_fourcc(mut w, mut out, 's', 't', 'c', 'o')
+        put_u32_be(mut w, mut out, 0)
+        put_u32_be(mut w, mut out, 1)
+        put_u32_be(mut w, mut out, offset.to_u32())
+    }
+}
+
+priv fn write_video_stsd(
+    mut w: Writer,
+    mut out: [u8],
+    width: u32,
+    height: u32,
+    sps: [u8],
+    pps: [u8],
+    l: Layout
+) {
+    let avcc_size = AVCC_FIXED + l.sps_len + l.pps_len
+    let avc1_size = AVC1_FIXED + avcc_size
+    let stsd_size = STSD_HEADER + avc1_size
+
+    put_u32_be(mut w, mut out, stsd_size.to_u32())
+    put_fourcc(mut w, mut out, 's', 't', 's', 'd')
+    put_u32_be(mut w, mut out, 0) // version/flags
+    put_u32_be(mut w, mut out, 1) // entry_count
+
+    // avc1
+    put_u32_be(mut w, mut out, avc1_size.to_u32())
+    put_fourcc(mut w, mut out, 'a', 'v', 'c', '1')
+    put_zeros(mut w, mut out, 6)  // reserved
+    put_u16_be(mut w, mut out, 1) // data_reference_index
+    put_zeros(mut w, mut out, 16) // pre_defined + reserved
+    put_u16_be(mut w, mut out, width.to_u16())
+    put_u16_be(mut w, mut out, height.to_u16())
+    put_u32_be(mut w, mut out, 0x0048_0000) // horizresolution 72 dpi
+    put_u32_be(mut w, mut out, 0x0048_0000) // vertresolution 72 dpi
+    put_u32_be(mut w, mut out, 0)           // reserved
+    put_u16_be(mut w, mut out, 1)           // frame_count
+    put_zeros(mut w, mut out, 32)           // compressorname
+    put_u16_be(mut w, mut out, 0x0018)      // depth = 24
+    put_u16_be(mut w, mut out, 0xFFFF)      // pre_defined = -1
+
+    // avcC
+    put_u32_be(mut w, mut out, avcc_size.to_u32())
+    put_fourcc(mut w, mut out, 'a', 'v', 'c', 'C')
+    put_u8(mut w, mut out, 1)                    // configurationVersion
+    put_u8(mut w, mut out, sps[l.sps_start + 1]) // AVCProfileIndication
+    put_u8(mut w, mut out, sps[l.sps_start + 2]) // profile_compatibility
+    put_u8(mut w, mut out, sps[l.sps_start + 3]) // AVCLevelIndication
+    put_u8(mut w, mut out, 0xFF)                 // lengthSizeMinusOne = 3 (4 bytes)
+    put_u8(mut w, mut out, 0xE1)                 // numOfSequenceParameterSets = 1
+    put_u16_be(mut w, mut out, l.sps_len.to_u16())
+    put_slice_range(mut w, mut out, sps, l.sps_start, l.sps_len)
+    put_u8(mut w, mut out, 0x01)                 // numOfPictureParameterSets = 1
+    put_u16_be(mut w, mut out, l.pps_len.to_u16())
+    put_slice_range(mut w, mut out, pps, l.pps_start, l.pps_len)
+}
+
+priv fn write_audio_stsd(mut w: Writer, mut out: [u8], sample_rate: u32, channels: u16, l: Layout) {
+    let mp4a_size = MP4A_FIXED + ESDS_SIZE
+    let stsd_size = STSD_HEADER + mp4a_size
+
+    put_u32_be(mut w, mut out, stsd_size.to_u32())
+    put_fourcc(mut w, mut out, 's', 't', 's', 'd')
+    put_u32_be(mut w, mut out, 0) // version/flags
+    put_u32_be(mut w, mut out, 1) // entry_count
+
+    // mp4a
+    put_u32_be(mut w, mut out, mp4a_size.to_u32())
+    put_fourcc(mut w, mut out, 'm', 'p', '4', 'a')
+    put_zeros(mut w, mut out, 6)  // reserved
+    put_u16_be(mut w, mut out, 1) // data_reference_index
+    put_zeros(mut w, mut out, 8)  // reserved
+    put_u16_be(mut w, mut out, channels)
+    put_u16_be(mut w, mut out, 16) // samplesize
+    put_u16_be(mut w, mut out, 0)  // pre_defined
+    put_u16_be(mut w, mut out, 0)  // reserved
+    put_u32_be(mut w, mut out, (sample_rate & 0xFFFF) << 16)
+
+    // esds (39 bytes total)
+    let asc0: u8 = (2 << 3) | (l.freq_idx >> 1)
+    let asc1: u8 = ((l.freq_idx & 1) << 7) | (l.chan_cfg << 3)
+    put_u32_be(mut w, mut out, ESDS_SIZE.to_u32())
+    put_fourcc(mut w, mut out, 'e', 's', 'd', 's')
+    put_u32_be(mut w, mut out, 0)     // version/flags
+    put_u8(mut w, mut out, 0x03)      // ES_DescrTag
+    put_u8(mut w, mut out, 25)        // length
+    put_u16_be(mut w, mut out, 2)     // ES_ID = track 2
+    put_u8(mut w, mut out, 0x00)      // flags
+    put_u8(mut w, mut out, 0x04)      // DecoderConfigDescrTag
+    put_u8(mut w, mut out, 17)        // length
+    put_u8(mut w, mut out, 0x40)      // objectTypeIndication = MPEG-4 Audio
+    put_u8(mut w, mut out, 0x15)      // streamType = audio (5 << 2 | 1)
+    put_u8(mut w, mut out, 0x00)      // bufferSizeDB[0]
+    put_u8(mut w, mut out, 0x00)      // bufferSizeDB[1]
+    put_u8(mut w, mut out, 0x00)      // bufferSizeDB[2]
+    put_u32_be(mut w, mut out, l.max_bitrate)
+    put_u32_be(mut w, mut out, l.avg_bitrate)
+    put_u8(mut w, mut out, 0x05)      // DecSpecificInfoTag
+    put_u8(mut w, mut out, 2)         // length
+    put_u8(mut w, mut out, asc0)      // AudioSpecificConfig[0]
+    put_u8(mut w, mut out, asc1)      // AudioSpecificConfig[1]
+    put_u8(mut w, mut out, 0x06)      // SLConfigDescrTag
+    put_u8(mut w, mut out, 1)         // length
+    put_u8(mut w, mut out, 0x02)      // predefined = MP4
+}
+
+priv fn write_video_stts(
+    mut w: Writer,
+    mut out: [u8],
+    v_pts_100ns: [i64],
+    last_dur_100ns: i64,
+    l: Layout
+) {
+    let stts_size = 16 + l.stts_runs * 8
+    put_u32_be(mut w, mut out, stts_size.to_u32())
+    put_fourcc(mut w, mut out, 's', 't', 't', 's')
+    put_u32_be(mut w, mut out, 0) // version/flags
+    put_u32_be(mut w, mut out, l.stts_runs.to_u32())
+
+    let base_pts = v_pts_100ns[0]
+    let cur_90k: u64 = 0
+    let has_run = false
+    let run_count: u32 = 0
+    let run_delta: u32 = 0
+
+    let i: u64 = 0
+    while i < l.v_count {
+        let delta64: u64 = 1
+        if i + 1 < l.v_count {
+            let next_pts = v_pts_100ns[i + 1]
+            let rel: i64 = if next_pts > base_pts {
+                let diff_u = std.i64.cast_unsigned(std.i64.wrapping_sub(next_pts, base_pts))
+                if diff_u > std.i64.MAX.to_u64() {
+                    std.i64.MAX
+                } else {
+                    diff_u.to_i64()
+                }
+            } else {
+                0
+            }
+            let end_90k_opt = rel_100ns_to_90k(rel)
+            if end_90k_opt is .Some(end_90k) {
+                delta64 = if end_90k > cur_90k { end_90k - cur_90k } else { 1 }
+            }
+        } else {
+            let last_opt = rel_100ns_to_90k(last_dur_100ns)
+            if last_opt is .Some(ld) {
+                delta64 = if ld > 0 { ld } else { 1 }
+            }
+        }
+        cur_90k += delta64
+        let delta32 = delta64.to_u32()
+        if !has_run {
+            has_run = true
+            run_count = 1
+            run_delta = delta32
+        } else if delta32 == run_delta {
+            run_count += 1
+        } else {
+            put_u32_be(mut w, mut out, run_count)
+            put_u32_be(mut w, mut out, run_delta)
+            run_count = 1
+            run_delta = delta32
+        }
+        i += 1
+    }
+    if has_run {
+        put_u32_be(mut w, mut out, run_count)
+        put_u32_be(mut w, mut out, run_delta)
+    }
+}
+
+priv fn write_video_stss(mut w: Writer, mut out: [u8], v_flags: [u8], l: Layout) {
+    if l.kf_count == 0 {
+        return
+    }
+    let stss_size = 16 + l.kf_count * 4
+    put_u32_be(mut w, mut out, stss_size.to_u32())
+    put_fourcc(mut w, mut out, 's', 't', 's', 's')
+    put_u32_be(mut w, mut out, 0) // version/flags
+    put_u32_be(mut w, mut out, l.kf_count.to_u32())
+    let i: u64 = 0
+    while i < l.v_count {
+        if (v_flags[i] & 1) != 0 {
+            put_u32_be(mut w, mut out, (i + 1).to_u32())
+        }
+        i += 1
+    }
+}
+
+// ---------- Public C ABI exports ----------
+
+/// Computes the exact required byte size of the MP4 file without allocating.
+pub fn mp4_size(
+    width: u32,
+    height: u32,
+    sps: [u8],
+    pps: [u8],
+    v_data: [u8],
+    v_offsets: [u64],
+    v_lengths: [u64],
+    v_pts_100ns: [i64],
+    v_flags: [u8],
+    last_dur_100ns: i64,
+    a_data: [u8],
+    a_offsets: [u64],
+    a_lengths: [u64],
+    sample_rate: u32,
+    channels: u16
+) -> i64 {
+    let l = compute_layout(
+        width, height, sps, pps,
+        v_data, v_offsets, v_lengths, v_pts_100ns, v_flags, last_dur_100ns,
+        a_data, a_offsets, a_lengths, sample_rate, channels
+    )
+    if l.error < 0 {
+        return l.error
+    }
+    l.total_size.to_i64()
+}
+
+/// Returns > 0 on success, or negative error code (-1..-4).
+@export("blippy_mp4_size")
+pub fn blippy_mp4_size(
+    width: u32,
+    height: u32,
+    sps: [u8],
+    pps: [u8],
+    v_data: [u8],
+    v_offsets: [u64],
+    v_lengths: [u64],
+    v_pts_100ns: [i64],
+    v_flags: [u8],
+    last_dur_100ns: i64,
+    a_data: [u8],
+    a_offsets: [u64],
+    a_lengths: [u64],
+    sample_rate: u32,
+    channels: u16
+) -> i64 {
+    mp4_size(
+        width, height, sps, pps,
+        v_data, v_offsets, v_lengths, v_pts_100ns, v_flags, last_dur_100ns,
+        a_data, a_offsets, a_lengths, sample_rate, channels
+    )
+}
+
+/// Writes a complete ISO BMFF (MP4) file directly into caller-allocated `out`.
+/// Zero heap allocations inside this function.
+/// Returns bytes written (> 0) on success, or negative error code (-1..-5).
+pub fn mp4_write(
+    width: u32,
+    height: u32,
+    sps: [u8],
+    pps: [u8],
+    v_data: [u8],
+    v_offsets: [u64],
+    v_lengths: [u64],
+    v_pts_100ns: [i64],
+    v_flags: [u8],
+    last_dur_100ns: i64,
+    a_data: [u8],
+    a_offsets: [u64],
+    a_lengths: [u64],
+    sample_rate: u32,
+    channels: u16,
+    mut out: [u8]
+) -> i64 {
+    let l = compute_layout(
+        width, height, sps, pps,
+        v_data, v_offsets, v_lengths, v_pts_100ns, v_flags, last_dur_100ns,
+        a_data, a_offsets, a_lengths, sample_rate, channels
+    )
+    if l.error < 0 {
+        return l.error
+    }
+    if out.len() < l.total_size {
+        return ERR_BUF_SMALL
+    }
+
+    let w = Writer { pos: 0 }
+
+    // 1. ftyp
+    write_ftyp(mut w, mut out)
+
+    // 2. mdat header
+    if l.mdat_header_size == 16 {
+        put_u32_be(mut w, mut out, 1)
+        put_fourcc(mut w, mut out, 'm', 'd', 'a', 't')
+        put_u64_be(mut w, mut out, l.mdat_size)
+    } else {
+        put_u32_be(mut w, mut out, l.mdat_size.to_u32())
+        put_fourcc(mut w, mut out, 'm', 'd', 'a', 't')
+    }
+
+    // Reserve start position of video stsz entries so we can write them directly
+    // during the single-pass AVCC conversion? Wait: stsz sits inside moov after mdat,
+    // so we compute where v_stsz_entries_pos will be and fill them directly in-place!
+    let v_stsz_header_offset = FTYP_SIZE + l.mdat_size + 8 + l.mvhd_size + 8 + l.v_tkhd_size + 8 + l.v_mdhd_size + HDLR_SIZE + 8 + VMHD_SIZE + DINF_SIZE + 8 + (STSD_HEADER + AVC1_FIXED + AVCC_FIXED + l.sps_len + l.pps_len) + (16 + l.stts_runs * 8) + (if l.kf_count > 0 { 16 + l.kf_count * 4 } else { 0 }) + STSC_SIZE
+    let v_stsz_table_pos = v_stsz_header_offset + 20
+
+    // 2a. Write video samples (AVCC) and record per-sample sizes directly into stsz table!
+    let i: u64 = 0
+    while i < l.v_count {
+        let off = v_offsets[i]
+        let len = v_lengths[i]
+        let sample_sz = write_annexb_as_avcc(mut w, mut out, v_data, off, off + len)
+        let entry_pos = v_stsz_table_pos + i * 4
+        out[entry_pos] = ((sample_sz >> 24) & 0xFF).to_u8()
+        out[entry_pos + 1] = ((sample_sz >> 16) & 0xFF).to_u8()
+        out[entry_pos + 2] = ((sample_sz >> 8) & 0xFF).to_u8()
+        out[entry_pos + 3] = (sample_sz & 0xFF).to_u8()
+        i += 1
+    }
+
+    // 2b. Write audio samples (raw AAC-LC) right after video samples
+    if l.has_audio {
+        let j: u64 = 0
+        while j < l.a_count {
+            let off = a_offsets[j]
+            let len = a_lengths[j]
+            put_slice_range(mut w, mut out, a_data, off, len)
+            j += 1
+        }
+    }
+
+    // 3. moov
+    write_moov(mut w, mut out, width, height, sps, pps, v_pts_100ns, v_flags, last_dur_100ns, a_lengths, sample_rate, channels, l)
+    w.pos.to_i64()
+}
+
+priv fn write_moov(
+    mut w: Writer,
+    mut out: [u8],
+    width: u32,
+    height: u32,
+    sps: [u8],
+    pps: [u8],
+    v_pts_100ns: [i64],
+    v_flags: [u8],
+    last_dur_100ns: i64,
+    a_lengths: [u64],
+    sample_rate: u32,
+    channels: u16,
+    l: Layout
+) {
+    // 3. moov
+    put_u32_be(mut w, mut out, l.moov_size.to_u32())
+    put_fourcc(mut w, mut out, 'm', 'o', 'o', 'v')
+    write_mvhd(mut w, mut out, l)
+
+    // 3a. Video trak
+    put_u32_be(mut w, mut out, l.v_trak_size.to_u32())
+    put_fourcc(mut w, mut out, 't', 'r', 'a', 'k')
+    write_tkhd(mut w, mut out, l.v_tkhd_size, 1, l.v_dur_90k, 0, width, height)
+
+    let v_mdia_size = 8 + l.v_mdhd_size + HDLR_SIZE + 8 + VMHD_SIZE + DINF_SIZE + l.v_stbl_size
+    put_u32_be(mut w, mut out, v_mdia_size.to_u32())
+    put_fourcc(mut w, mut out, 'm', 'd', 'i', 'a')
+    write_mdhd(mut w, mut out, l.v_mdhd_size, V_TIMESCALE.to_u32(), l.v_dur_90k)
+    write_hdlr_video(mut w, mut out)
+
+    let v_minf_size = 8 + VMHD_SIZE + DINF_SIZE + l.v_stbl_size
+    put_u32_be(mut w, mut out, v_minf_size.to_u32())
+    put_fourcc(mut w, mut out, 'm', 'i', 'n', 'f')
+
+    // vmhd
+    put_u32_be(mut w, mut out, VMHD_SIZE.to_u32())
+    put_fourcc(mut w, mut out, 'v', 'm', 'h', 'd')
+    put_u32_be(mut w, mut out, 1) // version 0, flags = 1
+    put_zeros(mut w, mut out, 8)  // graphicsmode + opcolor
+
+    write_dinf(mut w, mut out)
+
+    // video stbl
+    put_u32_be(mut w, mut out, l.v_stbl_size.to_u32())
+    put_fourcc(mut w, mut out, 's', 't', 'b', 'l')
+    write_video_stsd(mut w, mut out, width, height, sps, pps, l)
+    write_video_stts(mut w, mut out, v_pts_100ns, last_dur_100ns, l)
+    write_video_stss(mut w, mut out, v_flags, l)
+    write_stsc_single(mut w, mut out, l.v_count.to_u32())
+
+    // video stsz header (entries were already written in-place!)
+    let v_stsz_size = 20 + l.v_count * 4
+    put_u32_be(mut w, mut out, v_stsz_size.to_u32())
+    put_fourcc(mut w, mut out, 's', 't', 's', 'z')
+    put_u32_be(mut w, mut out, 0) // version/flags
+    put_u32_be(mut w, mut out, 0) // sample_size = 0 (variable)
+    put_u32_be(mut w, mut out, l.v_count.to_u32())
+    w.pos += l.v_count * 4
+
+    write_chunk_offset(mut w, mut out, l.v_data_offset, l.v_use_co64)
+
+    // 3b. Audio trak (optional)
+    if l.has_audio {
+        put_u32_be(mut w, mut out, l.a_trak_size.to_u32())
+        put_fourcc(mut w, mut out, 't', 'r', 'a', 'k')
+        write_tkhd(mut w, mut out, l.a_tkhd_size, 2, l.a_dur_90k, 0x0100, 0, 0)
+
+        let a_mdia_size = 8 + l.a_mdhd_size + HDLR_SIZE + 8 + SMHD_SIZE + DINF_SIZE + l.a_stbl_size
+        put_u32_be(mut w, mut out, a_mdia_size.to_u32())
+        put_fourcc(mut w, mut out, 'm', 'd', 'i', 'a')
+        write_mdhd(mut w, mut out, l.a_mdhd_size, sample_rate, l.a_dur_sr)
+        write_hdlr_audio(mut w, mut out)
+
+        let a_minf_size = 8 + SMHD_SIZE + DINF_SIZE + l.a_stbl_size
+        put_u32_be(mut w, mut out, a_minf_size.to_u32())
+        put_fourcc(mut w, mut out, 'm', 'i', 'n', 'f')
+
+        // smhd
+        put_u32_be(mut w, mut out, SMHD_SIZE.to_u32())
+        put_fourcc(mut w, mut out, 's', 'm', 'h', 'd')
+        put_u32_be(mut w, mut out, 0) // version/flags
+        put_zeros(mut w, mut out, 4)  // balance + reserved
+
+        write_dinf(mut w, mut out)
+
+        // audio stbl
+        put_u32_be(mut w, mut out, l.a_stbl_size.to_u32())
+        put_fourcc(mut w, mut out, 's', 't', 'b', 'l')
+        write_audio_stsd(mut w, mut out, sample_rate, channels, l)
+
+        // audio stts (constant 1024 samples/frame for AAC-LC)
+        put_u32_be(mut w, mut out, AUDIO_STTS_SIZE.to_u32())
+        put_fourcc(mut w, mut out, 's', 't', 't', 's')
+        put_u32_be(mut w, mut out, 0) // version/flags
+        put_u32_be(mut w, mut out, 1) // entry_count
+        put_u32_be(mut w, mut out, l.a_count.to_u32())
+        put_u32_be(mut w, mut out, AAC_SAMPLES_PER_FRAME.to_u32())
+
+        write_stsc_single(mut w, mut out, l.a_count.to_u32())
+
+        // audio stsz
+        let a_stsz_size = 20 + l.a_count * 4
+        put_u32_be(mut w, mut out, a_stsz_size.to_u32())
+        put_fourcc(mut w, mut out, 's', 't', 's', 'z')
+        put_u32_be(mut w, mut out, 0) // version/flags
+        put_u32_be(mut w, mut out, 0) // sample_size = 0
+        put_u32_be(mut w, mut out, l.a_count.to_u32())
+        let j: u64 = 0
+        while j < l.a_count {
+            put_u32_be(mut w, mut out, a_lengths[j].to_u32())
+            j += 1
+        }
+
+        write_chunk_offset(mut w, mut out, l.a_data_offset, l.a_use_co64)
+    }
+}
+
+/// Builds only the tiny `ftyp`+`mdat` header (40–48 B) and `moov` box (~KB) for
+/// zero-duplication streaming MP4 writes: caller writes prefix, streams Annex-B->AVCC
+/// video packets, streams raw AAC frames, then writes moov.
+pub fn mp4_stream_parts(
+    width: u32,
+    height: u32,
+    sps: [u8],
+    pps: [u8],
+    v_data: [u8],
+    v_offsets: [u64],
+    v_lengths: [u64],
+    v_pts_100ns: [i64],
+    v_flags: [u8],
+    last_dur_100ns: i64,
+    a_data: [u8],
+    a_offsets: [u64],
+    a_lengths: [u64],
+    sample_rate: u32,
+    channels: u16
+) -> (i64, Vec<u8>, Vec<u8>) {
+    let l = compute_layout(
+        width, height, sps, pps,
+        v_data, v_offsets, v_lengths, v_pts_100ns, v_flags, last_dur_100ns,
+        a_data, a_offsets, a_lengths, sample_rate, channels
+    )
+    if l.error < 0 {
+        return (l.error, Vec.new(), Vec.new())
+    }
+    let prefix_len = FTYP_SIZE + l.mdat_header_size
+    let prefix = Vec.filled<u8>(prefix_len, 0)
+    let pw = Writer { pos: 0 }
+    let pslice = prefix.items.slice_mut(0, prefix_len)
+    write_ftyp(mut pw, mut pslice)
+    if l.mdat_header_size == 16 {
+        put_u32_be(mut pw, mut pslice, 1)
+        put_fourcc(mut pw, mut pslice, 'm', 'd', 'a', 't')
+        put_u64_be(mut pw, mut pslice, l.mdat_size)
+    } else {
+        put_u32_be(mut pw, mut pslice, l.mdat_size.to_u32())
+        put_fourcc(mut pw, mut pslice, 'm', 'd', 'a', 't')
+    }
+
+    let moov = Vec.filled<u8>(l.moov_size, 0)
+    let mslice = moov.items.slice_mut(0, l.moov_size)
+    let v_stsz_table_pos = (8 + l.mvhd_size + 8 + l.v_tkhd_size + 8 + l.v_mdhd_size + HDLR_SIZE + 8 + VMHD_SIZE + DINF_SIZE + 8 + (STSD_HEADER + AVC1_FIXED + AVCC_FIXED + l.sps_len + l.pps_len) + (16 + l.stts_runs * 8) + (if l.kf_count > 0 { 16 + l.kf_count * 4 } else { 0 }) + STSC_SIZE) + 20
+    let i: u64 = 0
+    while i < l.v_count {
+        let off = v_offsets[i]
+        let len = v_lengths[i]
+        let sample_sz = annexb_avcc_len(v_data, off, off + len)
+        if sample_sz < 0 {
+            return (sample_sz, Vec.new(), Vec.new())
+        }
+        let s32 = sample_sz.to_u32()
+        let entry_pos = v_stsz_table_pos + i * 4
+        mslice[entry_pos] = ((s32 >> 24) & 0xFF).to_u8()
+        mslice[entry_pos + 1] = ((s32 >> 16) & 0xFF).to_u8()
+        mslice[entry_pos + 2] = ((s32 >> 8) & 0xFF).to_u8()
+        mslice[entry_pos + 3] = (s32 & 0xFF).to_u8()
+        i += 1
+    }
+    let mw = Writer { pos: 0 }
+    write_moov(mut mw, mut mslice, width, height, sps, pps, v_pts_100ns, v_flags, last_dur_100ns, a_lengths, sample_rate, channels, l)
+    (l.total_size.to_i64(), move prefix, move moov)
+}
+
+@export("blippy_mp4_write")
+pub fn blippy_mp4_write(
+    width: u32,
+    height: u32,
+    sps: [u8],
+    pps: [u8],
+    v_data: [u8],
+    v_offsets: [u64],
+    v_lengths: [u64],
+    v_pts_100ns: [i64],
+    v_flags: [u8],
+    last_dur_100ns: i64,
+    a_data: [u8],
+    a_offsets: [u64],
+    a_lengths: [u64],
+    sample_rate: u32,
+    channels: u16,
+    mut out: [u8]
+) -> i64 {
+    mp4_write(
+        width, height, sps, pps,
+        v_data, v_offsets, v_lengths, v_pts_100ns, v_flags, last_dur_100ns,
+        a_data, a_offsets, a_lengths, sample_rate, channels,
+        mut out
+    )
+}
+
+pub fn main() -> u8 {
+    0
+}
+
+// ---------- Tests & @budget proof ----------
+
+priv fn read_u16_be(b: [u8], pos: u64) -> u16 {
+    ((b[pos].to_u16() << 8) | b[pos + 1].to_u16())
+}
+
+priv fn read_u32_be(b: [u8], pos: u64) -> u32 {
+    ((b[pos].to_u32() << 24) |
+     (b[pos + 1].to_u32() << 16) |
+     (b[pos + 2].to_u32() << 8) |
+     b[pos + 3].to_u32())
+}
+
+priv fn eq_fourcc(b: [u8], pos: u64, c0: u8, c1: u8, c2: u8, c3: u8) -> bool {
+    b[pos] == c0 && b[pos + 1] == c1 && b[pos + 2] == c2 && b[pos + 3] == c3
+}
+
+// Finds a direct child box inside [start..end). Returns start offset of box, or end if not found.
+priv fn find_box(b: [u8], start: u64, end: u64, c0: u8, c1: u8, c2: u8, c3: u8) -> u64 {
+    let p = start
+    while p + 8 <= end {
+        let sz = read_u32_be(b, p).to_u64()
+        if sz < 8 || p + sz > end {
+            return end
+        }
+        if eq_fourcc(b, p + 4, c0, c1, c2, c3) {
+            return p
+        }
+        p += sz
+    }
+    end
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_annexb_len_zero_alloc(pkt: [u8]) -> i64 {
+    annexb_avcc_len(pkt, 0, pkt.len())
+}
+
+test "annexb_avcc_len handles 3-byte, 4-byte start codes and trailing zeros with zero allocs" {
+    let pkt: [u8] = [
+        0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0, 0, // 4-byte sc, NAL len 4, 2 trailing zeros
+        0, 0, 1, 0x68, 0xCE, 0x38, 0x80,          // 3-byte sc, NAL len 4
+        0, 0, 0, 1, 0x65, 0x88, 0x84, 0, 0, 0     // 4-byte sc, NAL len 3, 3 trailing zeros
+    ]
+    let len = check_annexb_len_zero_alloc(pkt)
+    assert len == (4 + 4) + (4 + 4) + (4 + 3)
+}
+
+test "video-only MP4 structure, AVCC, VFR run-length stts, stss, stsz, stco" {
+    // Raw SPS/PPS without start code
+    let sps: [u8] = [0x67, 0x64, 0x00, 0x28, 0xAC, 0xD9]
+    let pps: [u8] = [0x68, 0xCE, 0x38, 0x80]
+
+    // 3 packets:
+    //   0: IDR with 4-byte start code + trailing zeros -> AVCC len 4 + 3 = 7
+    //   1: P-frame with 3-byte start code             -> AVCC len 4 + 2 = 6
+    //   2: P-frame with 4-byte start code + two NALs  -> AVCC len (4+2)+(4+2) = 12
+    let v_data: [u8] = [
+        0, 0, 0, 1, 0x65, 0x88, 0x84, 0, 0,
+        0, 0, 1, 0x41, 0x9A,
+        0, 0, 0, 1, 0x06, 0x05, 0, 0, 1, 0x41, 0x9B
+    ]
+    let v_offsets: [u64] = [0, 9, 14]
+    let v_lengths: [u64] = [9, 5, 11]
+    // 60 fps for first two frames (166667 = 1500 ticks), then VFR jump of 333333 (3000 ticks)
+    let v_pts: [i64] = [0, 166667, 333333]
+    let v_flags: [u8] = [1, 0, 0]
+    let last_dur: i64 = 333333
+    let empty_u8: [u8] = []
+    let empty_u64: [u64] = []
+
+    let sz = blippy_mp4_size(1920, 1080, sps, pps, v_data, v_offsets, v_lengths, v_pts, v_flags, last_dur, empty_u8, empty_u64, empty_u64, 0, 0)
+    assert sz > 0
+
+    let buf = Vec.filled<u8>(sz.to_u64(), 0)
+    let written = blippy_mp4_write(1920, 1080, sps, pps, v_data, v_offsets, v_lengths, v_pts, v_flags, last_dur, empty_u8, empty_u64, empty_u64, 0, 0, mut buf.items.slice_mut(0, buf.len()))
+    assert written == sz
+
+    let total = sz.to_u64()
+    let out = buf.view_of()
+    // Top-level boxes: ftyp (32), mdat (8 + 7 + 6 + 12 = 33), moov
+    let ftyp = find_box(out, 0, total, 'f', 't', 'y', 'p')
+    assert ftyp == 0
+    assert read_u32_be(out, ftyp) == 32
+    assert eq_fourcc(out, ftyp + 8, 'i', 's', 'o', 'm')
+
+    let mdat = find_box(out, 0, total, 'm', 'd', 'a', 't')
+    assert mdat == 32
+    assert read_u32_be(out, mdat) == 33
+    // First AVCC NAL length = 3, NAL = 0x65 0x88 0x84
+    assert read_u32_be(out, mdat + 8) == 3
+    assert out[mdat + 12] == 0x65
+    assert out[mdat + 13] == 0x88
+    assert out[mdat + 14] == 0x84
+
+    let moov = find_box(out, 0, total, 'm', 'o', 'o', 'v')
+    assert moov == 65
+    let moov_end = moov + read_u32_be(out, moov).to_u64()
+    assert moov_end == total
+
+    let trak = find_box(out, moov + 8, moov_end, 't', 'r', 'a', 'k')
+    let trak_end = trak + read_u32_be(out, trak).to_u64()
+    let mdia = find_box(out, trak + 8, trak_end, 'm', 'd', 'i', 'a')
+    let mdia_end = mdia + read_u32_be(out, mdia).to_u64()
+    let minf = find_box(out, mdia + 8, mdia_end, 'm', 'i', 'n', 'f')
+    let minf_end = minf + read_u32_be(out, minf).to_u64()
+    let stbl = find_box(out, minf + 8, minf_end, 's', 't', 'b', 'l')
+    let stbl_end = stbl + read_u32_be(out, stbl).to_u64()
+
+    // stsd -> avc1 -> avcC
+    let stsd = find_box(out, stbl + 8, stbl_end, 's', 't', 's', 'd')
+    let stsd_end = stsd + read_u32_be(out, stsd).to_u64()
+    let avc1 = find_box(out, stsd + 16, stsd_end, 'a', 'v', 'c', '1')
+    let avc1_end = avc1 + read_u32_be(out, avc1).to_u64()
+    assert read_u16_be(out, avc1 + 32) == 1920
+    assert read_u16_be(out, avc1 + 34) == 1080
+    let avcc = find_box(out, avc1 + 86, avc1_end, 'a', 'v', 'c', 'C')
+    assert avcc < avc1_end
+    assert out[avcc + 8] == 1
+    assert out[avcc + 9] == 0x64
+    assert out[avcc + 10] == 0x00
+    assert out[avcc + 11] == 0x28
+    assert out[avcc + 12] == 0xFF
+    assert out[avcc + 13] == 0xE1
+
+    // stts: run 1 = (2, 1500), run 2 = (1, 3000)
+    let stts = find_box(out, stbl + 8, stbl_end, 's', 't', 't', 's')
+    assert read_u32_be(out, stts + 12) == 2
+    assert read_u32_be(out, stts + 16) == 2
+    assert read_u32_be(out, stts + 20) == 1500
+    assert read_u32_be(out, stts + 24) == 1
+    assert read_u32_be(out, stts + 28) == 3000
+
+    // stss: 1 keyframe at sample 1
+    let stss = find_box(out, stbl + 8, stbl_end, 's', 't', 's', 's')
+    assert read_u32_be(out, stss + 12) == 1
+    assert read_u32_be(out, stss + 16) == 1
+
+    // stsz: [7, 6, 12]
+    let stsz = find_box(out, stbl + 8, stbl_end, 's', 't', 's', 'z')
+    assert read_u32_be(out, stsz + 16) == 3
+    assert read_u32_be(out, stsz + 20) == 7
+    assert read_u32_be(out, stsz + 24) == 6
+    assert read_u32_be(out, stsz + 28) == 12
+
+    // stco: points directly to mdat + 8 = 40
+    let stco = find_box(out, stbl + 8, stbl_end, 's', 't', 'c', 'o')
+    assert read_u32_be(out, stco + 16) == 40
+}
+
+test "mp4_stream_parts matches mp4_write prefix and moov byte-for-byte" {
+    let sps: [u8] = [0x67, 0x64, 0x00, 0x28, 0xAC, 0xD9]
+    let pps: [u8] = [0x68, 0xCE, 0x38, 0x80]
+    let v_data: [u8] = [
+        0, 0, 0, 1, 0x65, 0x88, 0x84, 0, 0,
+        0, 0, 1, 0x41, 0x9A
+    ]
+    let v_offsets: [u64] = [0, 9]
+    let v_lengths: [u64] = [9, 5]
+    let v_pts: [i64] = [0, 166667]
+    let v_flags: [u8] = [1, 0]
+    let a_data: [u8] = [0x21, 0x10, 0x04, 0x60, 0x8C]
+    let a_offsets: [u64] = [0]
+    let a_lengths: [u64] = [5]
+
+    let sz = mp4_size(1920, 1080, sps, pps, v_data, v_offsets, v_lengths, v_pts, v_flags, 166667, a_data, a_offsets, a_lengths, 48000, 2)
+    assert sz > 0
+    let full = Vec.filled<u8>(sz.to_u64(), 0)
+    let w = mp4_write(1920, 1080, sps, pps, v_data, v_offsets, v_lengths, v_pts, v_flags, 166667, a_data, a_offsets, a_lengths, 48000, 2, mut full.items.slice_mut(0, full.len()))
+    assert w == sz
+
+    let (ssz, prefix, moov) = mp4_stream_parts(1920, 1080, sps, pps, v_data, v_offsets, v_lengths, v_pts, v_flags, 166667, a_data, a_offsets, a_lengths, 48000, 2)
+    assert ssz == sz
+    assert prefix.len() == 40
+    let i: u64 = 0
+    while i < prefix.len() {
+        assert prefix[i] == full[i]
+        i += 1
+    }
+    let moov_off = sz.to_u64() - moov.len()
+    let j: u64 = 0
+    while j < moov.len() {
+        assert moov[j] == full[moov_off + j]
+        j += 1
+    }
+}
+
+test "video + AAC-LC audio MP4 contains mp4a, esds (0x11 0x90) and exact audio stco" {
+    // Pass SPS/PPS WITH Annex-B start codes to confirm defensive stripping.
+    let sps: [u8] = [0, 0, 0, 1, 0x67, 0x42, 0xC0, 0x1F]
+    let pps: [u8] = [0, 0, 1, 0x68, 0xCE, 0x3C, 0x80]
+    let v_data: [u8] = [0, 0, 0, 1, 0x65, 0xAA, 0xBB]
+    let v_offsets: [u64] = [0]
+    let v_lengths: [u64] = [7]
+    let v_pts: [i64] = [0]
+    let v_flags: [u8] = [1]
+
+    // 2 raw AAC-LC frames (5 bytes and 3 bytes)
+    let a_data: [u8] = [0x21, 0x10, 0x04, 0x60, 0x8C, 0x21, 0x11, 0x00]
+    let a_offsets: [u64] = [0, 5]
+    let a_lengths: [u64] = [5, 3]
+
+    let sz = blippy_mp4_size(1280, 720, sps, pps, v_data, v_offsets, v_lengths, v_pts, v_flags, 166667, a_data, a_offsets, a_lengths, 48000, 2)
+    assert sz > 0
+
+    let buf = Vec.filled<u8>(sz.to_u64(), 0)
+    let written = blippy_mp4_write(1280, 720, sps, pps, v_data, v_offsets, v_lengths, v_pts, v_flags, 166667, a_data, a_offsets, a_lengths, 48000, 2, mut buf.items.slice_mut(0, buf.len()))
+    assert written == sz
+
+    let total = sz.to_u64()
+    let out = buf.view_of()
+    let moov = find_box(out, 0, total, 'm', 'o', 'o', 'v')
+    let moov_end = moov + read_u32_be(out, moov).to_u64()
+    let v_trak = find_box(out, moov + 8, moov_end, 't', 'r', 'a', 'k')
+    let v_trak_end = v_trak + read_u32_be(out, v_trak).to_u64()
+    let a_trak = find_box(out, v_trak_end, moov_end, 't', 'r', 'a', 'k')
+    assert a_trak < moov_end
+    let a_trak_end = a_trak + read_u32_be(out, a_trak).to_u64()
+
+    let mdia = find_box(out, a_trak + 8, a_trak_end, 'm', 'd', 'i', 'a')
+    let mdia_end = mdia + read_u32_be(out, mdia).to_u64()
+    let minf = find_box(out, mdia + 8, mdia_end, 'm', 'i', 'n', 'f')
+    let minf_end = minf + read_u32_be(out, minf).to_u64()
+    let stbl = find_box(out, minf + 8, minf_end, 's', 't', 'b', 'l')
+    let stbl_end = stbl + read_u32_be(out, stbl).to_u64()
+
+    // stsd -> mp4a -> esds
+    let stsd = find_box(out, stbl + 8, stbl_end, 's', 't', 's', 'd')
+    let stsd_end = stsd + read_u32_be(out, stsd).to_u64()
+    let mp4a = find_box(out, stsd + 16, stsd_end, 'm', 'p', '4', 'a')
+    assert mp4a < stsd_end
+    let mp4a_end = mp4a + read_u32_be(out, mp4a).to_u64()
+    assert read_u16_be(out, mp4a + 24) == 2
+    assert read_u32_be(out, mp4a + 32) == (48000 << 16)
+
+    let esds = find_box(out, mp4a + 36, mp4a_end, 'e', 's', 'd', 's')
+    assert esds < mp4a_end
+    assert read_u32_be(out, esds) == 39
+    // AudioSpecificConfig at esds + 34..36 must be 0x11 0x90 for 48kHz stereo AAC-LC
+    assert out[esds + 34] == 0x11
+    assert out[esds + 35] == 0x90
+
+    // Audio stco: ftyp(32) + mdat_hdr(8) + video_avcc(4 + 3 = 7) = 47
+    let stco = find_box(out, stbl + 8, stbl_end, 's', 't', 'c', 'o')
+    assert read_u32_be(out, stco + 16) == 47
+    assert out[47] == 0x21
+    assert out[52] == 0x21
+    assert out[54] == 0x00
+
+    // Audio stts: 2 samples * 1024
+    let stts = find_box(out, stbl + 8, stbl_end, 's', 't', 't', 's')
+    assert read_u32_be(out, stts + 16) == 2
+    assert read_u32_be(out, stts + 20) == 1024
+
+    // Audio stsz: [5, 3]
+    let stsz = find_box(out, stbl + 8, stbl_end, 's', 't', 's', 'z')
+    assert read_u32_be(out, stsz + 20) == 5
+    assert read_u32_be(out, stsz + 24) == 3
+}
+
+test "error codes: missing SPS/PPS, empty video, buffer too small" {
+    let empty_u8: [u8] = []
+    let empty_u64: [u64] = []
+    let empty_i64: [i64] = []
+    let sps: [u8] = [0x67, 0x42, 0xC0, 0x1F]
+    let pps: [u8] = [0x68, 0xCE, 0x3C, 0x80]
+    let v_data: [u8] = [0, 0, 0, 1, 0x65, 0xAA]
+    let v_offsets: [u64] = [0]
+    let v_lengths: [u64] = [6]
+    let v_pts: [i64] = [0]
+    let v_flags: [u8] = [1]
+
+    assert blippy_mp4_size(1280, 720, empty_u8, pps, v_data, v_offsets, v_lengths, v_pts, v_flags, 166667, empty_u8, empty_u64, empty_u64, 0, 0) == -2
+    assert blippy_mp4_size(1280, 720, sps, empty_u8, v_data, v_offsets, v_lengths, v_pts, v_flags, 166667, empty_u8, empty_u64, empty_u64, 0, 0) == -2
+    assert blippy_mp4_size(1280, 720, sps, pps, empty_u8, empty_u64, empty_u64, empty_i64, empty_u8, 166667, empty_u8, empty_u64, empty_u64, 0, 0) == -3
+
+    let tiny = Vec.filled<u8>(16, 0)
+    assert blippy_mp4_write(1280, 720, sps, pps, v_data, v_offsets, v_lengths, v_pts, v_flags, 166667, empty_u8, empty_u64, empty_u64, 0, 0, mut tiny.items.slice_mut(0, tiny.len())) == -5
+}

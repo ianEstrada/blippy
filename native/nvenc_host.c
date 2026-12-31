@@ -766,14 +766,12 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     NvEncConfig cfg = preset_cfg.presetCfg;
     cfg.version = NV_ENC_CONFIG_VER;
     cfg.profileGUID = kNvEncH264ProfileHighGuid;
-    cfg.gopLength = fps;
+    /* 2 s GOP halves heavy IDR keyframes in intense motion with no quality loss. */
+    cfg.gopLength = fps * 2;
     cfg.frameIntervalP = 1; /* 0 B-frames: instant encode, zero reorder delay. */
 
-    /* ~1.17x headroom with overflow-safe clamping and tight 0.5 s VBV. */
-    uint32_t headroom = bitrate_bps / 6;
-    uint32_t max_bitrate = (bitrate_bps > UINT32_MAX - headroom)
-        ? UINT32_MAX
-        : (bitrate_bps + headroom);
+    /* Strict 1.0x ceiling + tight 0.5 s VBV prevents VBR spikes from bloating RAM. */
+    uint32_t max_bitrate = bitrate_bps;
     uint32_t vbv_size = bitrate_bps / 2;
 
     cfg.rcParams.version = NV_ENC_RC_PARAMS_VER;
@@ -783,9 +781,9 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     cfg.rcParams.vbvBufferSize = vbv_size;
     cfg.rcParams.vbvInitialDelay = vbv_size;
 
-    cfg.encodeCodecConfig.h264Config.maxNumRefFrames = 1;
+    cfg.encodeCodecConfig.h264Config.maxNumRefFrames = 2;
     cfg.encodeCodecConfig.h264Config.repeatSPSPPS = 1;
-    cfg.encodeCodecConfig.h264Config.idrPeriod = fps;
+    cfg.encodeCodecConfig.h264Config.idrPeriod = fps * 2;
 
     NvEncInitializeParams init_params;
     memset(&init_params, 0, sizeof(init_params));

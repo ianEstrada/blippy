@@ -129,13 +129,11 @@ impl VideoRing {
         self.meta.len()
     }
 
-    #[cfg(test)]
     #[inline]
     pub fn byte_len(&self) -> usize {
         self.live_bytes
     }
 
-    #[cfg(test)]
     #[inline]
     pub fn capacity(&self) -> usize {
         self.buf.len()
@@ -172,6 +170,31 @@ impl VideoRing {
             self.relinearize(self.live_bytes);
         }
         self.meta.shrink_to_fit();
+    }
+
+    /// Shrinks an over-allocated ring back down to `live_bytes + headroom_pct%` (at least `min_cap`)
+    /// so peak memory from intense motion is released once the spike leaves the rolling window.
+    pub fn shrink_with_headroom(&mut self, headroom_pct: usize, min_cap: usize) -> bool {
+        if self.live_bytes == 0 {
+            if self.buf.is_empty() {
+                return false;
+            }
+            self.buf = Vec::new();
+            self.head = 0;
+            self.meta.shrink_to_fit();
+            return true;
+        }
+        let target = self
+            .live_bytes
+            .saturating_add(self.live_bytes / 100 * headroom_pct)
+            .max(self.live_bytes)
+            .max(min_cap);
+        if target >= self.buf.len() {
+            return false;
+        }
+        self.relinearize(target);
+        self.meta.shrink_to_fit();
+        true
     }
 
     /// Copies packets starting from the last keyframe `<= from_pts` (or earliest keyframe)
@@ -522,6 +545,27 @@ mod tests {
             vec![
                 (10, true, vec![2u8; 4]),
                 (20, false, vec![3u8; 10]),
+            ]
+        );
+    }
+
+    #[test]
+    fn shrink_with_headroom_reclaims_excess_and_preserves_packets() {
+        let mut ring = VideoRing::new(1024);
+        ring.push(&[1u8; 100], 0, true);
+        ring.push(&[2u8; 100], 1, false);
+        assert_eq!(ring.capacity(), 1024);
+        assert!(ring.shrink_with_headroom(15, 256));
+        assert_eq!(ring.capacity(), 256);
+        assert_eq!(ring.byte_len(), 200);
+        // Calling again when already tight is a no-op.
+        assert!(!ring.shrink_with_headroom(15, 256));
+        let (buf, meta) = ring.snapshot_from(0);
+        assert_eq!(
+            collect_all(&buf, &meta),
+            vec![
+                (0, true, vec![1u8; 100]),
+                (1, false, vec![2u8; 100]),
             ]
         );
     }

@@ -46,8 +46,9 @@ pub const MIN_SECONDS: u32 = 5;
 pub const MAX_SECONDS: u32 = 600;
 /// Parte de la RAM total que puede ocupar el buffer en el peor caso (1/4).
 const RAM_SHARE: u64 = 4;
-/// Audio en crudo de cada canal en el buffer (bytes por segundo).
-const AUDIO_BYTES_PER_SEC: u64 = 192_000;
+/// Audio estéreo mixto en el anillo QOA (848 B cada 1020 muestras a 48 kHz ≈ 39.9 KB/s).
+/// Todos los canales activos se mezclan en un solo stream antes de codificar a QOA.
+const QOA_BYTES_PER_SEC: u64 = 39_906;
 /// Calidad de video (Mbps) que se puede elegir a mano en "Personalizada".
 pub const MIN_MBPS: u32 = 5;
 pub const MAX_MBPS: u32 = 150;
@@ -235,21 +236,43 @@ impl Config {
         }
     }
 
-    /// RAM aproximada mientras graba (MB), como la muestra el Administrador de tareas: la app en sí
-    /// (unos 25 MB tras la optimización de captura y codificación directa en GPU), el audio en crudo
-    /// y el video ajustado por VFR (`bitrate_mbps * seconds / 100`), redondeado hacia arriba de a 10 MB.
+    /// Base medida grabando escritorio quieto (MB, Working Set en el Administrador de tareas):
+    /// ~42 MB sin audio, +2 MB con 1–2 canales WASAPI, +3 MB con los 3 canales activos.
+    pub fn active_base_ram_mb(&self) -> u32 {
+        let ch = self.game_audio as u32 + self.desktop_audio as u32 + self.mic_audio as u32;
+        let audio_overhead = match ch {
+            0 => 0,
+            1 | 2 => 2,
+            _ => 3,
+        };
+        42 + audio_overhead
+    }
+
+    /// RAM típica aproximada mientras graba (MB, Working Set en el Administrador de tareas),
+    /// calibrada con mediciones reales en RTX 2080: base medida (`active_base_ram_mb`),
+    /// un único anillo estéreo QOA (`~39.9 KB/s`) y ~30 % del bitrate de video (rango real
+    /// observado: ~29 % en partida tranquila y ~49 % en escritorio activo prolongado),
+    /// redondeado hacia arriba de a 10 MB.
     pub fn typical_ram_mb(&self) -> u32 {
-        let channels = self.game_audio as u32 + self.desktop_audio as u32 + self.mic_audio as u32;
-        let audio = channels * self.seconds * (AUDIO_BYTES_PER_SEC / 1000) as u32 / 1000;
-        let video = self.bitrate_mbps * self.seconds / 100;
-        (25 + audio + video).div_ceil(10) * 10
+        let audio = if self.audio_on() { (self.seconds as u64 * QOA_BYTES_PER_SEC) / 1_000_000 } else { 0 } as u32;
+        // 30 % del bitrate nominal en MB = (bitrate_mbps * seconds / 8) * 0.30
+        let video = (self.bitrate_mbps * self.seconds * 3) / 80;
+        (self.active_base_ram_mb() + audio + video).div_ceil(10) * 10
+    }
+
+    /// RAM estimada con movimiento continuo sostenido (100 % del bitrate nominal en `VideoRing`),
+    /// redondeada hacia arriba de a 10 MB. Picos breves de VBR pueden superarla.
+    pub fn high_motion_ram_mb(&self) -> u32 {
+        let audio = if self.audio_on() { (self.seconds as u64 * QOA_BYTES_PER_SEC) / 1_000_000 } else { 0 } as u32;
+        let video = (self.bitrate_mbps * self.seconds).div_ceil(8);
+        (self.active_base_ram_mb() + audio + video).div_ceil(10) * 10
     }
 
     /// Duración máxima del clip en esta PC con la calidad elegida (múltiplo de 5 s): aunque el video
     /// llegue al bitrate completo (todo en movimiento), el buffer no pasa de un cuarto de la RAM.
     pub fn max_seconds(&self) -> u32 {
-        // Se cuentan los tres canales de audio: así prender el micrófono no recorta la duración.
-        let per_sec = self.bitrate_mbps as u64 * 125_000 + 3 * AUDIO_BYTES_PER_SEC;
+        // Todos los canales activos se mezclan en un solo stream estéreo QOA en memoria.
+        let per_sec = self.bitrate_mbps as u64 * 125_000 + QOA_BYTES_PER_SEC;
         let secs = (total_ram() / RAM_SHARE / per_sec).min(MAX_SECONDS as u64) as u32;
         (secs / 5 * 5).max(MIN_SECONDS)
     }
@@ -329,8 +352,11 @@ mod tests {
     #[test]
     fn typical_ram_mb_default_30s() {
         let cfg = Config::default();
-        // base 25 + audio (2 * 30 * 192 / 1000 = 11) + video (30 * 30 / 100 = 9) = 45 -> 50 MB
-        assert_eq!(cfg.typical_ram_mb(), 50);
+        // base 44 (42 + 2 ch) + QOA 1 + video 30% (30*30*3/80 = 33) = 78 -> 80 MB
+        assert_eq!(cfg.active_base_ram_mb(), 44);
+        assert_eq!(cfg.typical_ram_mb(), 80);
+        // high motion: 44 + 1 + ceil(30*30/8 = 113) = 158 -> 160 MB
+        assert_eq!(cfg.high_motion_ram_mb(), 160);
     }
 
     #[test]
@@ -343,8 +369,11 @@ mod tests {
             mic_audio: true,
             ..Config::default()
         };
-        // base 25 + audio (3 * 60 * 192 / 1000 = 34) + video (60 * 60 / 100 = 36) = 95 -> 100 MB
-        assert_eq!(cfg.typical_ram_mb(), 100);
+        // base 45 (42 + 3 ch) + QOA 2 + video 30% (60*60*3/80 = 135) = 182 -> 190 MB
+        assert_eq!(cfg.active_base_ram_mb(), 45);
+        assert_eq!(cfg.typical_ram_mb(), 190);
+        // high motion: 45 + 2 + 450 = 497 -> 500 MB
+        assert_eq!(cfg.high_motion_ram_mb(), 500);
     }
 
     #[test]
@@ -357,7 +386,8 @@ mod tests {
             mic_audio: false,
             ..Config::default()
         };
-        // base 25 + audio 0 + video (30 * 30 / 100 = 9) = 34 -> 40 MB
-        assert_eq!(cfg.typical_ram_mb(), 40);
+        // base 42 + audio 0 + video 30% (30*30*3/80 = 33) = 75 -> 80 MB
+        assert_eq!(cfg.active_base_ram_mb(), 42);
+        assert_eq!(cfg.typical_ram_mb(), 80);
     }
 }

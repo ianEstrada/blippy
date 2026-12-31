@@ -1,0 +1,234 @@
+namespace blippy_core
+
+// Persistent Blippy configuration (compatible with %APPDATA%\Blippy\config.json).
+pub const MIN_SECONDS: u32 = 5u32
+pub const MAX_SECONDS: u32 = 600u32
+pub const MIN_MBPS: u32 = 5u32
+pub const MAX_MBPS: u32 = 150u32
+pub const PCM_BYTES_PER_SEC: u64 = 192000u64 // 48 kHz stereo i16 (1-track mixed RAW PCM)
+pub const RAM_SHARE: u64 = 4u64
+
+@derive(Copy, Eq)
+pub enum CaptureMode {
+    Screen
+    GamesOnly
+}
+
+@derive(Copy)
+pub struct Config {
+    pub enabled: bool = true
+    pub seconds: u32 = 30u32
+    pub fps: u32 = 60u32
+    pub bitrate_mbps: u32 = 30u32
+    pub resolution: u32 = 0u32
+    pub game_audio: bool = true
+    pub desktop_audio: bool = true
+    pub mic_audio: bool = false
+    pub capture_mode: CaptureMode = .Screen
+    pub cursor: bool = false
+    pub sound_on_save: bool = true
+}
+
+pub fn audio_on(cfg: Config) -> bool {
+    cfg.game_audio || cfg.desktop_audio || cfg.mic_audio
+}
+
+pub fn active_base_ram_mb(cfg: Config) -> u32 {
+    let ch: u32 = (if cfg.game_audio { 1u32 } else { 0u32 })
+        + (if cfg.desktop_audio { 1u32 } else { 0u32 })
+        + (if cfg.mic_audio { 1u32 } else { 0u32 })
+    // Measured Blippy-Blood tray + --record Working Set base (NV12 BT.709, idle desktop):
+    // ~8 MB no audio, ~10 MB (1-2ch), ~12 MB (3ch).
+    let overhead: u32 = if ch == 0u32 { 0u32 } else if ch <= 2u32 { 2u32 } else { 4u32 }
+    8u32 + overhead
+}
+
+pub fn ceil_10(v: u64) -> u64 {
+    ((v + 9u64) / 10u64) * 10u64
+}
+
+pub fn clamp_mbps(mbps: u32) -> u32 {
+    if mbps < MIN_MBPS { MIN_MBPS } else if mbps > MAX_MBPS { MAX_MBPS } else { mbps }
+}
+
+pub fn sanitize(cfg: Config) -> Config {
+    let sec = if cfg.seconds < MIN_SECONDS { MIN_SECONDS } else if cfg.seconds > MAX_SECONDS { MAX_SECONDS } else { cfg.seconds }
+    let fps = sanitize_fps(cfg.fps)
+    let mbps = clamp_mbps(cfg.bitrate_mbps)
+    let res = if cfg.resolution == 0u32 || cfg.resolution == 720u32 || cfg.resolution == 1080u32 || cfg.resolution == 1440u32 {
+        cfg.resolution
+    } else {
+        0u32
+    }
+    Config {
+        enabled: cfg.enabled
+        seconds: sec
+        fps: fps
+        bitrate_mbps: mbps
+        resolution: res
+        game_audio: cfg.game_audio
+        desktop_audio: cfg.desktop_audio
+        mic_audio: cfg.mic_audio
+        capture_mode: cfg.capture_mode
+        cursor: cfg.cursor
+        sound_on_save: cfg.sound_on_save
+    }
+}
+
+pub fn typical_ram_mb(cfg: Config) -> u32 {
+    let sc = sanitize(cfg)
+    let audio: u64 = if audio_on(sc) { (sc.seconds.to_u64() * PCM_BYTES_PER_SEC + 999999u64) / 1000000u64 } else { 0u64 }
+    let video: u64 = (sc.bitrate_mbps.to_u64() * sc.seconds.to_u64() * 3u64) / 80u64
+    ceil_10(active_base_ram_mb(sc).to_u64() + audio + video).to_u32()
+}
+
+pub fn high_motion_ram_mb(cfg: Config) -> u32 {
+    let sc = sanitize(cfg)
+    let audio: u64 = if audio_on(sc) { (sc.seconds.to_u64() * PCM_BYTES_PER_SEC + 999999u64) / 1000000u64 } else { 0u64 }
+    let video: u64 = (sc.bitrate_mbps.to_u64() * sc.seconds.to_u64() + 7u64) / 8u64
+    ceil_10(active_base_ram_mb(sc).to_u64() + audio + video).to_u32()
+}
+
+pub fn max_seconds(cfg: Config, total_ram_bytes: u64) -> u32 {
+    let audio_rate: u64 = if audio_on(cfg) { PCM_BYTES_PER_SEC } else { 0u64 }
+    let per_sec: u64 = clamp_mbps(cfg.bitrate_mbps).to_u64() * 125000u64 + audio_rate
+    let raw: u64 = (total_ram_bytes / RAM_SHARE) / per_sec
+    let capped: u64 = if raw > MAX_SECONDS.to_u64() { MAX_SECONDS.to_u64() } else { raw }
+    let step: u32 = ((capped / 5u64) * 5u64).to_u32()
+    if step < MIN_SECONDS { MIN_SECONDS } else { step }
+}
+
+pub fn should_encode_frame(changed: bool, since_last_hns: i64, heartbeat_hns: i64) -> bool {
+    changed || since_last_hns >= heartbeat_hns
+}
+
+pub fn should_idle(mode: CaptureMode, game_found: bool, no_game_elapsed: i64, grace_hns: i64) -> bool {
+    mode == .GamesOnly && !game_found && no_game_elapsed >= grace_hns
+}
+
+test "measured RAM range matches Blippy-Blood PCM calibration" {
+    let def_cfg = Config {}
+    assert active_base_ram_mb(def_cfg) == 10u32
+    assert typical_ram_mb(def_cfg) == 50u32
+    assert high_motion_ram_mb(def_cfg) == 130u32
+
+    let high_cfg = Config { seconds: 60u32, bitrate_mbps: 60u32, mic_audio: true }
+    assert active_base_ram_mb(high_cfg) == 12u32
+    assert typical_ram_mb(high_cfg) == 160u32
+    assert high_motion_ram_mb(high_cfg) == 480u32
+    assert max_seconds(high_cfg, 16u64 * 1024u64 * 1024u64 * 1024u64) == 555u32
+    let odd_fps = sanitize(Config { fps: 75u32 })
+    assert odd_fps.fps == 60u32
+}
+
+pub fn sanitize_fps(fps: u32) -> u32 {
+    if fps == 30u32 || fps == 60u32 || fps == 120u32 { fps } else { 60u32 }
+}
+
+pub fn sanitize_resolution(r: u32) -> u32 {
+    if r == 0u32 || r == 720u32 || r == 1080u32 || r == 1440u32 { r } else { 0u32 }
+}
+
+pub fn sanitize_volume(v: u32, max_v: u32) -> u32 {
+    if v > max_v { max_v } else { v }
+}
+
+pub fn sanitize_vk(vk: u32) -> u32 {
+    if vk <= 254u32 { vk } else { 0u32 }
+}
+
+pub fn sanitize_mods(m: u32) -> u32 {
+    m & 7u32
+}
+
+pub fn is_valid_language(lang: str) -> bool {
+    lang == "auto" || lang == "es" || lang == "en" || lang == "pt"
+}
+
+// Full %APPDATA%\Blippy\config.json schema (ported from clippy/blood/config).
+@derive(std.Json)
+pub struct FullConfig {
+    pub enabled: bool
+    pub output_dir: str
+    pub seconds: u32
+    pub hotkey_vk: u32
+    pub hotkey_mods: u32
+    pub fps: u32
+    pub bitrate_mbps: u32
+    pub resolution: u32
+    pub game_audio: bool
+    pub game_volume: u32
+    pub desktop_audio: bool
+    pub desktop_volume: u32
+    pub mic_audio: bool
+    pub mic_volume: u32
+    pub mic_device: str
+    pub capture_mode: str
+    pub cursor: bool
+    pub sound_on_save: bool
+    pub toggle_vk: u32
+    pub toggle_mods: u32
+    pub editor_vk: u32
+    pub editor_mods: u32
+    pub folder_vk: u32
+    pub folder_mods: u32
+    pub language: str
+}
+
+pub fn default_full_config() -> FullConfig {
+    FullConfig {
+        enabled: true
+        output_dir: ""
+        seconds: 30u32
+        hotkey_vk: 0x78u32
+        hotkey_mods: 0u32
+        fps: 60u32
+        bitrate_mbps: 30u32
+        resolution: 0u32
+        game_audio: true
+        game_volume: 100u32
+        desktop_audio: true
+        desktop_volume: 100u32
+        mic_audio: false
+        mic_volume: 100u32
+        mic_device: ""
+        capture_mode: "pantalla"
+        cursor: false
+        sound_on_save: true
+        toggle_vk: 0u32
+        toggle_mods: 0u32
+        editor_vk: 0u32
+        editor_mods: 0u32
+        folder_vk: 0u32
+        folder_mods: 0u32
+        language: "auto"
+    }
+}
+
+test "vfr and idle rules" {
+    assert should_encode_frame(true, 0i64, 10000000i64) == true
+    assert should_encode_frame(false, 9999999i64, 10000000i64) == false
+    assert should_encode_frame(false, 10000000i64, 10000000i64) == true
+    assert should_idle(.GamesOnly, false, 50000000i64, 50000000i64) == true
+    assert should_idle(.GamesOnly, true, 90000000i64, 50000000i64) == false
+    assert should_idle(.Screen, false, 90000000i64, 50000000i64) == false
+}
+
+test "full config json roundtrip and sanitizers" {
+    assert sanitize_fps(45u32) == 60u32
+    assert sanitize_fps(120u32) == 120u32
+    assert sanitize_resolution(999u32) == 0u32
+    assert sanitize_volume(150u32, 100u32) == 100u32
+    assert sanitize_vk(255u32) == 0u32
+    assert sanitize_mods(15u32) == 7u32
+    assert is_valid_language("es") == true
+    assert is_valid_language("xx") == false
+
+    let c = default_full_config()
+    let s = std.json.encode(c)
+    let c2: FullConfig = std.json.decode<FullConfig>(s)?
+    assert c2.fps == 60u32
+    assert c2.seconds == 30u32
+    assert c2.capture_mode == "pantalla"
+    assert c2.language == "auto"
+}

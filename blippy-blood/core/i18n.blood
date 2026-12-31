@@ -1,0 +1,31 @@
+namespace blippy_core
+
+// Minimal trilingual (ES/EN/PT) string helper for Blippy Blood core status messages.
+@derive(Copy, Eq)
+pub enum Lang {
+    Es
+    En
+    Pt
+}
+
+pub fn tr(lang: Lang, es: str, en: str, pt: str) -> str {
+    match lang {
+        .Es => es.clone()
+        .En => en.clone()
+        .Pt => pt.clone()
+    }
+}
+
+pub fn status_idle(lang: Lang) -> str {
+    tr(lang, "En espera (sin juego)", "Idle (no game)", "Em espera (sem jogo)")
+}
+
+pub fn status_recording(lang: Lang) -> str {
+    tr(lang, "Grabando", "Recording", "Gravando")
+}
+
+test "i18n selects correct language" {
+    assert status_idle(.Es) == "En espera (sin juego)"
+    assert status_idle(.En) == "Idle (no game)"
+    assert status_recording(.Pt) == "Gravando"
+}

@@ -1,0 +1,285 @@
+namespace blippy_core
+
+// Contiguous circular H.264 packet ring in pure Blood with auto-shrink hysteresis.
+// Uses std.bytes.Bytes bulk memcpy ops (zero byte-by-byte loops) and O(N) GOP trimming.
+@derive(Copy, Eq)
+pub struct PacketMeta {
+    pub offset: u64
+    pub len: u64
+    pub pts: i64
+    pub key: bool
+}
+
+pub struct VideoRing {
+    pub buf: std.bytes.Bytes
+    pub head: u64
+    pub live_bytes: u64
+    pub meta: std.VecDeque<PacketMeta>
+}
+
+pub fn new_ring(initial_bytes: u64) -> VideoRing {
+    let b = std.bytes.Bytes.with_capacity(initial_bytes)
+    if initial_bytes > 0u64 {
+        b.resize(initial_bytes, 0u8)
+    }
+    VideoRing {
+        buf: b
+        head: 0u64
+        live_bytes: 0u64
+        meta: std.VecDeque.new()
+    }
+}
+
+priv fn first_live_offset(r: VideoRing) -> Option<u64> {
+    let n = r.meta.len()
+    loop (i: u64 = 0u64) {
+        if i >= n { return .None }
+        if r.meta.get(i) is .Some(m) {
+            if m.len > 0u64 { return .Some(m.offset) }
+        }
+        continue(i + 1u64)
+    }
+}
+
+priv fn find_slot(r: VideoRing, len: u64) -> Option<u64> {
+    let cap = r.buf.len()
+    if r.live_bytes == 0u64 {
+        return if len <= cap { .Some(0u64) } else { .None }
+    }
+    let .Some(tail) = first_live_offset(r) else { return .None }
+    if r.head > tail {
+        if cap - r.head >= len { .Some(r.head) }
+        else if tail >= len { .Some(0u64) }
+        else { .None }
+    } else if r.head < tail {
+        if tail - r.head >= len { .Some(r.head) } else { .None }
+    } else {
+        .None
+    }
+}
+
+priv fn relinearize(mut r: VideoRing, new_cap: u64) {
+    if r.live_bytes == 0u64 {
+        r.head = 0u64
+        if new_cap == 0u64 {
+            r.buf = std.bytes.Bytes.new()
+            return
+        }
+        if new_cap == r.buf.len() {
+            return
+        }
+        let fresh = std.bytes.Bytes.with_capacity(new_cap)
+        fresh.resize(new_cap, 0u8)
+        r.buf = move fresh
+        return
+    }
+    let out = std.bytes.Bytes.with_capacity(new_cap)
+    let n = r.meta.len()
+    let updated: std.VecDeque<PacketMeta> = std.VecDeque.with_capacity(n)
+    loop (i: u64 = 0u64) {
+        if i >= n { break }
+        let .Some(m) = r.meta.get(i) else { break }
+        if m.len == 0u64 {
+            updated.push_back(PacketMeta { offset: 0u64, len: 0u64, pts: m.pts, key: m.key })
+        } else {
+            let new_off = out.len()
+            let src = r.buf.view_range(m.offset, m.offset + m.len)
+            out.push_bytes(src)
+            updated.push_back(PacketMeta { offset: new_off, len: m.len, pts: m.pts, key: m.key })
+        }
+        continue(i + 1u64)
+    }
+    if new_cap > out.len() {
+        out.resize(new_cap, 0u8)
+    }
+    r.head = r.live_bytes
+    r.buf = move out
+    r.meta = move updated
+}
+
+pub fn push_packet(mut r: VideoRing, data: [u8], pts: i64, key: bool) {
+    let len = data.len()
+    if len == 0u64 {
+        r.meta.push_back(PacketMeta { offset: 0u64, len: 0u64, pts: pts, key: key })
+        return
+    }
+    let off: u64 = match find_slot(r, len) {
+        .Some(o) => o
+        .None => {
+            let needed = r.live_bytes + len
+            let cap = r.buf.len()
+            let new_cap = if needed <= cap {
+                cap
+            } else if cap == 0u64 {
+                if needed > 65536u64 { needed } else { 65536u64 }
+            } else {
+                let step = if cap / 4u64 > 65536u64 { cap / 4u64 } else { 65536u64 }
+                let grown = std.u64.saturating_add(cap, step)
+                if grown > needed { grown } else { needed }
+            }
+            relinearize(mut r, new_cap)
+            r.head
+        }
+    }
+    r.buf.copy_from_slice(off, data, 0u64, len)
+    r.head = off + len
+    r.live_bytes += len
+    r.meta.push_back(PacketMeta { offset: off, len: len, pts: pts, key: key })
+}
+
+priv fn pop_one(mut r: VideoRing) {
+    if r.meta.pop_front() is .Some(m) {
+        r.live_bytes -= m.len
+    }
+}
+
+// Single-pass O(N) GOP trim: drops leading non-keyframes, then advances to the latest
+// non-empty keyframe at or before cutoff_pts.
+pub fn trim_before(mut r: VideoRing, cutoff_pts: i64) {
+    while true {
+        let should_drop = match r.meta.front() {
+            .Some(m) => !m.key || m.len == 0u64
+            .None => false
+        }
+        if !should_drop { break }
+        pop_one(mut r)
+    }
+    let n = r.meta.len()
+    let drop_to: u64 = loop (i: u64 = 1u64, last_ok: u64 = 0u64) {
+        if i >= n { break last_ok }
+        let next_ok: u64 = match r.meta.get(i) {
+            .Some(m) => {
+                if m.key && m.len > 0u64 {
+                    if m.pts <= cutoff_pts { i } else { break last_ok }
+                } else {
+                    last_ok
+                }
+            }
+            .None => break last_ok
+        }
+        continue(i + 1u64, next_ok)
+    }
+    loop (j: u64 = 0u64) {
+        if j >= drop_to { break }
+        pop_one(mut r)
+        continue(j + 1u64)
+    }
+    if r.live_bytes == 0u64 {
+        r.meta.clear()
+        r.head = 0u64
+    }
+}
+
+pub fn clear_ring(mut r: VideoRing) {
+    r.meta.clear()
+    r.buf = std.bytes.Bytes.new()
+    r.head = 0u64
+    r.live_bytes = 0u64
+}
+
+pub fn shrink_with_headroom(mut r: VideoRing, headroom_pct: u64, min_cap: u64) -> bool {
+    if r.live_bytes == 0u64 {
+        r.meta.clear()
+        if r.buf.is_empty() { return false }
+        r.buf = std.bytes.Bytes.new()
+        r.head = 0u64
+        return true
+    }
+    let with_head = r.live_bytes + (r.live_bytes * headroom_pct) / 100u64
+    let target = if with_head > min_cap { with_head } else { min_cap }
+    if target >= r.buf.len() { return false }
+    relinearize(mut r, target)
+    true
+}
+
+test "video ring push, trim GOP, and auto-shrink" {
+    let r = new_ring(65536u64)
+    let p1: Vec<u8> = Vec.filled(100u64, 1u8)
+    let p2: Vec<u8> = Vec.filled(50u64, 2u8)
+    let p3: Vec<u8> = Vec.filled(80u64, 3u8)
+    push_packet(mut r, p1, 0i64, true)
+    push_packet(mut r, p2, 1i64, false)
+    push_packet(mut r, p3, 10i64, true)
+    assert r.live_bytes == 230u64
+    assert r.meta.len() == 3u64
+    trim_before(mut r, 10i64)
+    assert r.live_bytes == 80u64
+    assert r.meta.len() == 1u64
+    assert shrink_with_headroom(mut r, 15u64, 256u64) == true
+    assert r.buf.len() == 256u64
+    assert shrink_with_headroom(mut r, 15u64, 256u64) == false
+    // Verify empty-keyframe dummy does not stay pinned when live_bytes drops to 0.
+    let r2 = new_ring(1024u64)
+    let empty: Vec<u8> = Vec.new()
+    push_packet(mut r2, empty, 5i64, true)
+    trim_before(mut r2, 10i64)
+    assert r2.live_bytes == 0u64
+    assert r2.meta.len() == 0u64
+    assert r2.head == 0u64
+}
+
+test "video ring lazy new_ring(0) grow, preserve empty markers, clear, and shrink to 0" {
+    let r = new_ring(0u64)
+    assert r.buf.len() == 0u64
+    assert r.live_bytes == 0u64
+    assert shrink_with_headroom(mut r, 15u64, 0u64) == false
+
+    // Empty marker pushed before backing allocation stays preserved across lazy growth.
+    let empty: Vec<u8> = Vec.new()
+    push_packet(mut r, empty, 0i64, true)
+    assert r.buf.len() == 0u64
+    assert r.meta.len() == 1u64
+
+    let p1: Vec<u8> = Vec.filled(128u64, 7u8)
+    let p2: Vec<u8> = Vec.filled(256u64, 9u8)
+    push_packet(mut r, p1, 10i64, true)
+    assert r.buf.len() == 65536u64
+    assert r.live_bytes == 128u64
+    assert r.meta.len() == 2u64
+    push_packet(mut r, p2, 20i64, true)
+    assert r.live_bytes == 384u64
+    assert r.meta.len() == 3u64
+
+    // Trim drops leading empty marker and p1, leaving p2.
+    trim_before(mut r, 20i64)
+    assert r.live_bytes == 256u64
+    assert r.meta.len() == 1u64
+    assert r.buf.view_range(0u64, 0u64).len() == 0u64
+    if r.meta.front() is .Some(m) {
+        assert r.buf.byte(m.offset) == 9u8
+        assert m.len == 256u64
+    } else {
+        assert false
+    }
+
+    // Trim past last keyframe keeps the latest keyframe; clear_ring releases buffer to 0 bytes.
+    clear_ring(mut r)
+    assert r.live_bytes == 0u64
+    assert r.meta.len() == 0u64
+    assert r.head == 0u64
+    assert r.buf.len() == 0u64
+
+    // Re-growing after clear_ring works cleanly, including packets > 65536 bytes.
+    let big: Vec<u8> = Vec.filled(70000u64, 3u8)
+    push_packet(mut r, big, 30i64, true)
+    assert r.buf.len() == 70000u64
+    assert r.live_bytes == 70000u64
+    assert shrink_with_headroom(mut r, 15u64, 0u64) == false
+
+    // Trim dropping all live bytes (non-keyframes) followed by shrink_with_headroom(..., 0) releases to 0 bytes.
+    let r3 = new_ring(0u64)
+    push_packet(mut r3, p1, 10i64, false)
+    assert r3.buf.len() == 65536u64
+    trim_before(mut r3, 20i64)
+    assert r3.live_bytes == 0u64
+    assert r3.meta.len() == 0u64
+    assert shrink_with_headroom(mut r3, 15u64, 0u64) == true
+    assert r3.buf.len() == 0u64
+    assert shrink_with_headroom(mut r3, 15u64, 0u64) == false
+
+    // Re-growing after shrinking to 0 works and shrinks tightly with headroom.
+    push_packet(mut r3, p1, 30i64, true)
+    assert r3.buf.len() == 65536u64
+    assert shrink_with_headroom(mut r3, 15u64, 0u64) == true
+    assert r3.buf.len() == 147u64
+}

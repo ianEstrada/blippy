@@ -1,0 +1,88 @@
+namespace blippy_core
+
+// Stable game-detection rules migrated to pure Blood (zero heap alloc on hot checks).
+@inline(always)
+pub fn is_not_game(name: str) -> bool {
+    !is_game_process(name)
+}
+
+@inline(always)
+pub fn is_game(name: str) -> bool {
+    is_game_process(name)
+}
+
+@inline(always)
+priv fn abs_diff_i64(a: i64, b: i64) -> u64 {
+    if a >= b {
+        (a.to_u64()).wrapping_sub(b.to_u64())
+    } else {
+        (b.to_u64()).wrapping_sub(a.to_u64())
+    }
+}
+
+@inline(always)
+pub fn is_fullscreen(wx: i64, wy: i64, ww: i64, wh: i64, mx: i64, my: i64, mw: i64, mh: i64, tol: i64) -> bool {
+    if ww <= 0i64 || wh <= 0i64 || mw <= 0i64 || mh <= 0i64 || tol < 0i64 { return false }
+    let t = tol.to_u64()
+    abs_diff_i64(wx, mx) <= t && abs_diff_i64(wy, my) <= t && abs_diff_i64(ww, mw) <= t && abs_diff_i64(wh, mh) <= t
+}
+
+pub fn is_game_process(name: str) -> bool {
+    let raw = std.bytes.of_str(name)
+    let len = raw.len()
+    let end = if len >= 4u64 && std.bytes.eq_ignore_ascii_case(raw, len - 4u64, len, ".exe") {
+        len - 4u64
+    } else {
+        len
+    }
+    if end == 0u64 { return false }
+    let b = raw[0..end]
+    !(std.bytes.eq_ignore_ascii_case(b, 0u64, end, "chrome")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "msedge")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "firefox")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "opera")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "brave")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "vivaldi")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "vlc")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpc-hc")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpc-hc64")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpc-be")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpc-be64")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "mpv")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "potplayer")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "potplayer64")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "potplayermini")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "potplayermini64")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "microsoft.media.player")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "video.ui")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "wmplayer")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "explorer")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "applicationframehost")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "powerpnt")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "lockapp")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "searchhost")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "startmenuexperiencehost")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "shellexperiencehost")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "snippingtool")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "screenclippinghost")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "blippy")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "blippy-blood")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "blippy_engine")
+        || std.bytes.eq_ignore_ascii_case(b, 0u64, end, "clippy"))
+}
+
+test "game detection filters browsers, empty names, and accepts games" {
+    assert is_not_game("") == true
+    assert is_game("") == false
+    assert is_game_process("") == false
+    assert is_game_process(".exe") == false
+    assert is_not_game("chrome") == true
+    assert is_not_game("blippy") == true
+    assert is_not_game("clippy") == true
+    assert is_game("valorant") == true
+    assert is_game_process("FORTNITE.exe") == true
+    assert is_game_process("msedge.exe") == false
+    assert is_fullscreen(0, 0, 1920, 1080, 0, 0, 1920, 1080, 2) == true
+    assert is_fullscreen(0, 0, 0, 0, 0, 0, 0, 0, 2) == false
+    assert is_fullscreen(10, 10, 1900, 1060, 0, 0, 1920, 1080, 2) == false
+}

@@ -550,16 +550,21 @@ impl SettingsApp {
             }
             divider(ui);
             row(ui, tr!("Memoria", "Memory", "Memória"), label_w, |ui| {
+                let base_mb = self.cfg.active_base_ram_mb();
                 let ram_mb = self.cfg.typical_ram_mb();
+                let high_mb = self.cfg.high_motion_ram_mb();
                 let txt = if self.cfg.capture_mode == CaptureMode::GamesOnly {
                     trf!(
-                        "~15 MB en espera · unos {ram_mb} MB jugando",
-                        "~15 MB idle · about {ram_mb} MB in game",
-                        "~15 MB em espera · cerca de {ram_mb} MB jogando"
+                        "~11 MB en espera · ~{ram_mb} MB (hasta {high_mb})",
+                        "~11 MB idle · ~{ram_mb} MB (up to {high_mb})",
+                        "~11 MB em espera · ~{ram_mb} MB (até {high_mb})"
                     )
                 } else {
-                    let ram = fmt_bytes(ram_mb as f64 * 1e6);
-                    trf!("Unos {ram} de RAM mientras graba", "About {ram} of RAM while recording", "Cerca de {ram} de RAM enquanto grava")
+                    trf!(
+                        "~{ram_mb} MB típicos ({base_mb}–{high_mb} MB)",
+                        "~{ram_mb} MB typical ({base_mb}–{high_mb} MB)",
+                        "~{ram_mb} MB típicos ({base_mb}–{high_mb} MB)"
+                    )
                 };
                 ui.add(egui::Label::new(RichText::new(txt).family(bold()).color(TEXT)).wrap());
             });
@@ -567,9 +572,9 @@ impl SettingsApp {
                 ui,
                 hint_indent,
                 tr!(
-                    "Aproximado, como lo muestra el Administrador de tareas, con captura VFR y codificación directa en GPU. Sube un poco con más segundos, más calidad o mucho movimiento en pantalla.",
-                    "Approximate, as Task Manager shows it, using VFR capture and direct GPU encoding. It goes up a bit with more seconds, higher quality or lots of motion on screen.",
-                    "Aproximado, como o Gerenciador de Tarefas mostra, com captura VFR e codificação direta na GPU. Sobe um pouco com mais segundos, mais qualidade ou muito movimento na tela."
+                    "Working Set aproximado (Admin. de tareas). En espera: ~2.7 MB privada (~10.5 MB WS). Con movimiento intenso o picos VBR puede superar el máximo.",
+                    "Approximate Working Set (Task Manager). Idle: ~2.7 MB private (~10.5 MB WS). Intense motion or VBR spikes can exceed the upper bound.",
+                    "Working Set aproximado (Gerenciador de Tarefas). Em espera: ~2.7 MB privada (~10.5 MB WS). Movimento intenso ou picos VBR podem passar do limite."
                 ),
             );
             divider(ui);

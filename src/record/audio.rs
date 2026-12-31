@@ -53,7 +53,7 @@ pub struct Audio {
 }
 
 /// Tope de buffers PCM estéreo reciclados por canal (acota la memoria si `poll` se atrasa).
-const MAX_POOL: usize = 16;
+const MAX_POOL: usize = 6;
 
 /// Límite de Win32 para `WaitForMultipleObjects` (`MAXIMUM_WAIT_OBJECTS` = 64).
 const MAX_WAIT_OBJECTS: usize = 64;

@@ -1,0 +1,163 @@
+namespace blippy_engine
+
+// Blood @export C-ABI helpers consumed by the thin Rust `egui` UI staticlib (`blippy_ui.lib`).
+// Single source of truth: delegates directly to `blippy_core` (no duplicated Rust formulas).
+
+priv fn make_ram_cfg(secs: u32, mbps: u32, game_au: i32, desk_au: i32, mic_au: i32) -> blippy_core.Config {
+    blippy_core.Config {
+        seconds: secs
+        bitrate_mbps: mbps
+        game_audio: game_au != 0i32
+        desktop_audio: desk_au != 0i32
+        mic_audio: mic_au != 0i32
+    }
+}
+
+@export("bb_ram_active_base_mb")
+pub fn bb_ram_active_base_mb(game_au: i32, desk_au: i32, mic_au: i32) -> u32 {
+    blippy_core.active_base_ram_mb(make_ram_cfg(30u32, 30u32, game_au, desk_au, mic_au))
+}
+
+@export("bb_ram_typical_mb")
+pub fn bb_ram_typical_mb(secs: u32, mbps: u32, game_au: i32, desk_au: i32, mic_au: i32) -> u32 {
+    blippy_core.typical_ram_mb(make_ram_cfg(secs, mbps, game_au, desk_au, mic_au))
+}
+
+@export("bb_ram_high_motion_mb")
+pub fn bb_ram_high_motion_mb(secs: u32, mbps: u32, game_au: i32, desk_au: i32, mic_au: i32) -> u32 {
+    blippy_core.high_motion_ram_mb(make_ram_cfg(secs, mbps, game_au, desk_au, mic_au))
+}
+
+@export("bb_ram_max_seconds")
+pub fn bb_ram_max_seconds(mbps: u32, game_au: i32, desk_au: i32, mic_au: i32, total_ram: u64) -> u32 {
+    blippy_core.max_seconds(make_ram_cfg(30u32, mbps, game_au, desk_au, mic_au), total_ram)
+}
+
+@export("bb_sanitize_fps")
+pub fn bb_sanitize_fps(fps: u32) -> u32 {
+    blippy_core.sanitize_fps(fps)
+}
+
+@export("bb_sanitize_mbps")
+pub fn bb_sanitize_mbps(mbps: u32) -> u32 {
+    blippy_core.clamp_mbps(mbps)
+}
+
+@export("bb_sanitize_res")
+pub fn bb_sanitize_res(res: u32) -> u32 {
+    blippy_core.sanitize_resolution(res)
+}
+
+@export("bb_sanitize_secs")
+pub fn bb_sanitize_secs(secs: u32) -> u32 {
+    let c = blippy_core.sanitize(blippy_core.Config { seconds: secs })
+    c.seconds
+}
+
+@export("bb_sanitize_vk")
+pub fn bb_sanitize_vk(vk: u32) -> u32 {
+    blippy_core.sanitize_vk(vk)
+}
+
+@export("bb_sanitize_mods")
+pub fn bb_sanitize_mods(mods: u32) -> u32 {
+    blippy_core.sanitize_mods(mods)
+}
+
+@export("bb_sanitize_vol")
+pub fn bb_sanitize_vol(vol: u32, max_v: u32) -> u32 {
+    blippy_core.sanitize_volume(vol, max_v)
+}
+
+@export("bb_wave_bucket_hns")
+pub fn bb_wave_bucket_hns() -> i64 {
+    blippy_core.WAVE_BUCKET
+}
+
+@export("bb_mf_frames_at")
+pub fn bb_mf_frames_at(t: i64) -> i64 {
+    (t * 48000i64) / 10000000i64
+}
+
+@export("bb_mf_time_of")
+pub fn bb_mf_time_of(frames: i64) -> i64 {
+    (frames * 10000000i64) / 48000i64
+}
+
+@export("bb_ed_src_at")
+pub fn bb_ed_src_at(start: i64, src_in: i64, speed: f64, t: i64) -> i64 {
+    blippy_core.src_at(start, src_in, speed, t)
+}
+
+@export("bb_ed_canvas_w")
+pub fn bb_ed_canvas_w(first_w: u32, first_h: u32, ratio_w: u32, ratio_h: u32, use_ratio: i32, short_h: u32) -> u32 {
+    let (w, _) = blippy_core.canvas_size(first_w, first_h, ratio_w, ratio_h, use_ratio != 0i32, short_h)
+    w
+}
+
+@export("bb_ed_canvas_h")
+pub fn bb_ed_canvas_h(first_w: u32, first_h: u32, ratio_w: u32, ratio_h: u32, use_ratio: i32, short_h: u32) -> u32 {
+    let (_, h) = blippy_core.canvas_size(first_w, first_h, ratio_w, ratio_h, use_ratio != 0i32, short_h)
+    h
+}
+
+@export("bb_ed_same_shape")
+pub fn bb_ed_same_shape(aw: u32, ah: u32, bw: u32, bh: u32) -> i32 {
+    if blippy_core.same_shape(aw, ah, bw, bh) { 1i32 } else { 0i32 }
+}
+
+@export("bb_ed_ramp")
+pub fn bb_ed_ramp(d: i64, f: i64) -> f32 {
+    blippy_core.ramp(d, f)
+}
+
+@export("bb_ed_curve_shape")
+pub fn bb_ed_curve_shape(curve: u32, x: f32) -> f32 {
+    let c: blippy_core.Curve = match curve {
+        1u32 => .Linear
+        2u32 => .Smooth
+        _ => .Even
+    }
+    blippy_core.curve_shape(c, x)
+}
+
+priv fn decode_export_quality(q: u32) -> blippy_core.ExportQuality {
+    match q {
+        1u32 => .High
+        2u32 => .Medium
+        3u32 => .Low
+        4u32 => .MaxSize
+        _ => .Recommended
+    }
+}
+
+@export("bb_ed_bits_per_pixel")
+pub fn bb_ed_bits_per_pixel(quality: u32) -> f64 {
+    blippy_core.bits_per_pixel(decode_export_quality(quality))
+}
+
+@export("bb_ed_export_bitrate")
+pub fn bb_ed_export_bitrate(
+    src_w: u32, src_h: u32, src_fps: f64, ratio_w: u32, ratio_h: u32,
+    use_ratio: i32, total_hns: i64, out_short_h: u32, out_fps: u32,
+    quality: u32, size_mb: u32
+) -> u32 {
+    let p = blippy_core.plan_export(
+        src_w, src_h, src_fps, ratio_w, ratio_h, use_ratio != 0i32,
+        total_hns, out_short_h, out_fps, decode_export_quality(quality), size_mb
+    )
+    p.bitrate
+}
+
+@export("bb_ed_export_constant")
+pub fn bb_ed_export_constant(
+    src_w: u32, src_h: u32, src_fps: f64, ratio_w: u32, ratio_h: u32,
+    use_ratio: i32, total_hns: i64, out_short_h: u32, out_fps: u32,
+    quality: u32, size_mb: u32
+) -> i32 {
+    let p = blippy_core.plan_export(
+        src_w, src_h, src_fps, ratio_w, ratio_h, use_ratio != 0i32,
+        total_hns, out_short_h, out_fps, decode_export_quality(quality), size_mb
+    )
+    if p.constant { 1i32 } else { 0i32 }
+}

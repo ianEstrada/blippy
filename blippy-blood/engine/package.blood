@@ -1,0 +1,39 @@
+Package {
+    name: "blippy_engine"
+    version: "0.1.0"
+    entry: "blippy_engine.main"
+    windows: Windows {
+        icon: "assets/blippy.ico"
+        product: "Blippy"
+        description: "Lightweight instant replay recorder (Blood + Rust UI)"
+        company: "Blippy"
+        copyright: "GPL-3.0-or-later"
+    }
+    deps: [
+        Dep { name: "blippy_core" }
+        Dep { name: "blippy_mp4_mux" }
+    ]
+    ffi: Ffi {
+        symbols: ["win_*", "nvenc_*", "blippy_ui_*", "bb_*"]
+        windows: Link {
+            c_sources: ["native/win_tray.c", "native/win_dxgi.c", "native/win_wasapi.c", "native/win_mf.c", "native/win_io.c", "native/nvenc_host.c", "native/win_ui_bridge.c"]
+            include_dirs: ["native"]
+            c_flags: ["-std=c11", "-O3", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
+            lib_dirs: ["vendor/lib"]
+            libs: [
+                "blippy_ui", "windows.0.52.0",
+                "d3d11", "dxgi", "dxguid", "ole32", "user32", "gdi32", "shell32", "advapi32",
+                "mfuuid", "mfplat", "mfreadwrite", "opengl32", "msimg32", "winspool",
+                "winmm", "winhttp", "ntdll", "userenv", "ws2_32", "dbghelp", "synchronization"
+            ]
+            ld_flags: [
+                "-Wl,/SUBSYSTEM:WINDOWS",
+                "-Wl,/DELAYLOAD:mfplat.dll",
+                "-Wl,/DELAYLOAD:mfreadwrite.dll",
+                "-Wl,/DELAYLOAD:opengl32.dll",
+                "-Wl,/DELAYLOAD:winmm.dll",
+                "-Wl,/DELAYLOAD:winhttp.dll"
+            ]
+        }
+    }
+}

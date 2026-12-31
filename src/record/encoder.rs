@@ -74,8 +74,8 @@ pub enum Device {
 pub const CPU_MAX_SHORT: u32 = 1080;
 pub const CPU_MAX_FPS: u32 = 30;
 
-/// Cada cuánto se pide un fotograma clave (100 ns): permite recortar el buffer al segundo exacto.
-const KEY_EVERY: i64 = 10_000_000;
+/// Cada cuánto se pide un fotograma clave (100 ns): 2 s reduce a la mitad los IDR pesados en movimiento.
+const KEY_EVERY: i64 = 20_000_000;
 
 /// Si pasa esto sin fotogramas clave, el buffer no se puede recortar ni el clip empezar bien (100 ns).
 const KEY_LATE: i64 = 5 * KEY_EVERY;
