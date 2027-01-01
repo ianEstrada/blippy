@@ -1,0 +1,528 @@
+namespace blippy_ui_native
+
+// Pure, testable Settings state, actions, conflict validation, and i18n.
+// Zero FFI calls here so `blood test` runs 100% cleanly on every platform (incl. std.Log.Sim).
+
+pub const PAGE_HOME: u32 = 0u32
+pub const PAGE_KEYS: u32 = 1u32
+pub const PAGE_GENERAL: u32 = 2u32
+
+pub const ACTION_NONE: u32 = 0u32
+pub const ACTION_SAVE_CLIP: u32 = 1u32
+pub const ACTION_TOGGLE_REC: u32 = 2u32
+pub const ACTION_OPEN_EDITOR: u32 = 3u32
+pub const ACTION_OPEN_FOLDER: u32 = 4u32
+
+pub const QUALITY_LOW: u32 = 15u32
+pub const QUALITY_MED: u32 = 30u32
+pub const QUALITY_HIGH: u32 = 60u32
+
+pub const WM_APP_RELOAD: u32 = 0x8002u32        // WM_APP + 2
+pub const WM_HOTKEY_SUSPEND: u32 = 0x8005u32    // WM_APP + 5
+pub const WM_CLOSE_MSG: u32 = 0x0010u32
+
+@derive(Copy, Eq)
+pub enum SettingsMsg {
+    SetPage(u32)
+    ToggleEnabled
+    SetSecondsSlider(f32)
+    PickQuality(u64)
+    SetBitrateSlider(f32)
+    PickCodec(u64)
+    PickRes(u64)
+    PickFps(u64)
+    PickMode(u64)
+    PickFolder
+    ToggleGameAudio
+    SetGameVol(f32)
+    ToggleDeskAudio
+    SetDeskVol(f32)
+    ToggleMicAudio
+    SetMicVol(f32)
+    ToggleMicDropdown
+    SelectMic(u64)
+    RefreshMics
+    StartCapture(u32)
+    ClearHotkey(u32)
+    CaptureTick
+    RefreshTick
+    PickLang(u64)
+    ToggleAutostart
+    ToggleSoundOnSave
+    TestSound
+    CheckUpdates
+    OpenEditor
+    OpenClipsFolder
+    OpenAppDir
+    AskQuit
+    CancelQuit
+    ConfirmQuit
+    WinStartDrag(ui.DragEvent)
+    WinMinimize
+    WinToggleMaximize
+    WinClose
+    WinResized(f32, f32)
+    StartRecorder
+}
+
+pub struct MicItem {
+    pub id: str
+    pub name: str
+}
+
+pub struct SettingsState {
+    pub page: u32
+    pub cfg: blippy_core.FullConfig
+    pub lang_id: i32 // 0=es, 1=en, 2=pt
+    pub autostart: bool
+    pub main_running: bool
+    pub total_ram_bytes: u64
+    pub custom_quality: bool
+    pub capturing: u32
+    pub global_note: str
+    pub app_dir: str
+    pub videos_dir: str
+    pub config_path: str
+    pub mics: Vec<MicItem>
+    pub mic_open: bool
+    pub clip_count: u32
+    pub last_clip_unix: i64
+    pub now_unix: i64
+    pub check_note: str
+    pub confirm_quit: bool
+    pub hwnd: u64
+    pub chrome_applied: bool
+    pub win_w: f32
+    pub win_h: f32
+}
+
+pub fn default_state() -> SettingsState {
+    SettingsState {
+        page: PAGE_HOME
+        cfg: blippy_core.default_full_config()
+        lang_id: 1i32
+        autostart: false
+        main_running: true
+        total_ram_bytes: 16u64 * 1024u64 * 1024u64 * 1024u64
+        custom_quality: false
+        capturing: ACTION_NONE
+        global_note: ""
+        app_dir: ""
+        videos_dir: ""
+        config_path: ""
+        mics: Vec.new()
+        mic_open: false
+        clip_count: 0u32
+        last_clip_unix: 0i64
+        now_unix: 0i64
+        check_note: ""
+        confirm_quit: false
+        hwnd: 0u64
+        chrome_applied: false
+        win_w: 1240.0
+        win_h: 780.0
+    }
+}
+
+pub fn tr3(lang_id: i32, es: str, en: str, pt: str) -> str {
+    if lang_id == 0i32 { es.clone() } else if lang_id == 2i32 { pt.clone() } else { en.clone() }
+}
+
+pub fn resolve_lang_str(lang: str, system_lang_id: i32) -> i32 {
+    if lang == "es" { 0i32 }
+    else if lang == "en" { 1i32 }
+    else if lang == "pt" { 2i32 }
+    else { system_lang_id }
+}
+
+pub fn fmt_secs(sec: u32) -> str {
+    if sec >= 60u32 && sec % 60u32 == 0u32 {
+        let m = sec / 60u32
+        "${m} min"
+    } else {
+        "${sec} s"
+    }
+}
+
+pub fn fmt_ago(last_unix: i64, now_unix: i64, lang_id: i32) -> str {
+    if last_unix <= 0i64 || now_unix <= last_unix {
+        return tr3(lang_id, "hace un momento", "a moment ago", "agora há pouco")
+    }
+    let s = (now_unix - last_unix).to_u64()
+    if s < 60u64 {
+        tr3(lang_id, "hace un momento", "a moment ago", "agora há pouco")
+    } else if s < 3600u64 {
+        let m = s / 60u64
+        tr3(lang_id, "hace ${m} min", "${m} min ago", "há ${m} min")
+    } else if s < 86400u64 {
+        let h = s / 3600u64
+        tr3(lang_id, "hace ${h} h", "${h} h ago", "há ${h} h")
+    } else if s < 172800u64 {
+        tr3(lang_id, "ayer", "yesterday", "ontem")
+    } else {
+        let d = s / 86400u64
+        tr3(lang_id, "hace ${d} días", "${d} days ago", "há ${d} dias")
+    }
+}
+
+pub fn cfg_max_seconds(cfg: blippy_core.FullConfig, total_ram_bytes: u64) -> u32 {
+    let rc = blippy_core.Config {
+        seconds: cfg.seconds
+        bitrate_mbps: cfg.bitrate_mbps
+        game_audio: cfg.game_audio
+        desktop_audio: cfg.desktop_audio
+        mic_audio: cfg.mic_audio
+    }
+    blippy_core.max_seconds(rc, total_ram_bytes)
+}
+
+pub fn cfg_typical_ram_mb(cfg: blippy_core.FullConfig) -> u32 {
+    let rc = blippy_core.Config {
+        seconds: cfg.seconds
+        bitrate_mbps: cfg.bitrate_mbps
+        game_audio: cfg.game_audio
+        desktop_audio: cfg.desktop_audio
+        mic_audio: cfg.mic_audio
+    }
+    blippy_core.typical_ram_mb(rc)
+}
+
+pub fn quality_choice(s: SettingsState) -> u64 {
+    if s.custom_quality { return 3u64 }
+    if s.cfg.bitrate_mbps == QUALITY_LOW { 0u64 }
+    else if s.cfg.bitrate_mbps == QUALITY_MED { 1u64 }
+    else if s.cfg.bitrate_mbps == QUALITY_HIGH { 2u64 }
+    else { 3u64 }
+}
+
+pub fn res_choice(res: u32) -> u64 {
+    if res == 1440u32 { 1u64 } else if res == 1080u32 { 2u64 } else if res == 720u32 { 3u64 } else { 0u64 }
+}
+
+pub fn fps_choice(fps: u32) -> u64 {
+    if fps <= 30u32 { 0u64 } else if fps >= 120u32 { 2u64 } else { 1u64 }
+}
+
+pub fn lang_choice(lang: str) -> u64 {
+    if lang == "es" { 1u64 } else if lang == "en" { 2u64 } else if lang == "pt" { 3u64 } else { 0u64 }
+}
+
+pub fn hotkey_pair(cfg: blippy_core.FullConfig, action: u32) -> (u32, u32) {
+    if action == ACTION_SAVE_CLIP { (cfg.hotkey_vk, cfg.hotkey_mods) }
+    else if action == ACTION_TOGGLE_REC { (cfg.toggle_vk, cfg.toggle_mods) }
+    else if action == ACTION_OPEN_EDITOR { (cfg.editor_vk, cfg.editor_mods) }
+    else if action == ACTION_OPEN_FOLDER { (cfg.folder_vk, cfg.folder_mods) }
+    else { (0u32, 0u32) }
+}
+
+pub fn set_hotkey(mut cfg: blippy_core.FullConfig, action: u32, vk: u32, mods: u32) {
+    let svk = blippy_core.sanitize_vk(vk)
+    let smods = blippy_core.sanitize_mods(mods)
+    if action == ACTION_SAVE_CLIP {
+        cfg.hotkey_vk = svk
+        cfg.hotkey_mods = smods
+    } else if action == ACTION_TOGGLE_REC {
+        cfg.toggle_vk = svk
+        cfg.toggle_mods = smods
+    } else if action == ACTION_OPEN_EDITOR {
+        cfg.editor_vk = svk
+        cfg.editor_mods = smods
+    } else if action == ACTION_OPEN_FOLDER {
+        cfg.folder_vk = svk
+        cfg.folder_mods = smods
+    }
+}
+
+pub fn hotkey_conflict(cfg: blippy_core.FullConfig, target_action: u32, vk: u32, mods: u32) -> u32 {
+    if vk == 0u32 { return ACTION_NONE }
+    let a: u32 = 1u32
+    while a <= 4u32 {
+        if a != target_action {
+            let (ovk, omods) = hotkey_pair(cfg, a)
+            if ovk != 0u32 && ovk == vk && omods == mods {
+                return a
+            }
+        }
+        a += 1u32
+    }
+    ACTION_NONE
+}
+
+pub fn action_label(lang_id: i32, action: u32) -> str {
+    if action == ACTION_SAVE_CLIP { tr3(lang_id, "Guardar clip", "Save clip", "Salvar clipe") }
+    else if action == ACTION_TOGGLE_REC { tr3(lang_id, "Pausar o reanudar", "Pause or resume", "Pausar ou retomar") }
+    else if action == ACTION_OPEN_EDITOR { tr3(lang_id, "Abrir editor", "Open editor", "Abrir editor") }
+    else if action == ACTION_OPEN_FOLDER { tr3(lang_id, "Abrir carpeta", "Open folder", "Abrir pasta") }
+    else { "" }
+}
+
+pub fn serialize_config(cfg: blippy_core.FullConfig) -> str {
+    std.json.encode(cfg)
+}
+
+pub fn parse_mics_json(sb: [u8]) -> Vec<MicItem> {
+    let out: Vec<MicItem> = Vec.new()
+    out.push(MicItem { id: "", name: "" }) // index 0 = system default
+    let n = sb.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let found_id = false
+        let id_start: u64 = 0u64
+        while pos + 6u64 <= n {
+            if sb[pos] == 34u8 && sb[pos + 1u64] == 105u8 && sb[pos + 2u64] == 100u8
+                && sb[pos + 3u64] == 34u8 && sb[pos + 4u64] == 58u8 && sb[pos + 5u64] == 34u8 {
+                id_start = pos + 6u64
+                pos = id_start
+                found_id = true
+                break
+            }
+            pos += 1u64
+        }
+        if !found_id { break }
+        let id_end = pos
+        while id_end < n && sb[id_end] != 34u8 {
+            if sb[id_end] == 92u8 && id_end + 1u64 < n { id_end += 2u64 } else { id_end += 1u64 }
+        }
+        let id_str = std.text.from_utf8_lossy(sb[id_start..id_end])
+        pos = id_end + 1u64
+        let name_start: u64 = 0u64
+        let found_name = false
+        while pos + 8u64 <= n {
+            if sb[pos] == 34u8 && sb[pos + 1u64] == 110u8 && sb[pos + 2u64] == 97u8 && sb[pos + 3u64] == 109u8
+                && sb[pos + 4u64] == 101u8 && sb[pos + 5u64] == 34u8 && sb[pos + 6u64] == 58u8 && sb[pos + 7u64] == 34u8 {
+                name_start = pos + 8u64
+                pos = name_start
+                found_name = true
+                break
+            }
+            pos += 1u64
+        }
+        if !found_name { break }
+        let name_end = pos
+        while name_end < n && sb[name_end] != 34u8 {
+            if sb[name_end] == 92u8 && name_end + 1u64 < n { name_end += 2u64 } else { name_end += 1u64 }
+        }
+        let name_str = std.text.from_utf8_lossy(sb[name_start..name_end])
+        pos = name_end + 1u64
+        if !id_str.is_empty() {
+            out.push(MicItem { id: id_str, name: name_str })
+        }
+    }
+    out
+}
+
+pub fn apply_pure_edit(mut s: SettingsState, msg: SettingsMsg) -> bool {
+    match msg {
+        SettingsMsg.ToggleEnabled => { s.cfg.enabled = !s.cfg.enabled; true }
+        SettingsMsg.SetSecondsSlider(val) => {
+            let max_s = cfg_max_seconds(s.cfg, s.total_ram_bytes)
+            let raw = if val < 5.0 { 5u32 } else if val > 600.0 { 600u32 } else { val.to_u32() }
+            let step = ((raw + 2u32) / 5u32) * 5u32
+            let clamped = if step < 5u32 { 5u32 } else if step > max_s { max_s } else { step }
+            if clamped != s.cfg.seconds { s.cfg.seconds = clamped; true } else { false }
+        }
+        SettingsMsg.PickQuality(i) => {
+            if i == 0u64 { s.custom_quality = false; s.cfg.bitrate_mbps = QUALITY_LOW }
+            else if i == 1u64 { s.custom_quality = false; s.cfg.bitrate_mbps = QUALITY_MED }
+            else if i == 2u64 { s.custom_quality = false; s.cfg.bitrate_mbps = QUALITY_HIGH }
+            else { s.custom_quality = true }
+            let max_s = cfg_max_seconds(s.cfg, s.total_ram_bytes)
+            if s.cfg.seconds > max_s { s.cfg.seconds = max_s }
+            true
+        }
+        SettingsMsg.SetBitrateSlider(val) => {
+            let raw = if val < 5.0 { 5u32 } else if val > 150.0 { 150u32 } else { val.to_u32() }
+            let mbps = blippy_core.clamp_mbps(raw)
+            if mbps != s.cfg.bitrate_mbps {
+                s.cfg.bitrate_mbps = mbps
+                let max_s = cfg_max_seconds(s.cfg, s.total_ram_bytes)
+                if s.cfg.seconds > max_s { s.cfg.seconds = max_s }
+                true
+            } else {
+                false
+            }
+        }
+        SettingsMsg.PickCodec(i) => {
+            s.cfg.codec = if i == 1u64 { "hevc" } else { "h264" }
+            true
+        }
+        SettingsMsg.PickRes(i) => {
+            s.cfg.resolution = if i == 1u64 { 1440u32 } else if i == 2u64 { 1080u32 } else if i == 3u64 { 720u32 } else { 0u32 }
+            true
+        }
+        SettingsMsg.PickFps(i) => {
+            s.cfg.fps = if i == 0u64 { 30u32 } else if i == 2u64 { 120u32 } else { 60u32 }
+            true
+        }
+        SettingsMsg.PickMode(i) => {
+            s.cfg.capture_mode = if i == 1u64 { "juegos" } else { "pantalla" }
+            true
+        }
+        SettingsMsg.ToggleGameAudio => { s.cfg.game_audio = !s.cfg.game_audio; true }
+        SettingsMsg.SetGameVol(val) => {
+            let v = if val < 0.0 { 0u32 } else if val > 100.0 { 100u32 } else { val.to_u32() }
+            if v != s.cfg.game_volume { s.cfg.game_volume = v; true } else { false }
+        }
+        SettingsMsg.ToggleDeskAudio => { s.cfg.desktop_audio = !s.cfg.desktop_audio; true }
+        SettingsMsg.SetDeskVol(val) => {
+            let v = if val < 0.0 { 0u32 } else if val > 100.0 { 100u32 } else { val.to_u32() }
+            if v != s.cfg.desktop_volume { s.cfg.desktop_volume = v; true } else { false }
+        }
+        SettingsMsg.ToggleMicAudio => { s.cfg.mic_audio = !s.cfg.mic_audio; true }
+        SettingsMsg.SetMicVol(val) => {
+            let v = if val < 0.0 { 0u32 } else if val > 200.0 { 200u32 } else { val.to_u32() }
+            if v != s.cfg.mic_volume { s.cfg.mic_volume = v; true } else { false }
+        }
+        SettingsMsg.ClearHotkey(action) => {
+            if action != ACTION_SAVE_CLIP {
+                set_hotkey(mut s.cfg, action, 0u32, 0u32)
+                s.global_note = ""
+                true
+            } else {
+                false
+            }
+        }
+        SettingsMsg.ToggleSoundOnSave => { s.cfg.sound_on_save = !s.cfg.sound_on_save; true }
+        _ => false
+    }
+}
+
+pub fn record_settings_event(evt: str) needs { std.Log } {
+    std.Log.info(evt)
+}
+
+priv fn parse_semver_triple(s: str) -> (u32, u32, u32) {
+    let b = std.bytes.of_str(s)
+    let i: u64 = if b.len() > 0u64 && (b[0u64] == 118u8 || b[0u64] == 86u8) { 1u64 } else { 0u64 }
+    let parts: [u32; 3] = [0u32, 0u32, 0u32]
+    let p: u64 = 0u64
+    while i < b.len() && p < 3u64 {
+        let ch = b[i]
+        if ch >= 48u8 && ch <= 57u8 {
+            parts[p] = parts[p] * 10u32 + (ch - 48u8).to_u32()
+        } else if ch == 46u8 {
+            p += 1u64
+        } else {
+            break
+        }
+        i += 1u64
+    }
+    (parts[0u64], parts[1u64], parts[2u64])
+}
+
+pub fn compare_semver(cur: str, latest: str) -> bool {
+    let (ca, cb, cc) = parse_semver_triple(cur)
+    let (la, lb, lc) = parse_semver_triple(latest)
+    if la != ca { la > ca } else if lb != cb { lb > cb } else { lc > cc }
+}
+
+// Host service implemented by C11 win_ui_bridge.c in `engine/`.
+// Kept as a pure Blood service so `blippy_ui_native` has zero FFI and tests run natively.
+pub service SettingsHost {
+    fn user_lang_id() -> i32
+    fn app_dir() -> str
+    fn default_videos_dir() -> str
+    fn load_config() -> blippy_core.FullConfig
+    fn save_config_atomic(path: str, json: str) -> bool
+    fn autostart_enabled() -> bool
+    fn autostart_set(on: bool) -> bool
+    fn vk_name(vk: u32) -> str
+    fn tray_running() -> bool
+    fn post_tray(msg: u32, wparam: u64) -> bool
+    fn spawn_mode(mode: i32) -> bool
+    fn pick_folder() -> str
+    fn list_mics_json() -> Vec<u8>
+    fn open_folder(path: str)
+    fn play_saved_sound()
+    fn total_ram_bytes() -> u64
+    fn clips_stats(dir: str) -> (u32, i64)
+    fn unix_now_sec() -> i64
+    fn hotkey_capture_arm()
+    fn hotkey_capture_poll() -> (i32, u32, u32)
+    fn check_latest_tag() -> str
+    fn win_set_frameless(hwnd: u64)
+    fn win_start_drag(hwnd: u64)
+    fn win_minimize(hwnd: u64)
+    fn win_toggle_maximize(hwnd: u64)
+    fn win_close(hwnd: u64)
+    fn ensure_font_path() -> str
+    fn win_client_size(hwnd: u64) -> (f32, f32)
+    fn display_refresh_hz() -> u32
+}
+
+// ---------- Unit Tests (including std.Log.Sim) ----------
+
+test "settings quality, fps, resolution, codec, and audio edits" {
+    let s = default_state()
+    assert apply_pure_edit(mut s, SettingsMsg.PickQuality(2u64))
+    assert s.cfg.bitrate_mbps == 60u32
+    assert !s.custom_quality
+
+    assert apply_pure_edit(mut s, SettingsMsg.PickQuality(3u64))
+    assert s.custom_quality
+    assert apply_pure_edit(mut s, SettingsMsg.SetBitrateSlider(85.0))
+    assert s.cfg.bitrate_mbps == 85u32
+
+    assert apply_pure_edit(mut s, SettingsMsg.PickCodec(1u64))
+    assert s.cfg.codec == "hevc"
+    assert apply_pure_edit(mut s, SettingsMsg.PickFps(2u64))
+    assert s.cfg.fps == 120u32
+    assert apply_pure_edit(mut s, SettingsMsg.PickRes(2u64))
+    assert s.cfg.resolution == 1080u32
+    assert apply_pure_edit(mut s, SettingsMsg.SetGameVol(42.0))
+    assert s.cfg.game_volume == 42u32
+    assert apply_pure_edit(mut s, SettingsMsg.SetMicVol(150.0))
+    assert s.cfg.mic_volume == 150u32
+
+    assert cfg_typical_ram_mb(s.cfg) > 10u32
+    let json = serialize_config(s.cfg)
+    let round: blippy_core.FullConfig = std.json.decode<blippy_core.FullConfig>(json)?
+    assert round.codec == "hevc"
+    assert round.bitrate_mbps == 85u32
+    assert round.fps == 120u32
+}
+
+test "hotkey conflict detection and clear guard" {
+    let cfg = blippy_core.default_full_config()
+    set_hotkey(mut cfg, ACTION_SAVE_CLIP, 90u32, 1u32)    // Alt + Z
+    set_hotkey(mut cfg, ACTION_TOGGLE_REC, 82u32, 3u32)   // Ctrl + Alt + R
+    assert hotkey_conflict(cfg, ACTION_OPEN_EDITOR, 90u32, 1u32) == ACTION_SAVE_CLIP
+    assert hotkey_conflict(cfg, ACTION_OPEN_EDITOR, 82u32, 3u32) == ACTION_TOGGLE_REC
+    assert hotkey_conflict(cfg, ACTION_SAVE_CLIP, 90u32, 1u32) == ACTION_NONE
+    assert hotkey_conflict(cfg, ACTION_OPEN_FOLDER, 70u32, 1u32) == ACTION_NONE
+
+    let s = default_state()
+    s.cfg = move cfg
+    assert !apply_pure_edit(mut s, SettingsMsg.ClearHotkey(ACTION_SAVE_CLIP))
+    assert s.cfg.hotkey_vk == 90u32
+    assert apply_pure_edit(mut s, SettingsMsg.ClearHotkey(ACTION_TOGGLE_REC))
+    assert s.cfg.toggle_vk == 0u32
+}
+
+test "max_seconds clamps clip length and semver compares cleanly" {
+    let s = default_state()
+    s.total_ram_bytes = 4u64 * 1024u64 * 1024u64 * 1024u64
+    let _ = apply_pure_edit(mut s, SettingsMsg.SetBitrateSlider(150.0))
+    let max_s = cfg_max_seconds(s.cfg, s.total_ram_bytes)
+    let _ = apply_pure_edit(mut s, SettingsMsg.SetSecondsSlider(600.0))
+    assert s.cfg.seconds <= max_s
+    assert compare_semver("1.2.0", "v1.3.0")
+    assert !compare_semver("1.2.0", "v1.2")
+    assert !compare_semver("1.2.0", "v1.1.0")
+}
+
+test "parse_mics_json and settings log events with std.Log.Sim" {
+    let raw = std.bytes.of_str("[{\"id\":\"{abc}\",\"name\":\"Mic Pro\"}]")
+    let mics = parse_mics_json(raw)
+    assert mics.len() == 2u64
+    assert mics[0u64].id == ""
+    assert mics[1u64].id == "{abc}"
+    assert mics[1u64].name == "Mic Pro"
+
+    provide { std.Log.Sim } {
+        record_settings_event("settings: opened")
+        record_settings_event("settings: codec=hevc")
+        let cnt = std.sim.Log.len()
+        assert cnt == 2u64
+    }
+}

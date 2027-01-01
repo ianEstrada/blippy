@@ -8,10 +8,10 @@
 
 <br>
 
-[![Latest Release / Download](https://img.shields.io/badge/Download-v1.1-E11D48?style=flat-square&logo=windows&logoColor=white)](https://github.com/ianEstrada/blippy/releases/latest)
+[![Latest Release / Download](https://img.shields.io/badge/Download-v1.2-E11D48?style=flat-square&logo=windows&logoColor=white)](https://github.com/ianEstrada/blippy/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=flat-square)
 ![GPUs: NVIDIA · AMD · Intel](https://img.shields.io/badge/GPUs-NVIDIA%20%C2%B7%20AMD%20%C2%B7%20Intel-1F1F24?style=flat-square)
-![Built with Blood + C11 + Rust UI](https://img.shields.io/badge/Built%20with-Blood%20%2B%20C11%20%2B%20Rust%20UI-E11D48?style=flat-square)
+![Built with 100% Blood + C11](https://img.shields.io/badge/Built%20with-100%25%20Blood%20%2B%20C11-E11D48?style=flat-square)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-52525B?style=flat-square)](LICENSE)
 
 </div>
@@ -31,7 +31,7 @@
 ## Download & Play
 
 1. Download **`Blippy.exe`** from **[Releases](https://github.com/ianEstrada/blippy/releases/latest)**.
-2. Run it — single standalone **`2.79 MB`** `.exe` (`2,921,472 B`), no installer or extra files.
+2. Run it — single standalone **`1.97 MB`** `.exe` (`2,065,920 B`), **100% Blood + C11** (zero Rust), no installer or extra files.
 3. Press **`F9`** (or your custom hotkey) anytime to save your clip.
 
 ## Performance
@@ -48,6 +48,17 @@
 
 <sub>Measured on Ryzen 5 7500F · RTX 2080 · Windows 11 with Fortnite open in background (`4,863 MB` WS), identical config (`1920×1080 · 60 fps · 60 s · 60 Mbps`). Active desktop totals sum both Blippy processes (`tray + --record`).</sub>
 
+### v1.2 Verified Metrics (100% Blood UI + Zero-Copy D3D11 GPU Editor)
+
+| Test | Measured Result |
+|---|---|
+| **Standalone Binary Size** (`--opt z --lto full`, 0% Rust) | **`1.97 MB`** (`2,065,920 B`, **`-29.3%`** vs v1.1's `2.79 MB`, **`-46.2%`** vs Clippy 0.5.1's `3.66 MB`) |
+| **Editor Cold Boot** (20× `1080p120`, `BLIPPY_PROFILE_BOOT=1`) | **`20/20`** visible (`0` black) · median `t_first_present` **`56.25 ms`** (max `68.40 ms`) |
+| **Editor Paused Idle** (`15 s` after 3 s play → pause) | **`0.08%`** total CPU (`0.94%` 1-core) · **`0.04%`** GPU 3D · **`0.00%`** Video Decode |
+| **Editor GPU & CPU Fallback Export** (`1080p120` + mixed `Audio 2`) | GPU `1079 ms` / CPU `5502 ms` · **`bt709/tv`** · **`dec=0`** · FFT **`-24.2 / -24.1 dB`** (silent+WAV `ΔAV=1.8 ms`) |
+| **Editor Safety & Stress** | `dst==src` overwrite guard (`-10`) · `no_audio.mp4` (`419 ms`, `dec=0`) · `10/10` GPU soak (`1075 ms` avg) · `Alt+Tab`/resize `MAE=0.0` · frame-step bit-exact |
+| **Tray Footprint** (`--background`, `v1.2.0`) | **`1.57 MB` WS** · **`3.63 MB` private** · `172` handles · **`4` threads** |
+
 ### v1.1 Verified Metrics (`1080p120 · 60 Mbps · NVENC P3 + VBV 0.50 s`)
 
 | Test | Measured Result |
@@ -62,7 +73,7 @@
 
 ## Why Blippy?
 
-- **Blood + C11 native capture engine** linked with a thin Rust `egui` UI into a single **`2.79 MB`** `.exe` (`-23.9%` smaller than Clippy 0.5.1's `3.66 MB`).
+- **100% Blood + C11 native app (v1.2 — zero Rust!)** — both Settings (`--settings`) and the full Video Editor (`--editor`) run natively in **Blood `pkg/ui`** with a zero-copy D3D11 GPU video player, GPU + CPU-fallback export, multi-track `Audio 2..4` live/export mixing (drag any video or audio clip straight into `Audio 2`), floating drag ghost with magnetic edge-snap, and H.264/H.265 export — in a single **`1.97 MB`** `.exe` (`-46.2%` smaller than Clippy 0.5.1's `3.66 MB`).
 - **Per-process Game vs. Desktop audio isolation (v1.1)** — dynamic `ActivateAudioInterfaceAsync` (`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`, Windows 10 2004+) with `INCLUDE_TREE`/`EXCLUDE_TREE`, anti-duplication `desktop_masked` guard, Alt+Tab PID grace, and legacy `eRender` fallback — all on the single `wasapi_thread` mixed into **1 stereo MP4 track** with lazy open and zero hot-path locks.
 - **VBlank phase-locked 120 FPS capture + NVENC `P3` (`VBV 0.50 s`)** — `win_dxgi_poll_ex(4)` with `85%` early-VBlank filter and `90 kHz` PTS monotonicity floor eliminates compressed `< 4.5 ms` frames and non-monotonic DTS warnings, while keeping `0` B-frames and `0%` AQ/Lookahead shader tax.
 - **Virtually invisible Games Only idle** — `0.59 MB` WS (`-98.9%`), `0.21 MB` private WS (`-99.2%`), `3.38 MB` private commit (`-97.9%`), `0.033M` cycles/s (`1,954×` less CPU), `158` handles, `4` threads while Fortnite runs in the background.

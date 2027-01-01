@@ -1,0 +1,135 @@
+namespace blippy_editor_core
+
+// Pure export planner: chooses lossless fast stream-copy vs full HW re-encode
+// and estimates output size cleanly before spawning any encoder.
+
+@derive(Copy, Eq)
+pub enum ExportStrategy {
+    StreamCopy
+    Reencode
+}
+
+pub struct ExportRequest {
+    pub out_path: str
+    pub codec_hevc: bool
+    pub target_height: u32      // 0 = match source
+    pub target_fps: u32         // 0 = match source
+    pub bitrate_mbps: u32
+}
+
+pub struct ExportPlan {
+    pub strategy: ExportStrategy
+    pub total_dur_ms: u64
+    pub out_width: u32
+    pub out_height: u32
+    pub out_fps: u32
+    pub estimated_mb: u32
+    pub clip_count: u64
+}
+
+pub fn plan_export(clips: [EditClip], req: ExportRequest) -> Option<ExportPlan> {
+    if clips.len() == 0u64 { return .None }
+    let tot = timeline_total_ms(clips)
+    if tot < MIN_CLIP_DUR_MS { return .None }
+
+    let c0 = clips[0u64]
+    let all_same_spec = true
+    let any_audio_fx = false
+    let i: u64 = 0u64
+    while i < clips.len() {
+        let c = clips[i]
+        if c.width != c0.width || c.height != c0.height || c.fps != c0.fps || c.codec_hevc != req.codec_hevc {
+            all_same_spec = false
+        }
+        if c.muted || c.volume_pct != 100u32 || c.speed_pct != 100u32 || clip_frame_modified(c) {
+            any_audio_fx = true
+        }
+        i += 1u64
+    }
+
+    let keep_res = req.target_height == 0u32 || req.target_height == c0.height
+    let keep_fps = req.target_fps == 0u32 || req.target_fps == c0.fps
+    let strategy = if all_same_spec && keep_res && keep_fps && !any_audio_fx {
+        ExportStrategy.StreamCopy
+    } else {
+        ExportStrategy.Reencode
+    }
+
+    let out_h = if req.target_height == 0u32 { c0.height } else { req.target_height }
+    let out_w = if out_h == c0.height || c0.height == 0u32 {
+        c0.width
+    } else {
+        // Keep even width matching source aspect ratio.
+        let rw = (c0.width.to_u64() * out_h.to_u64()) / c0.height.to_u64()
+        ((rw + 1u64) / 2u64 * 2u64).to_u32()
+    }
+    let out_fps = if req.target_fps == 0u32 { c0.fps } else { req.target_fps }
+    let mbps = blippy_core.clamp_mbps(req.bitrate_mbps).to_u64()
+    // Video bits + ~192 kbps audio -> MB rounded up.
+    let bytes = ((mbps * 1000000u64 + 192000u64) / 8u64) * tot / 1000u64
+    let est_mb = ((bytes + 1048575u64) / 1048576u64).to_u32()
+
+    .Some(ExportPlan {
+        strategy: strategy
+        total_dur_ms: tot
+        out_width: out_w
+        out_height: out_h
+        out_fps: out_fps
+        estimated_mb: if est_mb < 1u32 { 1u32 } else { est_mb }
+        clip_count: clips.len()
+    })
+}
+
+// Quality preset -> bitrate in Mbps (mirrors egui export.rs bits-per-pixel table).
+pub fn quality_bitrate_mbps(w: u32, h: u32, fps: u32, quality_id: u32, max_size_mb: u32, dur_ms: u64) -> u32 {
+    let px = (if w > 0u32 { w } else { 1920u32 }).to_u64() * (if h > 0u32 { h } else { 1080u32 }).to_u64()
+    let f = (if fps > 0u32 { fps } else { 60u32 }).to_u64()
+    if quality_id == 4u32 {
+        let dur_s = if dur_ms > 100u64 { dur_ms.to_f64() / 1000.0 } else { 1.0 }
+        let bits = (if max_size_mb > 0u32 { max_size_mb } else { 10u32 }).to_f64() * 8000000.0 * 0.94 / dur_s - 192000.0
+        let mbps = (bits / 1000000.0).to_u32()
+        return blippy_core.clamp_mbps(mbps)
+    }
+    let bpp_milli: u64 = if quality_id == 1u32 { 180u64 } // High
+        else if quality_id == 2u32 { 100u64 }            // Medium
+        else if quality_id == 3u32 { 60u64 }             // Low
+        else { 130u64 }                                  // Recommended
+    let bps = (px * f * bpp_milli) / 1000u64
+    let mbps = ((bps + 500000u64) / 1000000u64).to_u32()
+    blippy_core.clamp_mbps(mbps)
+}
+
+test "export planner chooses stream-copy vs re-encode and logs with std.Log.Sim" {
+    let clips: Vec<EditClip> = Vec.new()
+    clips.push(make_clip(1u64, "a.mp4", "Clip A", 10000u64, 1920u32, 1080u32, 60u32, false))
+
+    let fast = match plan_export(clips, ExportRequest { out_path: "out.mp4", codec_hevc: false, target_height: 0u32, target_fps: 0u32, bitrate_mbps: 30u32 }) {
+        .Some(p) => p
+        .None => { assert false; return }
+    }
+    assert fast.strategy == ExportStrategy.StreamCopy
+    assert fast.out_width == 1920u32
+    assert fast.out_height == 1080u32
+    assert fast.estimated_mb >= 30u32
+
+    let hevc = match plan_export(clips, ExportRequest { out_path: "out.mp4", codec_hevc: true, target_height: 720u32, target_fps: 30u32, bitrate_mbps: 15u32 }) {
+        .Some(p) => p
+        .None => { assert false; return }
+    }
+    assert hevc.strategy == ExportStrategy.Reencode
+    assert hevc.out_width == 1280u32
+    assert hevc.out_height == 720u32
+    assert hevc.out_fps == 30u32
+
+    clips[0u64].volume_pct = 50u32
+    let vol_fx = match plan_export(clips, ExportRequest { out_path: "out.mp4", codec_hevc: false, target_height: 0u32, target_fps: 0u32, bitrate_mbps: 30u32 }) {
+        .Some(p) => p
+        .None => { assert false; return }
+    }
+    assert vol_fx.strategy == ExportStrategy.Reencode
+
+    provide { std.Log.Sim } {
+        log_editor_event("editor_core: export plan ready")
+        assert std.sim.Log.len() == 1u64
+    }
+}

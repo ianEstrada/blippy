@@ -1,0 +1,473 @@
+namespace blippy_editor_core
+
+// Pure timeline editing engine: split, trim, reorder, ripple delete, snap, zoom,
+// and bounded undo/redo history (never leaks memory).
+
+pub const MAX_UNDO_STEPS: u64 = 48u64
+pub const MIN_CLIP_DUR_MS: u64 = 100u64
+pub const MIN_ZOOM_PX_PER_SEC: f32 = 8.0
+pub const MAX_ZOOM_PX_PER_SEC: f32 = 400.0
+
+pub struct TimelineState {
+    pub clips: Vec<EditClip>
+    pub next_id: u64
+    pub selected_id: u64
+    pub playhead_ms: u64
+    pub zoom_px_per_sec: f32
+    pub scroll_ms: u64
+    pub undo_stack: Vec<Vec<EditClip>>
+    pub redo_stack: Vec<Vec<EditClip>>
+    pub markers: Vec<u64>
+    pub track_v_visible: bool = true
+    pub track_a_visible: bool = true
+}
+
+pub fn new_timeline() -> TimelineState {
+    TimelineState {
+        clips: Vec.new()
+        next_id: 1u64
+        selected_id: 0u64
+        playhead_ms: 0u64
+        zoom_px_per_sec: 48.0
+        scroll_ms: 0u64
+        undo_stack: Vec.new()
+        redo_stack: Vec.new()
+        markers: Vec.new()
+        track_v_visible: true
+        track_a_visible: true
+    }
+}
+
+priv fn push_undo(mut tl: TimelineState) {
+    tl.undo_stack.push(clone_clips(tl.clips))
+    if tl.undo_stack.len() > MAX_UNDO_STEPS {
+        try {
+            let _ = tl.undo_stack.remove(0u64)?
+        } catch {
+            std.NotFound { .. } => {}
+        }
+    }
+    tl.redo_stack.clear()
+}
+
+pub fn clamp_playhead(mut tl: TimelineState) {
+    let tot = timeline_total_ms(tl.clips)
+    if tl.playhead_ms > tot { tl.playhead_ms = tot }
+}
+
+pub fn tl_append_clip(
+    mut tl: TimelineState, path: str, title: str, dur_ms: u64,
+    w: u32, h: u32, fps: u32, codec_hevc: bool
+) -> u64 {
+    push_undo(mut tl)
+    let id = tl.next_id
+    tl.next_id += 1u64
+    tl.clips.push(make_clip(id, path, title, dur_ms, w, h, fps, codec_hevc))
+    tl.selected_id = id
+    id
+}
+
+pub fn tl_split_at(mut tl: TimelineState, t_ms: u64) -> bool {
+    let (idx, src_t) = match playhead_to_source(tl.clips, t_ms) {
+        .Some(p) => p
+        .None => return false
+    }
+    let c = clone_clip(tl.clips[idx])
+    if src_t <= c.in_ms + MIN_CLIP_DUR_MS || src_t + MIN_CLIP_DUR_MS >= c.out_ms {
+        return false
+    }
+    push_undo(mut tl)
+    let right_id = tl.next_id
+    tl.next_id += 1u64
+    let right = clone_clip(c)
+    right.id = right_id
+    right.in_ms = src_t
+    right.crossfade_ms = 0u32
+    tl.clips[idx].out_ms = src_t
+    try {
+        tl.clips.insert(idx + 1u64, move right)?
+    } catch {
+        std.NotFound { .. } => return false
+    }
+    tl.selected_id = right_id
+    true
+}
+
+pub fn tl_trim_clip(mut tl: TimelineState, id: u64, new_in_ms: u64, new_out_ms: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let src_dur = tl.clips[idx].source_dur_ms
+    let c_in = if new_in_ms > src_dur { src_dur } else { new_in_ms }
+    let c_out = if new_out_ms > src_dur { src_dur } else { new_out_ms }
+    if c_out < c_in + MIN_CLIP_DUR_MS {
+        return false
+    }
+    if c_in == tl.clips[idx].in_ms && c_out == tl.clips[idx].out_ms {
+        return false
+    }
+    push_undo(mut tl)
+    tl.clips[idx].in_ms = c_in
+    tl.clips[idx].out_ms = c_out
+    clamp_playhead(mut tl)
+    true
+}
+
+pub fn tl_delete_clip(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    try {
+        let _ = tl.clips.remove(idx)?
+    } catch {
+        std.NotFound { .. } => return false
+    }
+    if tl.selected_id == id {
+        tl.selected_id = if tl.clips.len() == 0u64 {
+            0u64
+        } else if idx < tl.clips.len() {
+            tl.clips[idx].id
+        } else {
+            tl.clips[tl.clips.len() - 1u64].id
+        }
+    }
+    clamp_playhead(mut tl)
+    true
+}
+
+pub fn tl_move_clip(mut tl: TimelineState, id: u64, new_idx: u64) -> bool {
+    let old_idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    if tl.clips.len() <= 1u64 { return false }
+    let dst = if new_idx >= tl.clips.len() { tl.clips.len() - 1u64 } else { new_idx }
+    if dst == old_idx { return false }
+    push_undo(mut tl)
+    try {
+        let item = tl.clips.remove(old_idx)?
+        if dst >= tl.clips.len() {
+            tl.clips.push(move item)
+        } else {
+            tl.clips.insert(dst, move item)?
+        }
+        true
+    } catch {
+        std.NotFound { .. } => false
+    }
+}
+
+pub fn tl_set_clip_volume(mut tl: TimelineState, id: u64, pct: u32) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let v = clamp_volume_pct(pct)
+    if tl.clips[idx].volume_pct == v { return false }
+    push_undo(mut tl)
+    tl.clips[idx].volume_pct = v
+    true
+}
+
+pub fn tl_toggle_clip_mute(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    tl.clips[idx].muted = !tl.clips[idx].muted
+    true
+}
+
+pub fn tl_set_clip_speed(mut tl: TimelineState, id: u64, speed_pct: u32) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let sp = clamp_speed_pct(speed_pct)
+    if tl.clips[idx].speed_pct == sp { return false }
+    push_undo(mut tl)
+    tl.clips[idx].speed_pct = sp
+    clamp_playhead(mut tl)
+    true
+}
+
+pub fn tl_duplicate_clip(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    let copy = clone_clip(tl.clips[idx])
+    let nid = tl.next_id
+    tl.next_id += 1u64
+    copy.id = nid
+    try {
+        tl.clips.insert(idx + 1u64, move copy)?
+    } catch {
+        std.NotFound { .. } => return false
+    }
+    tl.selected_id = nid
+    true
+}
+
+pub fn tl_freeze_at(mut tl: TimelineState, t_ms: u64) -> bool {
+    let (idx, src_t) = match playhead_to_source(tl.clips, t_ms) {
+        .Some(p) => p
+        .None => return false
+    }
+    push_undo(mut tl)
+    let base = clone_clip(tl.clips[idx])
+    let nid = tl.next_id
+    tl.next_id += 1u64
+    base.id = nid
+    base.in_ms = src_t
+    base.out_ms = src_t + 2000u64
+    base.speed_pct = 100u32
+    base.muted = true
+    base.is_still = true
+    base.crossfade_ms = 0u32
+    try {
+        tl.clips.insert(idx + 1u64, move base)?
+    } catch {
+        std.NotFound { .. } => return false
+    }
+    tl.selected_id = nid
+    true
+}
+
+pub fn tl_rotate_clip(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    tl.clips[idx].turns = (tl.clips[idx].turns + 1u32) % 4u32
+    true
+}
+
+pub fn tl_flip_clip(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    tl.clips[idx].flip_x = !tl.clips[idx].flip_x
+    true
+}
+
+pub fn tl_set_crop(mut tl: TimelineState, id: u64, cx: f32, cy: f32, cw: f32, ch: f32) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let x = if cx < 0.0 { 0.0 } else if cx > 0.85 { 0.85 } else { cx }
+    let y = if cy < 0.0 { 0.0 } else if cy > 0.85 { 0.85 } else { cy }
+    let w = if cw < 0.15 { 0.15 } else if x + cw > 1.0 { 1.0 - x } else { cw }
+    let h = if ch < 0.15 { 0.15 } else if y + ch > 1.0 { 1.0 - y } else { ch }
+    push_undo(mut tl)
+    tl.clips[idx].crop_x = x
+    tl.clips[idx].crop_y = y
+    tl.clips[idx].crop_w = w
+    tl.clips[idx].crop_h = h
+    true
+}
+
+pub fn tl_set_sizing(mut tl: TimelineState, id: u64, sizing: u32) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let s = if sizing > 2u32 { 0u32 } else { sizing }
+    if tl.clips[idx].sizing == s { return false }
+    push_undo(mut tl)
+    tl.clips[idx].sizing = s
+    true
+}
+
+pub fn tl_reset_frame(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    tl.clips[idx].turns = 0u32
+    tl.clips[idx].flip_x = false
+    tl.clips[idx].crop_x = 0.0
+    tl.clips[idx].crop_y = 0.0
+    tl.clips[idx].crop_w = 1.0
+    tl.clips[idx].crop_h = 1.0
+    tl.clips[idx].sizing = 0u32
+    true
+}
+
+pub fn tl_toggle_crossfade(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    tl.clips[idx].crossfade_ms = if tl.clips[idx].crossfade_ms > 0u32 { 0u32 } else { 400u32 }
+    true
+}
+
+pub fn tl_toggle_link(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    tl.clips[idx].linked = !tl.clips[idx].linked
+    true
+}
+
+pub fn tl_toggle_marker(mut tl: TimelineState, t_ms: u64) {
+    let i: u64 = 0u64
+    while i < tl.markers.len() {
+        let d = if tl.markers[i] > t_ms { tl.markers[i] - t_ms } else { t_ms - tl.markers[i] }
+        if d <= 200u64 {
+            try {
+                let _ = tl.markers.remove(i)?
+            } catch {
+                std.NotFound { .. } => {}
+            }
+            return
+        }
+        i += 1u64
+    }
+    tl.markers.push(t_ms)
+}
+
+pub fn tl_clear(mut tl: TimelineState) {
+    if tl.clips.len() > 0u64 {
+        push_undo(mut tl)
+    }
+    tl.clips.clear()
+    tl.markers.clear()
+    tl.selected_id = 0u64
+    tl.playhead_ms = 0u64
+}
+
+pub fn tl_undo(mut tl: TimelineState) -> bool {
+    if tl.undo_stack.len() == 0u64 { return false }
+    try {
+        let snap = tl.undo_stack.pop()?
+        tl.redo_stack.push(clone_clips(tl.clips))
+        tl.clips = move snap
+        match find_clip_index(tl.clips, tl.selected_id) {
+            .Some(_) => {}
+            .None => {
+                tl.selected_id = if tl.clips.len() > 0u64 { tl.clips[0u64].id } else { 0u64 }
+            }
+        }
+        clamp_playhead(mut tl)
+        true
+    } catch {
+        std.NotFound { .. } => false
+    }
+}
+
+pub fn tl_redo(mut tl: TimelineState) -> bool {
+    if tl.redo_stack.len() == 0u64 { return false }
+    try {
+        let snap = tl.redo_stack.pop()?
+        tl.undo_stack.push(clone_clips(tl.clips))
+        tl.clips = move snap
+        match find_clip_index(tl.clips, tl.selected_id) {
+            .Some(_) => {}
+            .None => {
+                tl.selected_id = if tl.clips.len() > 0u64 { tl.clips[0u64].id } else { 0u64 }
+            }
+        }
+        clamp_playhead(mut tl)
+        true
+    } catch {
+        std.NotFound { .. } => false
+    }
+}
+
+pub fn tl_set_zoom(mut tl: TimelineState, px_per_sec: f32) {
+    tl.zoom_px_per_sec = if px_per_sec < MIN_ZOOM_PX_PER_SEC {
+        MIN_ZOOM_PX_PER_SEC
+    } else if px_per_sec > MAX_ZOOM_PX_PER_SEC {
+        MAX_ZOOM_PX_PER_SEC
+    } else {
+        px_per_sec
+    }
+}
+
+// Snaps `t_ms` to the nearest clip boundary (or 0) if within `threshold_ms`.
+pub fn tl_snap_time(clips: [EditClip], t_ms: u64, threshold_ms: u64) -> u64 {
+    let best = t_ms
+    let best_d = threshold_ms + 1u64
+    if t_ms <= threshold_ms {
+        best = 0u64
+        best_d = t_ms
+    }
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < clips.len() {
+        acc += clip_trim_dur_ms(clips[i])
+        let d = if t_ms > acc { t_ms - acc } else { acc - t_ms }
+        if d <= threshold_ms && d < best_d {
+            best = acc
+            best_d = d
+        }
+        i += 1u64
+    }
+    best
+}
+
+pub fn log_editor_event(msg: str) needs { std.Log } {
+    std.Log.info(msg)
+}
+
+test "timeline split, trim, reorder, delete, snap, and undo/redo" {
+    let tl = new_timeline()
+    let id1 = tl_append_clip(mut tl, "a.mp4", "Clutch 1", 10000u64, 1920u32, 1080u32, 60u32, false)
+    assert id1 == 1u64
+    assert timeline_total_ms(tl.clips) == 10000u64
+
+    assert tl_split_at(mut tl, 4000u64)
+    assert tl.clips.len() == 2u64
+    assert clip_trim_dur_ms(tl.clips[0u64]) == 4000u64
+    assert clip_trim_dur_ms(tl.clips[1u64]) == 6000u64
+
+    // Reject degenerate split within MIN_CLIP_DUR_MS of boundary
+    assert !tl_split_at(mut tl, 50u64)
+
+    // Reorder second clip first
+    let id2 = tl.clips[1u64].id
+    assert tl_move_clip(mut tl, id2, 0u64)
+    assert tl.clips[0u64].id == id2
+    assert tl_snap_time(tl.clips, 5920u64, 120u64) == 6000u64
+
+    // Speed 2x halves duration
+    assert tl_set_clip_speed(mut tl, id2, 200u32)
+    assert timeline_total_ms(tl.clips) == 7000u64
+
+    // Undo restores speed, reorder, split
+    assert tl_undo(mut tl)
+    assert timeline_total_ms(tl.clips) == 10000u64
+    assert tl_undo(mut tl)
+    assert tl.clips[0u64].id == id1
+    assert tl_redo(mut tl)
+    assert tl.clips[0u64].id == id2
+
+    // Trim & delete
+    assert tl_trim_clip(mut tl, id1, 1000u64, 3000u64)
+    assert clip_trim_dur_ms(tl.clips[1u64]) == 2000u64
+    assert tl_delete_clip(mut tl, id1)
+    assert tl.clips.len() == 1u64
+
+    // Undo ring stays bounded
+    let i: u64 = 0u64
+    while i < 70u64 {
+        let _ = tl_toggle_clip_mute(mut tl, id2)
+        i += 1u64
+    }
+    assert tl.undo_stack.len() == MAX_UNDO_STEPS
+}

@@ -32,6 +32,7 @@ priv const ESDS_SIZE: u64 = 39
 priv const MP4A_FIXED: u64 = 36
 priv const AVC1_FIXED: u64 = 86
 priv const AVCC_FIXED: u64 = 19
+priv const HVCC_FIXED: u64 = 46 // 8 box hdr + 23 rec hdr + 3 * (1+2+2) param array hdrs
 priv const STSD_HEADER: u64 = 16
 priv const AUDIO_STTS_SIZE: u64 = 24
 priv const AAC_SAMPLES_PER_FRAME: u64 = 1024
@@ -49,10 +50,14 @@ priv struct Writer {
 
 priv struct Layout {
     pub has_audio: bool
+    pub is_hevc: bool
+    pub vps_start: u64
+    pub vps_len: u64
     pub sps_start: u64
     pub sps_len: u64
     pub pps_start: u64
     pub pps_len: u64
+    pub v_stsd_size: u64
     pub v_count: u64
     pub a_count: u64
     pub v_total_bytes: u64
@@ -90,10 +95,14 @@ priv struct Layout {
 priv fn empty_layout(err: i64) -> Layout {
     Layout {
         has_audio: false
+        is_hevc: false
+        vps_start: 0
+        vps_len: 0
         sps_start: 0
         sps_len: 0
         pps_start: 0
         pps_len: 0
+        v_stsd_size: 0
         v_count: 0
         a_count: 0
         v_total_bytes: 0
@@ -632,10 +641,14 @@ priv fn compute_layout(
 
     Layout {
         has_audio: has_audio
+        is_hevc: false
+        vps_start: 0
+        vps_len: 0
         sps_start: sps_span.start
         sps_len: sps_span.len
         pps_start: pps_span.start
         pps_len: pps_span.len
+        v_stsd_size: v_stsd_size
         v_count: v_count
         a_count: a_count
         v_total_bytes: v_total_bytes
@@ -1016,6 +1029,106 @@ priv fn write_video_stsd(
     put_slice_range(mut w, mut out, pps, l.pps_start, l.pps_len)
 }
 
+// Extracts the 12-byte HEVC profile_tier_level prefix from raw SPS NAL (unescaping 00 00 03).
+priv fn write_hevc_ptl(mut w: Writer, mut out: [u8], sps: [u8], sps_start: u64, sps_len: u64) {
+    let rbsp_end = sps_start + sps_len
+    let idx = sps_start + 2 // skip 2-byte NAL header
+    let zeros: u32 = 0
+    let skipped_prefix = false
+    let written: u32 = 0
+    while idx < rbsp_end && written < 12 {
+        let b = sps[idx]
+        idx += 1
+        if zeros >= 2 && b == 3 {
+            zeros = 0
+            continue
+        }
+        if b == 0 {
+            zeros += 1
+        } else {
+            zeros = 0
+        }
+        if !skipped_prefix {
+            // Skip vps_id(4) | max_sub_layers_minus1(3) | temporal_id_nesting_flag(1)
+            skipped_prefix = true
+            continue
+        }
+        put_u8(mut w, mut out, b)
+        written += 1
+    }
+    while written < 12 {
+        put_u8(mut w, mut out, 0)
+        written += 1
+    }
+}
+
+priv fn write_hevc_ps_array(
+    mut w: Writer,
+    mut out: [u8],
+    nal_type: u8,
+    ps: [u8],
+    ps_start: u64,
+    ps_len: u64
+) {
+    put_u8(mut w, mut out, 0xA0 | (nal_type & 0x3F)) // array_completeness=1 | nal_unit_type
+    put_u16_be(mut w, mut out, 1)                    // numNalus = 1
+    put_u16_be(mut w, mut out, ps_len.to_u16())
+    put_slice_range(mut w, mut out, ps, ps_start, ps_len)
+}
+
+priv fn write_video_stsd_hevc(
+    mut w: Writer,
+    mut out: [u8],
+    width: u32,
+    height: u32,
+    vps: [u8],
+    sps: [u8],
+    pps: [u8],
+    l: Layout
+) {
+    let hvcc_size = HVCC_FIXED + l.vps_len + l.sps_len + l.pps_len
+    let hvc1_size = AVC1_FIXED + hvcc_size
+    let stsd_size = STSD_HEADER + hvc1_size
+
+    put_u32_be(mut w, mut out, stsd_size.to_u32())
+    put_fourcc(mut w, mut out, 's', 't', 's', 'd')
+    put_u32_be(mut w, mut out, 0) // version/flags
+    put_u32_be(mut w, mut out, 1) // entry_count
+
+    // hvc1 sample entry (same fixed 86-byte visual sample entry layout as avc1)
+    put_u32_be(mut w, mut out, hvc1_size.to_u32())
+    put_fourcc(mut w, mut out, 'h', 'v', 'c', '1')
+    put_zeros(mut w, mut out, 6)  // reserved
+    put_u16_be(mut w, mut out, 1) // data_reference_index
+    put_zeros(mut w, mut out, 16) // pre_defined + reserved
+    put_u16_be(mut w, mut out, width.to_u16())
+    put_u16_be(mut w, mut out, height.to_u16())
+    put_u32_be(mut w, mut out, 0x0048_0000) // horizresolution 72 dpi
+    put_u32_be(mut w, mut out, 0x0048_0000) // vertresolution 72 dpi
+    put_u32_be(mut w, mut out, 0)           // reserved
+    put_u16_be(mut w, mut out, 1)           // frame_count
+    put_zeros(mut w, mut out, 32)           // compressorname
+    put_u16_be(mut w, mut out, 0x0018)      // depth = 24
+    put_u16_be(mut w, mut out, 0xFFFF)      // pre_defined = -1
+
+    // hvcC (HEVCDecoderConfigurationRecord, ISO/IEC 14496-15 §8.3.3.1.2)
+    put_u32_be(mut w, mut out, hvcc_size.to_u32())
+    put_fourcc(mut w, mut out, 'h', 'v', 'c', 'C')
+    put_u8(mut w, mut out, 1) // configurationVersion
+    write_hevc_ptl(mut w, mut out, sps, l.sps_start, l.sps_len) // 12 bytes
+    put_u16_be(mut w, mut out, 0xF000) // min_spatial_segmentation_idc = 0
+    put_u8(mut w, mut out, 0xFC)       // parallelismType = 0
+    put_u8(mut w, mut out, 0xFD)       // chromaFormat = 1 (4:2:0)
+    put_u8(mut w, mut out, 0xF8)       // bitDepthLumaMinus8 = 0 (8-bit)
+    put_u8(mut w, mut out, 0xF8)       // bitDepthChromaMinus8 = 0 (8-bit)
+    put_u16_be(mut w, mut out, 0)      // avgFrameRate = 0
+    put_u8(mut w, mut out, 0x0F)       // numTemporalLayers=1, temporalIdNested=1, lengthSizeMinusOne=3 (4B)
+    put_u8(mut w, mut out, 3)          // numOfArrays = 3 (VPS, SPS, PPS)
+    write_hevc_ps_array(mut w, mut out, 32, vps, l.vps_start, l.vps_len)
+    write_hevc_ps_array(mut w, mut out, 33, sps, l.sps_start, l.sps_len)
+    write_hevc_ps_array(mut w, mut out, 34, pps, l.pps_start, l.pps_len)
+}
+
 priv fn write_audio_stsd(mut w: Writer, mut out: [u8], sample_rate: u32, channels: u16, l: Layout) {
     let mp4a_size = MP4A_FIXED + ESDS_SIZE
     let stsd_size = STSD_HEADER + mp4a_size
@@ -1305,6 +1418,26 @@ priv fn write_moov(
     channels: u16,
     l: Layout
 ) {
+    let empty_vps: [u8; 0] = []
+    write_moov_ex(mut w, mut out, width, height, empty_vps, sps, pps, v_pts_100ns, v_flags, last_dur_100ns, a_lengths, sample_rate, channels, l)
+}
+
+priv fn write_moov_ex(
+    mut w: Writer,
+    mut out: [u8],
+    width: u32,
+    height: u32,
+    vps: [u8],
+    sps: [u8],
+    pps: [u8],
+    v_pts_100ns: [i64],
+    v_flags: [u8],
+    last_dur_100ns: i64,
+    a_lengths: [u64],
+    sample_rate: u32,
+    channels: u16,
+    l: Layout
+) {
     // 3. moov
     put_u32_be(mut w, mut out, l.moov_size.to_u32())
     put_fourcc(mut w, mut out, 'm', 'o', 'o', 'v')
@@ -1336,7 +1469,11 @@ priv fn write_moov(
     // video stbl
     put_u32_be(mut w, mut out, l.v_stbl_size.to_u32())
     put_fourcc(mut w, mut out, 's', 't', 'b', 'l')
-    write_video_stsd(mut w, mut out, width, height, sps, pps, l)
+    if l.is_hevc {
+        write_video_stsd_hevc(mut w, mut out, width, height, vps, sps, pps, l)
+    } else {
+        write_video_stsd(mut w, mut out, width, height, sps, pps, l)
+    }
     write_video_stts(mut w, mut out, v_pts_100ns, last_dur_100ns, l)
     write_video_stss(mut w, mut out, v_flags, l)
     write_stsc_single(mut w, mut out, l.v_count.to_u32())
@@ -1471,6 +1608,95 @@ pub fn mp4_stream_parts(
     }
     let mw = Writer { pos: 0 }
     write_moov(mut mw, mut mslice, width, height, sps, pps, v_pts_100ns, v_flags, last_dur_100ns, a_lengths, sample_rate, channels, l)
+    (l.total_size.to_i64(), move prefix, move moov)
+}
+
+/// HEVC (`hvc1` + `hvcC`) variant of `mp4_stream_parts` for zero-duplication streaming MP4 writes.
+pub fn mp4_stream_parts_hevc(
+    width: u32,
+    height: u32,
+    vps: [u8],
+    sps: [u8],
+    pps: [u8],
+    v_data: [u8],
+    v_offsets: [u64],
+    v_lengths: [u64],
+    v_pts_100ns: [i64],
+    v_flags: [u8],
+    last_dur_100ns: i64,
+    a_data: [u8],
+    a_offsets: [u64],
+    a_lengths: [u64],
+    sample_rate: u32,
+    channels: u16
+) -> (i64, Vec<u8>, Vec<u8>) {
+    let vps_span = strip_param_set(vps)
+    let sps_span = strip_param_set(sps)
+    let pps_span = strip_param_set(pps)
+    if vps_span.len < 4 || sps_span.len < 15 || pps_span.len < 1 {
+        return (ERR_NO_SPS_PPS, Vec.new(), Vec.new())
+    }
+    if vps_span.len > 65535 || sps_span.len > 65535 || pps_span.len > 65535 {
+        return (ERR_INVALID, Vec.new(), Vec.new())
+    }
+    let l = compute_layout(
+        width, height, sps, pps,
+        v_data, v_offsets, v_lengths, v_pts_100ns, v_flags, last_dur_100ns,
+        a_data, a_offsets, a_lengths, sample_rate, channels
+    )
+    if l.error < 0 {
+        return (l.error, Vec.new(), Vec.new())
+    }
+    let avc_stsd_size = STSD_HEADER + AVC1_FIXED + AVCC_FIXED + l.sps_len + l.pps_len
+    let hevc_stsd_size = STSD_HEADER + AVC1_FIXED + HVCC_FIXED + vps_span.len + l.sps_len + l.pps_len
+    let stsd_delta = hevc_stsd_size - avc_stsd_size
+    l.is_hevc = true
+    l.vps_start = vps_span.start
+    l.vps_len = vps_span.len
+    l.v_stsd_size = hevc_stsd_size
+    l.v_stbl_size += stsd_delta
+    l.v_trak_size += stsd_delta
+    l.moov_size += stsd_delta
+    l.total_size += stsd_delta
+    if l.moov_size > U32_MAX || l.v_trak_size > U32_MAX {
+        return (ERR_OVERFLOW, Vec.new(), Vec.new())
+    }
+
+    let prefix_len = FTYP_SIZE + l.mdat_header_size
+    let prefix = Vec.filled<u8>(prefix_len, 0)
+    let pw = Writer { pos: 0 }
+    let pslice = prefix.items.slice_mut(0, prefix_len)
+    write_ftyp(mut pw, mut pslice)
+    if l.mdat_header_size == 16 {
+        put_u32_be(mut pw, mut pslice, 1)
+        put_fourcc(mut pw, mut pslice, 'm', 'd', 'a', 't')
+        put_u64_be(mut pw, mut pslice, l.mdat_size)
+    } else {
+        put_u32_be(mut pw, mut pslice, l.mdat_size.to_u32())
+        put_fourcc(mut pw, mut pslice, 'm', 'd', 'a', 't')
+    }
+
+    let moov = Vec.filled<u8>(l.moov_size, 0)
+    let mslice = moov.items.slice_mut(0, l.moov_size)
+    let v_stsz_table_pos = (8 + l.mvhd_size + 8 + l.v_tkhd_size + 8 + l.v_mdhd_size + HDLR_SIZE + 8 + VMHD_SIZE + DINF_SIZE + 8 + hevc_stsd_size + (16 + l.stts_runs * 8) + (if l.kf_count > 0 { 16 + l.kf_count * 4 } else { 0 }) + STSC_SIZE) + 20
+    let i: u64 = 0
+    while i < l.v_count {
+        let off = v_offsets[i]
+        let len = v_lengths[i]
+        let sample_sz = annexb_avcc_len(v_data, off, off + len)
+        if sample_sz < 0 {
+            return (sample_sz, Vec.new(), Vec.new())
+        }
+        let s32 = sample_sz.to_u32()
+        let entry_pos = v_stsz_table_pos + i * 4
+        mslice[entry_pos] = ((s32 >> 24) & 0xFF).to_u8()
+        mslice[entry_pos + 1] = ((s32 >> 16) & 0xFF).to_u8()
+        mslice[entry_pos + 2] = ((s32 >> 8) & 0xFF).to_u8()
+        mslice[entry_pos + 3] = (s32 & 0xFF).to_u8()
+        i += 1
+    }
+    let mw = Writer { pos: 0 }
+    write_moov_ex(mut mw, mut mslice, width, height, vps, sps, pps, v_pts_100ns, v_flags, last_dur_100ns, a_lengths, sample_rate, channels, l)
     (l.total_size.to_i64(), move prefix, move moov)
 }
 

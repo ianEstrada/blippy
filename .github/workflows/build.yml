@@ -47,9 +47,6 @@ jobs:
       - name: Clippy con devtools
         run: cargo clippy --locked --features devtools -- -D warnings
 
-      - name: Check blippy-blood UI shell
-        run: cargo check --locked --manifest-path blippy-blood/ui_shell/Cargo.toml
-
   # Publicar a mano (Actions → Build → Run workflow): el exe final, una sola vez.
   release:
     if: github.event_name == 'workflow_dispatch'

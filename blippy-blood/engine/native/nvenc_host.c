@@ -59,6 +59,16 @@ static const GUID kNvEncH264ProfileHighGuid = {
     0xe7cbc309, 0x4f7a, 0x4b89, { 0xaf, 0x2a, 0xd5, 0x37, 0xc9, 0x2b, 0xe3, 0x10 }
 };
 
+/* {790CDC88-4522-4D7B-9425-BDA9975F7603} */
+static const GUID kNvEncCodecHevcGuid = {
+    0x790cdc88, 0x4522, 0x4d7b, { 0x94, 0x25, 0xbd, 0xa9, 0x97, 0x5f, 0x76, 0x03 }
+};
+
+/* {B514C39A-B55B-40FA-878F-F1253B4DFDEC} */
+static const GUID kNvEncHevcProfileMainGuid = {
+    0xb514c39a, 0xb55b, 0x40fa, { 0x87, 0x8f, 0xf1, 0x25, 0x3b, 0x4d, 0xfd, 0xec }
+};
+
 /* {36850110-3A07-441F-94D5-3670631F91F6} */
 static const GUID kNvEncPresetP3Guid = {
     0x36850110, 0x3a07, 0x441f, { 0x94, 0xd5, 0x36, 0x70, 0x63, 0x1f, 0x91, 0xf6 }
@@ -222,8 +232,53 @@ typedef struct {
     void    *reserved2[64];
 } NvEncConfigH264;
 
+typedef struct {
+    uint32_t level;
+    uint32_t tier;
+    uint32_t minCUSize;
+    uint32_t maxCUSize;
+    uint32_t useConstrainedIntraPred           : 1;
+    uint32_t disableDeblockAcrossSliceBoundary : 1;
+    uint32_t outputBufferingPeriodSEI          : 1;
+    uint32_t outputPictureTimingSEI            : 1;
+    uint32_t outputAUD                         : 1;
+    uint32_t enableLTR                         : 1;
+    uint32_t disableSPSPPS                     : 1;
+    uint32_t repeatSPSPPS                      : 1;
+    uint32_t enableIntraRefresh                : 1;
+    uint32_t chromaFormatIDC                   : 2;
+    uint32_t pixelBitDepthMinus8               : 3;
+    uint32_t enableFillerDataInsertion         : 1;
+    uint32_t enableConstrainedEncoding         : 1;
+    uint32_t enableAlphaLayerEncoding          : 1;
+    uint32_t singleSliceIntraRefresh           : 1;
+    uint32_t outputRecoveryPointSEI            : 1;
+    uint32_t outputTimeCodeSEI                 : 1;
+    uint32_t reservedBitFields                 : 12;
+    uint32_t idrPeriod;
+    uint32_t intraRefreshPeriod;
+    uint32_t intraRefreshCnt;
+    uint32_t maxNumRefFramesInDPB;
+    uint32_t ltrNumFrames;
+    uint32_t vpsId;
+    uint32_t spsId;
+    uint32_t ppsId;
+    uint32_t sliceMode;
+    uint32_t sliceModeData;
+    uint32_t maxTemporalLayersMinus1;
+    NvEncConfigH264VuiParameters hevcVUIParameters;
+    uint32_t ltrTrustMode;
+    uint32_t useBFramesAsRef;
+    uint32_t numRefL0;
+    uint32_t numRefL1;
+    uint32_t tfLevel;
+    uint32_t reserved1[214];
+    void    *reserved2[64];
+} NvEncConfigHevc;
+
 typedef union {
     NvEncConfigH264 h264Config;
+    NvEncConfigHevc hevcConfig;
     uint32_t        reserved[320];
     uint64_t        align_;
 } NvEncCodecConfig;
@@ -663,6 +718,11 @@ static int nvenc_find_or_register(NvencSession *s, void *d3d11_tex,
 
 int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t fps,
                  uint32_t bitrate_bps, int use_bgra, NvencSession **out) {
+    return nvenc_create_ex(d3d11_device, width, height, fps, bitrate_bps, use_bgra, 0, out);
+}
+
+int nvenc_create_ex(void *d3d11_device, uint32_t width, uint32_t height, uint32_t fps,
+                    uint32_t bitrate_bps, int use_bgra, int codec_hevc, NvencSession **out) {
     if (out != NULL) {
         *out = NULL;
     }
@@ -759,9 +819,12 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     preset_cfg.version = NV_ENC_PRESET_CONFIG_VER;
     preset_cfg.presetCfg.version = NV_ENC_CONFIG_VER;
 
+    const GUID *codec_guid = codec_hevc ? &kNvEncCodecHevcGuid : &kNvEncCodecH264Guid;
+    const GUID *profile_guid = codec_hevc ? &kNvEncHevcProfileMainGuid : &kNvEncH264ProfileHighGuid;
+
     st = s->fn.nvEncGetEncodePresetConfigEx(
         s->encoder,
-        kNvEncCodecH264Guid,
+        *codec_guid,
         kNvEncPresetP3Guid,
         NV_ENC_TUNING_INFO_LOW_LATENCY,
         &preset_cfg);
@@ -772,7 +835,7 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
 
     NvEncConfig cfg = preset_cfg.presetCfg;
     cfg.version = NV_ENC_CONFIG_VER;
-    cfg.profileGUID = kNvEncH264ProfileHighGuid;
+    cfg.profileGUID = *profile_guid;
     /* 2 s GOP halves heavy IDR keyframes in intense motion with no quality loss. */
     cfg.gopLength = fps * 2;
     cfg.frameIntervalP = 1; /* 0 B-frames: instant encode, zero reorder delay. */
@@ -791,12 +854,22 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     cfg.rcParams.vbvBufferSize = vbv_size;
     cfg.rcParams.vbvInitialDelay = vbv_size;
 
-    cfg.encodeCodecConfig.h264Config.maxNumRefFrames = 1;
-    cfg.encodeCodecConfig.h264Config.repeatSPSPPS = 1;
-    cfg.encodeCodecConfig.h264Config.idrPeriod = fps * 2;
+    NvEncConfigH264VuiParameters *vui = NULL;
+    if (codec_hevc) {
+        cfg.encodeCodecConfig.hevcConfig.repeatSPSPPS = 1;
+        cfg.encodeCodecConfig.hevcConfig.idrPeriod = fps * 2;
+        cfg.encodeCodecConfig.hevcConfig.chromaFormatIDC = 1;
+        cfg.encodeCodecConfig.hevcConfig.pixelBitDepthMinus8 = 0;
+        cfg.encodeCodecConfig.hevcConfig.maxNumRefFramesInDPB = 1;
+        vui = &cfg.encodeCodecConfig.hevcConfig.hevcVUIParameters;
+    } else {
+        cfg.encodeCodecConfig.h264Config.maxNumRefFrames = 1;
+        cfg.encodeCodecConfig.h264Config.repeatSPSPPS = 1;
+        cfg.encodeCodecConfig.h264Config.idrPeriod = fps * 2;
+        vui = &cfg.encodeCodecConfig.h264Config.h264VUIParameters;
+    }
 
     /* Signal BT.709 limited-range colour metadata to match nv12_shader.h. */
-    NvEncConfigH264VuiParameters *vui = &cfg.encodeCodecConfig.h264Config.h264VUIParameters;
     vui->videoSignalTypePresentFlag = 1;
     vui->videoFormat = 5;              /* Unspecified */
     vui->videoFullRangeFlag = 0;       /* Limited range */
@@ -808,7 +881,7 @@ int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t f
     NvEncInitializeParams init_params;
     memset(&init_params, 0, sizeof(init_params));
     init_params.version = NV_ENC_INITIALIZE_PARAMS_VER;
-    init_params.encodeGUID = kNvEncCodecH264Guid;
+    init_params.encodeGUID = *codec_guid;
     init_params.presetGUID = kNvEncPresetP3Guid;
     init_params.encodeWidth = width;
     init_params.encodeHeight = height;

@@ -1,6 +1,6 @@
 Package {
     name: "blippy_engine"
-    version: "1.1.0"
+    version: "1.2.0"
     entry: "blippy_engine.main"
     windows: Windows {
         icon: "assets/blippy.ico"
@@ -12,25 +12,27 @@ Package {
     deps: [
         Dep { name: "blippy_core" }
         Dep { name: "blippy_mp4_mux" }
+        Dep { name: "blippy_editor_core" }
+        Dep { name: "blippy_ui_native" }
+        Dep { name: "ui", source: .Git { url: "file:///C:/Users/Lightning/Documents/Blippy/blood", rev: "54076f2d24b41087c990ad2d84f14265674abce6", path: "pkg/ui" }, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Git { url: "file:///C:/Users/Lightning/Documents/Blippy/blood", rev: "54076f2d24b41087c990ad2d84f14265674abce6", path: "pkg/ui/app" }, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Git { url: "file:///C:/Users/Lightning/Documents/Blippy/blood", rev: "54076f2d24b41087c990ad2d84f14265674abce6", path: "pkg/ui/tokens" } }
     ]
     ffi: Ffi {
-        symbols: ["win_*", "nvenc_*", "blippy_ui_*", "bb_*"]
+        symbols: ["win_*", "nvenc_*", "bb_*"]
         windows: Link {
-            c_sources: ["native/win_tray.c", "native/win_dxgi.c", "native/win_wasapi.c", "native/win_mf.c", "native/win_io.c", "native/nvenc_host.c", "native/win_ui_bridge.c"]
+            c_sources: ["native/win_tray.c", "native/win_dxgi.c", "native/win_wasapi.c", "native/win_mf.c", "native/win_io.c", "native/nvenc_host.c", "native/win_ui_bridge.c", "native/blippy_font_data.c", "native/win_editor_mf.c", "native/win_editor_gpu.c"]
             include_dirs: ["native"]
             c_flags: ["-std=c11", "-O3", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
-            lib_dirs: ["vendor/lib"]
             libs: [
-                "blippy_ui", "windows.0.52.0",
                 "d3d11", "dxgi", "dxguid", "ole32", "user32", "gdi32", "shell32", "advapi32",
-                "mfuuid", "mfplat", "mfreadwrite", "opengl32", "msimg32", "winspool",
-                "winmm", "winhttp", "ntdll", "userenv", "ws2_32", "dbghelp", "synchronization"
+                "mfuuid", "mfplat", "mfreadwrite",
+                "winmm", "winhttp", "ntdll", "ws2_32", "synchronization"
             ]
             ld_flags: [
                 "-Wl,/SUBSYSTEM:WINDOWS",
                 "-Wl,/DELAYLOAD:mfplat.dll",
                 "-Wl,/DELAYLOAD:mfreadwrite.dll",
-                "-Wl,/DELAYLOAD:opengl32.dll",
                 "-Wl,/DELAYLOAD:winmm.dll",
                 "-Wl,/DELAYLOAD:winhttp.dll"
             ]

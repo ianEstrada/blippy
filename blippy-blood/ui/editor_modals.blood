@@ -1,0 +1,426 @@
+namespace blippy_ui_native
+
+// 1:1 modals for the Blippy Blood Editor:
+// - Exportar video (Screenshot 3)
+// - Ajustes del editor / Atajos + Cómo se usa (Screenshot 4)
+// - Carpeta nueva (Screenshot 6)
+// - Recortar / Crop controls (accessible from Inspector -> Recortar)
+
+priv fn draw_exp_summary(mut v: ui.View<EditorMsg>, s: EditorUiState) {
+    let l = s.lang_id
+    let tot = blippy_editor_core.timeline_total_ms(s.tl.clips)
+    let c0_w = if s.tl.clips.len() > 0u64 { s.tl.clips[0u64].width } else { 1920u32 }
+    let c0_h = if s.tl.clips.len() > 0u64 { s.tl.clips[0u64].height } else { 1080u32 }
+    let c0_fps = if s.tl.clips.len() > 0u64 && s.tl.clips[0u64].fps > 0u32 { s.tl.clips[0u64].fps } else { 60u32 }
+    let out_h = if s.exp_height == 0u32 { c0_h } else { s.exp_height }
+    let out_w = if out_h == c0_h || c0_h == 0u32 {
+        c0_w
+    } else {
+        let rw = (c0_w.to_u64() * out_h.to_u64()) / c0_h.to_u64()
+        ((rw + 1u64) / 2u64 * 2u64).to_u32()
+    }
+    let out_fps = if s.exp_fps == 0u32 { c0_fps } else { s.exp_fps }
+    let mbps = blippy_editor_core.quality_bitrate_mbps(out_w, out_h, out_fps, s.exp_quality, s.exp_size_mb, tot)
+    let plan = blippy_editor_core.plan_export(
+        s.tl.clips,
+        blippy_editor_core.ExportRequest {
+            out_path: ""
+            codec_hevc: s.exp_hevc
+            target_height: s.exp_height
+            target_fps: s.exp_fps
+            bitrate_mbps: mbps
+        }
+    )
+    let box_st = v.style(ui.Style {
+        bg: .Some(c_bg())
+        border: .Some(c_line())
+        border_w: 1.0
+        radius: 10.0
+        squircle: true
+        pad: ui.Insets.xy(18.0, 14.0)
+    })
+    let title_st = v.style(ui.Style { color: .Some(c_white()), font: f_num(14.5) })
+    let est_st = v.style(ui.Style { color: .Some(c_white()), font: f_num(16.0) })
+    let est_mb = match plan { .Some(p) => p.estimated_mb, .None => 1u32 }
+    let is_orig = s.exp_height == 0u32 && s.exp_fps == 0u32 && s.exp_quality == 0u32 && !s.exp_hevc
+    let codec_txt = if s.exp_hevc { "H.265" } else { "H.264" }
+    let orig_lbl = tr3(l, "igual al original", "same as original", "igual ao original")
+    let head = if is_orig {
+        "${out_w}×${out_h}  ·  ${out_fps} fps  ·  ${orig_lbl}"
+    } else {
+        "${out_w}×${out_h}  ·  ${out_fps} fps  ·  ${mbps} Mbps  ·  MP4 ${codec_txt}"
+    }
+    let dur_txt = blippy_editor_core.fmt_time_short_ms(tot)
+    let how = match plan {
+        .Some(p) => if p.strategy == blippy_editor_core.ExportStrategy.StreamCopy && is_orig {
+            tr3(l, "Duración ${dur_txt} · Se procesa directo con calidad completa y BT.709.", "Duration ${dur_txt} · Direct full-quality BT.709 export.", "Duração ${dur_txt} · Exportação direta BT.709.")
+        } else {
+            tr3(l, "Duración ${dur_txt} · Se renderiza con transformaciones y BT.709.", "Duration ${dur_txt} · Rendered with transforms and BT.709.", "Duração ${dur_txt} · Renderizado com transformações e BT.709.")
+        }
+        .None => tr3(l, "Agregá al menos un clip a la línea de tiempo.", "Add at least one clip to the timeline.", "Adicione ao menos um clipe à linha do tempo.")
+    }
+
+    v.col("ed.exp.sum", ui.Box { w: .Fill, gap: 6.0, style: box_st }) { mut v =>
+        v.row("ed.exp.sr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("ed.exp.sh", head, title_st)
+            v.text("ed.exp.ss", "~${est_mb} MB", est_st)
+        }
+        draw_hint(mut v, "ed.exp.sw", how)
+    }
+}
+
+pub fn draw_export_modal(mut v: ui.View<EditorMsg>, s: EditorUiState) {
+    let l = s.lang_id
+    let scrim_st = v.style(ui.Style { bg: .Some(c_scrim()), overlay: true, blocks_input: true })
+    let modal_st = v.style(ui.Style {
+        bg: .Some(c_card())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 14.0
+        squircle: true
+        pad: ui.Insets.xy(26.0, 22.0)
+    })
+    let h_st = v.style(ui.Style { color: .Some(c_white()), font: f_cap(22.0, -0.2) })
+    let lbl_st = v.style(ui.Style { color: .Some(c_text()), font: f_body(14.5) })
+    let mut_st = v.style(ui.Style { color: .Some(c_muted()), font: f_body(13.5) })
+    let field_st = v.style(ui.Style {
+        bg: .Some(c_bg())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        color: .Some(c_white())
+        font: f_body(14.0)
+    })
+    let c0_h = if s.tl.clips.len() > 0u64 && s.tl.clips[0u64].height > 0u32 { s.tl.clips[0u64].height } else { 1080u32 }
+    let c0_fps = if s.tl.clips.len() > 0u64 && s.tl.clips[0u64].fps > 0u32 { s.tl.clips[0u64].fps } else { 60u32 }
+
+    let res_choice: u64 = if s.exp_height == 720u32 { 1u64 } else { 0u64 }
+    let fps_choice: u64 = if s.exp_fps == 60u32 { 1u64 } else if s.exp_fps == 30u32 { 2u64 } else { 0u64 }
+    let q_choice: u64 = s.exp_quality.to_u64()
+    let mb_choice: u64 = if s.exp_size_mb <= 10u32 { 0u64 } else if s.exp_size_mb <= 25u32 { 1u64 } else if s.exp_size_mb <= 50u32 { 2u64 } else { 3u64 }
+
+    v.col("ed.exp.sc", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }) { mut v =>
+        v.key(.Escape, ui.Mods {}, EditorMsg.CloseExport)
+        v.col("ed.exp.bx", ui.Box { w: .Fixed(760.0), gap: 14.0, style: modal_st }) { mut v =>
+            v.row("ed.exp.hd", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween }) { mut v =>
+                v.col("ed.exp.hl", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("ed.exp.t", tr3(l, "Exportar video", "Export video", "Exportar vídeo"), h_st)
+                    draw_hint(mut v, "ed.exp.sub", tr3(l, "Elegí cómo querés guardar tu video.", "Choose how you want to save your video.", "Escolha como quer salvar seu vídeo."))
+                }
+                v.row("ed.exp.x", ui.Box { w: .Fixed(32.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v =>
+                    v.canvas_static("ed.exp.xi", ui.Size.new(28.0, 28.0), paint_win_close)
+                }
+                v.on_click(EditorMsg.CloseExport)
+            }
+
+            draw_caption(mut v, "ed.exp.ca", tr3(l, "ARCHIVO", "FILE", "ARQUIVO"))
+            v.row("ed.exp.nr", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                v.row("ed.exp.nlw", ui.Box { w: .Fixed(156.0), align: .Center }) { mut v =>
+                    v.text("ed.exp.nl", tr3(l, "Nombre", "Name", "Nome"), lbl_st)
+                }
+                v.field("ed.exp.nm", tr3(l, "Nombre del archivo", "File name", "Nome do arquivo"), s.exp_name, ui.FieldSpec { w: .Fill, h: .Fixed(34.0), style: field_st }, |move txt| EditorMsg.SetExpName(move txt))
+                v.text("ed.exp.ext", ".mp4", mut_st)
+            }
+            v.row("ed.exp.dr", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                v.row("ed.exp.dlw", ui.Box { w: .Fixed(156.0), align: .Center }) { mut v =>
+                    v.text("ed.exp.dl", tr3(l, "Guardar en", "Save to", "Salvar em"), lbl_st)
+                }
+                v.row("ed.exp.dpw", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    v.text("ed.exp.dp", s.exp_dir, mut_st)
+                }
+                draw_btn_secondary(mut v, "ed.exp.chg", tr3(l, "Cambiar", "Change", "Alterar"), false, EditorMsg.PickExpDir)
+            }
+
+            draw_divider(mut v, "ed.exp.div")
+            draw_caption(mut v, "ed.exp.cf", tr3(l, "FORMATO", "FORMAT", "FORMATO"))
+            v.row("ed.exp.rr", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                v.row("ed.exp.rlw", ui.Box { w: .Fixed(156.0), align: .Center }) { mut v =>
+                    v.text("ed.exp.rl", tr3(l, "Resolución", "Resolution", "Resolução"), lbl_st)
+                }
+                draw_seg(mut v, "ed.exp.rs", ["Original · ${c0_h}p", "720p"], res_choice, |i| EditorMsg.PickExpRes(i))
+            }
+            v.row("ed.exp.fr", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                v.row("ed.exp.flw", ui.Box { w: .Fixed(156.0), align: .Center }) { mut v =>
+                    v.text("ed.exp.fl", tr3(l, "Cuadros por segundo", "Frames per second", "Quadros por segundo"), lbl_st)
+                }
+                draw_seg(mut v, "ed.exp.fs", ["Original · ${c0_fps}", "60", "30"], fps_choice, |i| EditorMsg.PickExpFps(i))
+            }
+            v.row("ed.exp.qr", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                v.row("ed.exp.qlw", ui.Box { w: .Fixed(156.0), align: .Center }) { mut v =>
+                    v.text("ed.exp.ql", tr3(l, "Calidad", "Quality", "Qualidade"), lbl_st)
+                }
+                draw_seg(mut v, "ed.exp.qs", [
+                    tr3(l, "Recomendada", "Recommended", "Recomendada"),
+                    tr3(l, "Alta", "High", "Alta"),
+                    tr3(l, "Media", "Medium", "Média"),
+                    tr3(l, "Baja", "Low", "Baixa"),
+                    tr3(l, "Tamaño", "Size", "Tamanho")
+                ], q_choice, |i| EditorMsg.PickExpQuality(i))
+            }
+            if s.exp_quality == 4u32 {
+                v.row("ed.exp.mr", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                    v.row("ed.exp.mlw", ui.Box { w: .Fixed(156.0), align: .Center }) { mut v =>
+                        v.text("ed.exp.ml", tr3(l, "Tamaño máximo", "Maximum size", "Tamanho máximo"), lbl_st)
+                    }
+                    draw_seg(mut v, "ed.exp.ms", ["10 MB", "25 MB", "50 MB", "100 MB"], mb_choice, |i| EditorMsg.PickExpSizeMb(i))
+                }
+            }
+            v.row("ed.exp.cr", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                v.row("ed.exp.clw", ui.Box { w: .Fixed(156.0), align: .Center }) { mut v =>
+                    v.text("ed.exp.cl", tr3(l, "Códec", "Codec", "Codec"), lbl_st)
+                }
+                draw_seg(mut v, "ed.exp.cs", ["H.264", "H.265 (HEVC)"], if s.exp_hevc { 1u64 } else { 0u64 }, |i| EditorMsg.PickExpCodec(i))
+            }
+
+            draw_exp_summary(mut v, s)
+
+            if s.exporting {
+                let p_bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2A2A2Au32, 1.0)), corners: .Capsule, clip_children: true })
+                let p_fl = v.style(ui.Style { bg: .Some(c_crimson()), corners: .Capsule })
+                let pw = 660.0 * (s.exp_pct.to_f32() / 100.0)
+                v.row("ed.exp.pr", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                    v.row("ed.exp.pb", ui.Box { w: .Fill, h: .Fixed(8.0), style: p_bg }) { mut v =>
+                        v.rect("ed.exp.pf", ui.Box { w: .Fixed(pw), h: .Fill, style: p_fl })
+                    }
+                    draw_val_pill(mut v, "ed.exp.pp", "${s.exp_pct}%", true)
+                }
+            } else if !s.exp_msg.is_empty() {
+                draw_hint(mut v, "ed.exp.msg", s.exp_msg)
+            }
+
+            v.row("ed.exp.ft", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                if s.exporting {
+                    draw_hint(mut v, "ed.exp.run", tr3(l, "Exportando video…", "Exporting video…", "Exportando vídeo…"))
+                    draw_btn_ghost(mut v, "ed.exp.can", tr3(l, "Cancelar", "Cancel", "Cancelar"), EditorMsg.CancelExport)
+                } else {
+                    draw_btn_ghost(mut v, "ed.exp.rst", tr3(l, "Restablecer", "Reset", "Restaurar"), EditorMsg.ResetExportOpts)
+                    v.row("ed.exp.frg", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                        draw_btn_ghost(mut v, "ed.exp.clb", tr3(l, "Cancelar", "Cancel", "Cancelar"), EditorMsg.CloseExport)
+                        let go_st = v.style(ui.Style {
+                            bg: .Some(c_crimson()), hover_bg: .Some(c_crimson_hover()), pressed_bg: .Some(c_crimson_pressed()),
+                            radius: 7.0, squircle: true, pad: ui.Insets.xy(18.0, 9.5)
+                        })
+                        let go_tx = v.style(ui.Style { color: .Some(c_white()), font: f_body(14.5) })
+                        v.row("ed.exp.go", ui.Box { w: .Hug, align: .Center, gap: 8.0, style: go_st }) { mut v =>
+                            v.canvas_static("ed.exp.gi", ui.Size.new(16.0, 16.0), paint_ico_export_up)
+                            v.text("ed.exp.gt", tr3(l, "Exportar", "Export", "Exportar"), go_tx)
+                        }
+                        v.on_click(EditorMsg.StartExport)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn shortcut_label(idx: u64, l: i32) -> str {
+    if idx == 0u64 { tr3(l, "Reproducir / pausar", "Play / pause", "Reproduzir / pausar") }
+    else if idx == 1u64 { tr3(l, "Cuadro anterior", "Previous frame", "Quadro anterior") }
+    else if idx == 2u64 { tr3(l, "Cuadro siguiente", "Next frame", "Próximo quadro") }
+    else if idx == 3u64 { tr3(l, "Retroceder 1 segundo", "Back 1 second", "Voltar 1 segundo") }
+    else if idx == 4u64 { tr3(l, "Avanzar 1 segundo", "Forward 1 second", "Avançar 1 segundo") }
+    else if idx == 5u64 { tr3(l, "Ir al inicio", "Go to start", "Ir para o início") }
+    else if idx == 6u64 { tr3(l, "Ir al final", "Go to end", "Ir para o final") }
+    else if idx == 7u64 { tr3(l, "Dividir en el cursor", "Split at playhead", "Dividir no cursor") }
+    else if idx == 8u64 { tr3(l, "Duplicar clip", "Duplicate clip", "Duplicar clipe") }
+    else if idx == 9u64 { tr3(l, "Eliminar clip", "Delete clip", "Excluir clipe") }
+    else if idx == 10u64 { tr3(l, "Congelar cuadro", "Freeze frame", "Congelar quadro") }
+    else if idx == 11u64 { tr3(l, "Fundir con el siguiente", "Crossfade next", "Fundir com o próximo") }
+    else if idx == 12u64 { tr3(l, "Marcador", "Toggle marker", "Marcador") }
+    else if idx == 13u64 { tr3(l, "Silenciar clip", "Mute clip", "Silenciar clipe") }
+    else if idx == 14u64 { tr3(l, "Separar / unir audio", "Link / unlink audio", "Unir / separar áudio") }
+    else if idx == 15u64 { tr3(l, "Elegir todos", "Select all", "Selecionar todos") }
+    else if idx == 16u64 { tr3(l, "Imán (ajustar bordes)", "Magnet snap", "Ímã") }
+    else if idx == 17u64 { tr3(l, "Deshacer", "Undo", "Desfazer") }
+    else if idx == 18u64 { tr3(l, "Rehacer", "Redo", "Refazer") }
+    else if idx == 19u64 { tr3(l, "Acercar línea", "Zoom in", "Aproximar linha") }
+    else if idx == 20u64 { tr3(l, "Alejar línea", "Zoom out", "Afastar linha") }
+    else if idx == 21u64 { tr3(l, "Ver toda la línea", "Fit timeline", "Ver toda a linha") }
+    else if idx == 22u64 { tr3(l, "Pantalla completa", "Fullscreen", "Tela cheia") }
+    else if idx == 23u64 { tr3(l, "Nueva edición", "New edit", "Nova edição") }
+    else if idx == 24u64 { tr3(l, "Importar videos", "Import videos", "Importar vídeos") }
+    else if idx == 25u64 { tr3(l, "Exportar video", "Export video", "Exportar vídeo") }
+    else { tr3(l, "Ayuda y atajos", "Help and shortcuts", "Ajuda e atalhos") }
+}
+
+priv fn draw_bind_row(mut v: ui.View<EditorMsg>, s: EditorUiState, idx: u64) {
+    if idx >= s.bindings.len() { return }
+    let l = s.lang_id
+    let waiting = s.capturing_idx == idx.to_i32()
+    let lbl_st = v.style(ui.Style { color: .Some(c_text()), font: f_body(13.0) })
+    let k_st = v.style(ui.Style {
+        bg: .Some(if waiting { c_crimson() } else { c_control() })
+        hover_bg: .Some(if waiting { c_crimson_hover() } else { c_control_hover() })
+        border: .Some(if waiting { c_crimson_hover() } else { c_border() })
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 5.0)
+        color: .Some(c_white())
+        font: f_num(12.0)
+        text_align: .Some(.Center)
+        transition: .Inherit
+    })
+    let ktxt = if waiting {
+        tr3(l, "Pulsá una tecla…", "Press a key…", "Pressione uma tecla…")
+    } else {
+        blippy_editor_core.fmt_binding(s.bindings[idx], l)
+    }
+    v.row("ed.br.${idx}", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+        v.text("ed.bl.${idx}", shortcut_label(idx, l), lbl_st)
+        v.button_box("ed.bk.${idx}", ktxt, .Hug, .Hug, k_st, EditorMsg.StartBind(idx))
+    }
+}
+
+pub fn draw_settings_modal(mut v: ui.View<EditorMsg>, s: EditorUiState) {
+    let l = s.lang_id
+    let scrim_st = v.style(ui.Style { bg: .Some(c_scrim()), overlay: true, blocks_input: true })
+    let modal_st = v.style(ui.Style {
+        bg: .Some(c_card())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 14.0
+        squircle: true
+        pad: ui.Insets.xy(26.0, 22.0)
+    })
+    let h_st = v.style(ui.Style { color: .Some(c_white()), font: f_cap(22.0, -0.2) })
+    let sec_st = v.style(ui.Style { color: .Some(c_white()), font: f_body(13.5) })
+    let guide_st = v.style(ui.Style { color: .Some(c_muted()), font: f_body(14.0) })
+
+    v.col("ed.set.sc", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }) { mut v =>
+        v.key(.Escape, ui.Mods {}, EditorMsg.CloseSettings)
+        v.col("ed.set.bx", ui.Box { w: .Fixed(840.0), h: .Fixed(736.0), gap: 12.0, style: modal_st }) { mut v =>
+            v.row("ed.set.hd", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween }) { mut v =>
+                v.col("ed.set.hl", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("ed.set.t", tr3(l, "Ajustes del editor", "Editor settings", "Ajustes do editor"), h_st)
+                    draw_hint(mut v, "ed.set.sub", tr3(l, "Tocá un atajo para cambiarlo. Los que funcionan mientras jugás están en la ventana de Blippy.", "Click a shortcut to rebind it. Global game hotkeys live in Blippy settings.", "Clique em um atalho para mudá-lo. Os atalhos globais ficam no Blippy."))
+                }
+                v.row("ed.set.x", ui.Box { w: .Fixed(32.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v =>
+                    v.canvas_static("ed.set.xi", ui.Size.new(28.0, 28.0), paint_win_close)
+                }
+                v.on_click(EditorMsg.CloseSettings)
+            }
+
+            v.row("ed.set.tabs", ui.Box { w: .Fixed(300.0) }) { mut v =>
+                draw_seg_anim(mut v, "ed.set.ts", [
+                    tr3(l, "Atajos", "Shortcuts", "Atalhos"),
+                    tr3(l, "Cómo se usa", "How to use", "Como usar")
+                ], s.help_tab.to_u64(), 300.0, |i| EditorMsg.PickHelpTab(i))
+            }
+
+            if s.help_tab == 0u32 {
+                v.scroll("ed.set.scrl", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                    v.row("ed.set.cols", ui.Box { w: .Fill, align: .Start, gap: 28.0 }) { mut v =>
+                        v.col("ed.set.c1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            v.text("ed.set.g0", tr3(l, "Reproducción", "Playback", "Reprodução"), sec_st)
+                            let i: u64 = 0u64
+                            while i < 7u64 { draw_bind_row(mut v, s, i); i += 1u64 }
+                            v.spacer("ed.set.sp1", .Fixed(1.0), .Fixed(4.0))
+                            v.text("ed.set.g2", tr3(l, "Vista", "View", "Visualização"), sec_st)
+                            let k: u64 = 19u64
+                            while k < 23u64 { draw_bind_row(mut v, s, k); k += 1u64 }
+                            v.spacer("ed.set.sp2", .Fixed(1.0), .Fixed(4.0))
+                            v.text("ed.set.g3", tr3(l, "Archivo", "File", "Arquivo"), sec_st)
+                            let m: u64 = 23u64
+                            while m < 27u64 { draw_bind_row(mut v, s, m); m += 1u64 }
+                        }
+                        v.col("ed.set.c2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            v.text("ed.set.g1", tr3(l, "Edición", "Editing", "Edição"), sec_st)
+                            let j: u64 = 7u64
+                            while j < 19u64 { draw_bind_row(mut v, s, j); j += 1u64 }
+                        }
+                    }
+                }
+            } else {
+                v.scroll("ed.set.gd", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                    v.text("ed.gd.1", tr3(l, "1. Elegí clips desde Biblioteca (vista en cuadrícula 2×2 o lista en columnas). Podés crear carpetas o importar archivos MP4/MKV/MOV.", "1. Pick clips from the Library (2×2 grid or list view). Create folders or import MP4/MKV/MOV files.", "1. Escolha clipes na Biblioteca (grade 2×2 ou lista). Crie pastas ou importe vídeos."), guide_st)
+                    v.text("ed.gd.2", tr3(l, "2. Tocá un clip en la línea de tiempo (Video 1) para abrir sus controles a la derecha: Girar, Espejo, Recortar, Velocidad (0.25× a 4×) y Sonido (0 a 200 %).", "2. Click a clip on Video 1 to open its Inspector on the right: Rotate, Mirror, Crop, Speed (0.25×–4×) and Sound (0–200%).", "2. Clique em um clipe na linha do tempo para ajustar Girar, Espelhar, Recortar, Velocidade e Som."), guide_st)
+                    v.text("ed.gd.3", tr3(l, "3. Usá Dividir (S) para cortar en el cabezal blanco, Congelar (F) para añadir un cuadro fijo de 2 s, Eliminar (Supr) para quitar piezas y Ctrl+Z / Ctrl+Y para deshacer o rehacer.", "3. Use Split (S) to cut at the white playhead, Freeze (F) for a 2 s still frame, Delete to remove clips, and Ctrl+Z / Ctrl+Y to undo/redo.", "3. Use Dividir (S), Congelar (F), Excluir e Ctrl+Z / Ctrl+Y para desfazer/refazer."), guide_st)
+                    v.text("ed.gd.4", tr3(l, "4. Cuando termines, tocá Exportar video arriba a la derecha. Todo el renderizado corre en nativo con BT.709 limitado y AAC 192 kbps.", "4. When done, click Export video at the top right. Everything renders natively with BT.709 limited range and 192 kbps AAC.", "4. Ao finalizar, clique em Exportar vídeo. Tudo é renderizado nativamente com BT.709 e AAC."), guide_st)
+                }
+            }
+
+            v.row("ed.set.ft", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                draw_btn_ghost(mut v, "ed.set.rst", tr3(l, "Restablecer atajos", "Reset shortcuts", "Restaurar atalhos"), EditorMsg.ResetBindings)
+                draw_btn_primary(mut v, "ed.set.ok", tr3(l, "Listo", "Done", "Pronto"), false, EditorMsg.CloseSettings)
+            }
+        }
+    }
+}
+
+pub fn draw_new_folder_modal(mut v: ui.View<EditorMsg>, s: EditorUiState) {
+    let l = s.lang_id
+    let scrim_st = v.style(ui.Style { bg: .Some(c_scrim()), overlay: true, blocks_input: true })
+    let modal_st = v.style(ui.Style {
+        bg: .Some(c_card()), border: .Some(c_border()), border_w: 1.0,
+        radius: 14.0, squircle: true, pad: ui.Insets.xy(24.0, 20.0)
+    })
+    let h_st = v.style(ui.Style { color: .Some(c_white()), font: f_cap(20.0, -0.2) })
+    let field_st = v.style(ui.Style {
+        bg: .Some(c_bg()), border: .Some(c_white()), border_w: 1.2,
+        radius: 7.0, pad: ui.Insets.xy(12.0, 8.0), color: .Some(c_white()), font: f_body(14.5)
+    })
+    v.col("ed.nf.sc", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }) { mut v =>
+        v.key(.Escape, ui.Mods {}, EditorMsg.CloseNewFolder)
+        v.col("ed.nf.bx", ui.Box { w: .Fixed(420.0), gap: 14.0, style: modal_st }) { mut v =>
+            v.row("ed.nf.hd", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween }) { mut v =>
+                v.col("ed.nf.hl", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("ed.nf.t", tr3(l, "Carpeta nueva", "New folder", "Nova pasta"), h_st)
+                    draw_hint(mut v, "ed.nf.sub", tr3(l, "Se crea dentro de la carpeta de clips.", "Created inside the clips folder.", "Criada dentro da pasta de clipes."))
+                }
+                v.row("ed.nf.x", ui.Box { w: .Fixed(30.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
+                    v.canvas_static("ed.nf.xi", ui.Size.new(26.0, 26.0), paint_win_close)
+                }
+                v.on_click(EditorMsg.CloseNewFolder)
+            }
+            v.field("ed.nf.in", tr3(l, "Nombre de carpeta", "Folder name", "Nome da pasta"), s.new_folder_name, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field_st }, |move txt| EditorMsg.SetNewFolderName(move txt))
+            v.row("ed.nf.ft", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 10.0 }) { mut v =>
+                draw_btn_secondary(mut v, "ed.nf.can", tr3(l, "Cancelar", "Cancel", "Cancelar"), false, EditorMsg.CloseNewFolder)
+                draw_btn_primary(mut v, "ed.nf.ok", tr3(l, "Crear", "Create", "Criar"), false, EditorMsg.ConfirmNewFolder)
+            }
+        }
+    }
+}
+
+pub fn draw_crop_modal(mut v: ui.View<EditorMsg>, s: EditorUiState, c: blippy_editor_core.EditClip) {
+    let l = s.lang_id
+    let bar_st = v.style(ui.Style {
+        bg: .Some(c_card()), border: .Some(c_crimson()), border_w: 1.0,
+        radius: 10.0, squircle: true, pad: ui.Insets.xy(16.0, 12.0)
+    })
+    let lbl_st = v.style(ui.Style { color: .Some(c_muted()), font: f_num(12.5) })
+    let lx = c.crop_x * 100.0
+    let ty = c.crop_y * 100.0
+    let rx = (1.0 - (c.crop_x + c.crop_w)) * 100.0
+    let by = (1.0 - (c.crop_y + c.crop_h)) * 100.0
+    v.col("ed.crp.bx", ui.Box { w: .Fill, gap: 8.0, style: bar_st }) { mut v =>
+        v.row("ed.crp.hd", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            draw_caption(mut v, "ed.crp.t", tr3(l, "RECORTAR IMAGEN", "CROP PICTURE", "RECORTAR IMAGEM"))
+            v.row("ed.crp.pr", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                draw_btn_ghost(mut v, "ed.crp.p0", "Original", EditorMsg.CropPreset(0u32))
+                draw_btn_ghost(mut v, "ed.crp.p1", "16:9", EditorMsg.CropPreset(1u32))
+                draw_btn_ghost(mut v, "ed.crp.p2", "9:16", EditorMsg.CropPreset(2u32))
+                draw_btn_ghost(mut v, "ed.crp.p3", "1:1", EditorMsg.CropPreset(3u32))
+                draw_btn_primary(mut v, "ed.crp.ok", tr3(l, "Listo", "Done", "Pronto"), false, EditorMsg.ToggleCropMode)
+            }
+        }
+        v.row("ed.crp.r1", ui.Box { w: .Fill, align: .Center, gap: 18.0 }) { mut v =>
+            v.row("ed.crp.l", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                v.text("ed.crp.ll", tr3(l, "Izq.", "Left", "Esq."), lbl_st)
+                draw_blippy_slider(mut v, "ed.crp.ls", lx, 0.0, 40.0, 1.0, 110.0, false, |val| EditorMsg.SetCropEdge(0u32, val))
+            }
+            v.row("ed.crp.r", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                v.text("ed.crp.rl", tr3(l, "Der.", "Right", "Dir."), lbl_st)
+                draw_blippy_slider(mut v, "ed.crp.rs", rx, 0.0, 40.0, 1.0, 110.0, false, |val| EditorMsg.SetCropEdge(1u32, val))
+            }
+            v.row("ed.crp.t2", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                v.text("ed.crp.tl", tr3(l, "Arr.", "Top", "Topo"), lbl_st)
+                draw_blippy_slider(mut v, "ed.crp.ts", ty, 0.0, 40.0, 1.0, 110.0, false, |val| EditorMsg.SetCropEdge(2u32, val))
+            }
+            v.row("ed.crp.b", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                v.text("ed.crp.bl", tr3(l, "Aba.", "Bot.", "Base"), lbl_st)
+                draw_blippy_slider(mut v, "ed.crp.bs", by, 0.0, 40.0, 1.0, 110.0, false, |val| EditorMsg.SetCropEdge(3u32, val))
+            }
+        }
+    }
+}

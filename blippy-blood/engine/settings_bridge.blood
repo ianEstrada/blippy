@@ -1,0 +1,209 @@
+namespace blippy_engine
+
+// Thin live bridge connecting `blippy_ui_native.SettingsHost` (pure Blood)
+// to the native C11 helpers in `native/win_ui_bridge.c` and `load_config()`.
+
+extern service UiBridge {
+    fn user_lang_id() -> i32 = "bb_user_lang_id"
+    fn app_dir(mut dst: [u8], mut out_len: u32) -> i32 = "bb_app_dir"
+    fn default_videos_dir(mut dst: [u8], mut out_len: u32) -> i32 = "bb_default_videos_dir"
+    fn atomic_write_file(path: [u8], data: [u8]) -> i32 = "bb_atomic_write_file"
+    fn save_config_async(path: [u8], data: [u8]) -> i32 = "bb_save_config_async"
+    fn display_refresh_hz() -> u32 = "bb_display_refresh_hz"
+    fn mono_now_ms() -> u64 = "bb_mono_now_ms"
+    fn autostart_enabled() -> i32 = "bb_autostart_enabled"
+    fn autostart_set(on: i32) -> i32 = "bb_autostart_set"
+    fn vk_name(vk: u32, mut dst: [u8], mut out_len: u32) -> i32 = "bb_vk_name"
+    fn tray_running() -> i32 = "bb_tray_running"
+    fn post_tray(msg: u32, wparam: u64) -> i32 = "bb_post_tray"
+    fn spawn_mode(mode: i32, arg: [u8]) -> i32 = "bb_spawn_mode"
+    fn pick_folder(mut dst: [u8], mut out_len: u32) -> i32 = "bb_pick_folder"
+    fn list_mics_json(mut dst: [u8], mut out_len: u32) -> i32 = "bb_list_mics_json"
+    fn open_folder_utf8(path: [u8]) = "win_open_folder_utf8"
+    fn play_saved_sound() = "win_play_saved_sound"
+    fn total_ram_bytes() -> u64 = "bb_total_ram_bytes"
+    fn clips_stats(dir_utf8: [u8], mut out_count: u32, mut out_last_unix: i64) -> i32 = "bb_clips_stats"
+    fn unix_now_sec() -> i64 = "bb_unix_now_sec"
+    fn hotkey_capture_arm() = "bb_hotkey_capture_arm"
+    fn hotkey_capture_poll(mut out_vk: u32, mut out_mods: u32) -> i32 = "bb_hotkey_capture_poll"
+    fn https_get(url: [u8], mut dst: [u8], mut out_len: u32) -> i32 = "bb_https_get"
+    fn find_latest_tag(json: [u8], mut out_tag: [u8], mut out_len: u32) -> i32 = "bb_find_latest_tag"
+    fn acquire_settings_mutex() -> i32 = "bb_acquire_settings_mutex"
+    fn release_settings_mutex() = "bb_release_settings_mutex"
+    fn win_set_frameless(hwnd: u64) -> i32 = "bb_win_set_frameless"
+    fn win_start_drag(hwnd: u64) = "bb_win_start_drag"
+    fn win_minimize(hwnd: u64) = "bb_win_minimize"
+    fn win_toggle_maximize(hwnd: u64) = "bb_win_toggle_maximize"
+    fn win_close(hwnd: u64) = "bb_win_close"
+    fn win_set_fullscreen(hwnd: u64, on: i32) = "bb_win_set_fullscreen"
+    fn win_is_fullscreen(hwnd: u64) -> i32 = "bb_win_is_fullscreen"
+    fn ensure_font_path(mut dst: [u8], mut out_len: u32) -> i32 = "bb_ensure_font_path"
+    fn win_client_size(hwnd: u64, mut out_w: f32, mut out_h: f32) -> i32 = "bb_win_client_size"
+    fn cursor_client_pt(hwnd: u64, mut out_x: f32, mut out_y: f32) = "bb_cursor_client_pt"
+}
+
+priv layer LiveSettingsHost: blippy_ui_native.SettingsHost needs { WinHost, UiBridge, std.sys.Env } {
+    fn user_lang_id() -> i32 {
+        UiBridge.user_lang_id()
+    }
+    fn app_dir() -> str {
+        let buf: Vec<u8> = Vec.filled(2048u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.app_dir(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn default_videos_dir() -> str {
+        let buf: Vec<u8> = Vec.filled(2048u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.default_videos_dir(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn load_config() -> blippy_core.FullConfig {
+        load_config()
+    }
+    fn save_config_atomic(path: str, json: str) -> bool {
+        if path.is_empty() { return false }
+        UiBridge.save_config_async(std.bytes.of_str(path), std.bytes.of_str(json)) == 0i32
+    }
+    fn display_refresh_hz() -> u32 {
+        UiBridge.display_refresh_hz()
+    }
+    fn autostart_enabled() -> bool {
+        UiBridge.autostart_enabled() != 0i32
+    }
+    fn autostart_set(on: bool) -> bool {
+        UiBridge.autostart_set(if on { 1i32 } else { 0i32 }) == 0i32
+    }
+    fn vk_name(vk: u32) -> str {
+        let buf: Vec<u8> = Vec.filled(128u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.vk_name(vk, mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn tray_running() -> bool {
+        UiBridge.tray_running() != 0i32
+    }
+    fn post_tray(msg: u32, wparam: u64) -> bool {
+        UiBridge.post_tray(msg, wparam) == 0i32
+    }
+    fn spawn_mode(mode: i32) -> bool {
+        let empty: Vec<u8> = Vec.new()
+        UiBridge.spawn_mode(mode, empty) == 0i32
+    }
+    fn pick_folder() -> str {
+        let buf: Vec<u8> = Vec.filled(4096u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.pick_folder(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn list_mics_json() -> Vec<u8> {
+        let buf: Vec<u8> = Vec.filled(16384u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.list_mics_json(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return Vec.new()
+        }
+        let out: Vec<u8> = Vec.new()
+        let i: u64 = 0u64
+        let lim = n.to_u64()
+        while i < lim {
+            out.push(buf[i])
+            i += 1u64
+        }
+        out
+    }
+    fn open_folder(path: str) {
+        if !path.is_empty() {
+            UiBridge.open_folder_utf8(std.bytes.of_str(path))
+        }
+    }
+    fn play_saved_sound() {
+        UiBridge.play_saved_sound()
+    }
+    fn total_ram_bytes() -> u64 {
+        UiBridge.total_ram_bytes()
+    }
+    fn clips_stats(dir: str) -> (u32, i64) {
+        if dir.is_empty() { return (0u32, 0i64) }
+        let cnt: u32 = 0u32
+        let last: i64 = 0i64
+        let _ = UiBridge.clips_stats(std.bytes.of_str(dir), mut cnt, mut last)
+        (cnt, last)
+    }
+    fn unix_now_sec() -> i64 {
+        UiBridge.unix_now_sec()
+    }
+    fn hotkey_capture_arm() {
+        UiBridge.hotkey_capture_arm()
+    }
+    fn hotkey_capture_poll() -> (i32, u32, u32) {
+        let vk: u32 = 0u32
+        let mods: u32 = 0u32
+        let rc = UiBridge.hotkey_capture_poll(mut vk, mut mods)
+        (rc, vk, mods)
+    }
+    fn check_latest_tag() -> str {
+        let url = "https://api.github.com/repos/ianEstrada/blippy/releases/latest"
+        let body: Vec<u8> = Vec.filled(65536u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.https_get(std.bytes.of_str(url), mut body, mut n) != 0i32
+            || n == 0u32 || n.to_u64() > body.len() {
+            return ""
+        }
+        let tag_buf: Vec<u8> = Vec.filled(128u64, 0u8)
+        let tlen: u32 = 0u32
+        if UiBridge.find_latest_tag(body[0u64..n.to_u64()], mut tag_buf, mut tlen) != 0i32
+            || tlen == 0u32 || tlen.to_u64() > tag_buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(tag_buf[0u64..tlen.to_u64()])
+    }
+    fn win_set_frameless(hwnd: u64) {
+        let _ = UiBridge.win_set_frameless(hwnd)
+    }
+    fn win_start_drag(hwnd: u64) {
+        UiBridge.win_start_drag(hwnd)
+    }
+    fn win_minimize(hwnd: u64) {
+        UiBridge.win_minimize(hwnd)
+    }
+    fn win_toggle_maximize(hwnd: u64) {
+        UiBridge.win_toggle_maximize(hwnd)
+    }
+    fn win_close(hwnd: u64) {
+        UiBridge.win_close(hwnd)
+    }
+    fn ensure_font_path() -> str {
+        let buf: Vec<u8> = Vec.filled(2048u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.ensure_font_path(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn win_client_size(hwnd: u64) -> (f32, f32) {
+        let w: f32 = 0.0
+        let h: f32 = 0.0
+        if UiBridge.win_client_size(hwnd, mut w, mut h) != 0i32 {
+            return (0.0, 0.0)
+        }
+        (w, h)
+    }
+}
+
+pub fn run_blood_settings() -> u8 needs { std.sys.Env, WinHost, UiBridge, ui.WindowHost } {
+    if UiBridge.acquire_settings_mutex() != 0i32 {
+        return 0u8
+    }
+    defer UiBridge.release_settings_mutex()
+    provide { LiveSettingsHost } {
+        blippy_ui_native.run_settings()
+    }
+}

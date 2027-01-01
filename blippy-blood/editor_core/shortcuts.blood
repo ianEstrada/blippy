@@ -1,0 +1,170 @@
+namespace blippy_editor_core
+
+// Complete 27-action editor keyboard shortcuts table & conflict resolver (zero FFI).
+// Mirrors the original egui Blippy Editor 1:1.
+
+@derive(Copy, Eq)
+pub enum EditorAction {
+    PlayPause
+    PrevFrame
+    NextFrame
+    StepBack
+    StepFwd
+    ToStart
+    ToEnd
+    SplitAtPlayhead
+    Duplicate
+    DeleteSelected
+    Freeze
+    CrossfadeNext
+    Marker
+    ToggleMute
+    LinkToggle
+    SelectAll
+    Magnet
+    Undo
+    Redo
+    ZoomIn
+    ZoomOut
+    ZoomFit
+    Fullscreen
+    NewEdit
+    Import
+    Export
+    Help
+}
+
+pub struct EditorBinding {
+    pub action: EditorAction
+    pub key_code: u32   // Win32 VK code
+    pub mods: u32       // MOD_ALT=1, MOD_CONTROL=2, MOD_SHIFT=4
+}
+
+pub fn default_bindings() -> Vec<EditorBinding> {
+    let out: Vec<EditorBinding> = Vec.new()
+    // Reproducción (0..6)
+    out.push(EditorBinding { action: EditorAction.PlayPause, key_code: 0x20u32, mods: 0u32 })        // Space
+    out.push(EditorBinding { action: EditorAction.PrevFrame, key_code: 0x25u32, mods: 0u32 })        // Left
+    out.push(EditorBinding { action: EditorAction.NextFrame, key_code: 0x27u32, mods: 0u32 })        // Right
+    out.push(EditorBinding { action: EditorAction.StepBack, key_code: 0x25u32, mods: 4u32 })         // Shift+Left
+    out.push(EditorBinding { action: EditorAction.StepFwd, key_code: 0x27u32, mods: 4u32 })          // Shift+Right
+    out.push(EditorBinding { action: EditorAction.ToStart, key_code: 0x24u32, mods: 0u32 })          // Home
+    out.push(EditorBinding { action: EditorAction.ToEnd, key_code: 0x23u32, mods: 0u32 })            // End
+    // Edición (7..18)
+    out.push(EditorBinding { action: EditorAction.SplitAtPlayhead, key_code: 0x53u32, mods: 0u32 })  // S
+    out.push(EditorBinding { action: EditorAction.Duplicate, key_code: 0x44u32, mods: 2u32 })        // Ctrl+D
+    out.push(EditorBinding { action: EditorAction.DeleteSelected, key_code: 0x2Eu32, mods: 0u32 })   // Delete
+    out.push(EditorBinding { action: EditorAction.Freeze, key_code: 0x46u32, mods: 0u32 })           // F
+    out.push(EditorBinding { action: EditorAction.CrossfadeNext, key_code: 0x54u32, mods: 2u32 })    // Ctrl+T
+    out.push(EditorBinding { action: EditorAction.Marker, key_code: 0x4Du32, mods: 0u32 })           // M
+    out.push(EditorBinding { action: EditorAction.ToggleMute, key_code: 0x4Du32, mods: 4u32 })       // Shift+M
+    out.push(EditorBinding { action: EditorAction.LinkToggle, key_code: 0x4Cu32, mods: 2u32 })       // Ctrl+L
+    out.push(EditorBinding { action: EditorAction.SelectAll, key_code: 0x41u32, mods: 2u32 })        // Ctrl+A
+    out.push(EditorBinding { action: EditorAction.Magnet, key_code: 0x4Eu32, mods: 0u32 })           // N
+    out.push(EditorBinding { action: EditorAction.Undo, key_code: 0x5Au32, mods: 2u32 })             // Ctrl+Z
+    out.push(EditorBinding { action: EditorAction.Redo, key_code: 0x59u32, mods: 2u32 })             // Ctrl+Y
+    // Vista (19..22)
+    out.push(EditorBinding { action: EditorAction.ZoomIn, key_code: 0xBBu32, mods: 2u32 })           // Ctrl+=
+    out.push(EditorBinding { action: EditorAction.ZoomOut, key_code: 0xBDu32, mods: 2u32 })          // Ctrl+-
+    out.push(EditorBinding { action: EditorAction.ZoomFit, key_code: 0x30u32, mods: 2u32 })          // Ctrl+0
+    out.push(EditorBinding { action: EditorAction.Fullscreen, key_code: 0x7Au32, mods: 0u32 })       // F11
+    // Archivo (23..26)
+    out.push(EditorBinding { action: EditorAction.NewEdit, key_code: 0x4Eu32, mods: 2u32 })          // Ctrl+N
+    out.push(EditorBinding { action: EditorAction.Import, key_code: 0x49u32, mods: 2u32 })           // Ctrl+I
+    out.push(EditorBinding { action: EditorAction.Export, key_code: 0x45u32, mods: 2u32 })           // Ctrl+E
+    out.push(EditorBinding { action: EditorAction.Help, key_code: 0x70u32, mods: 0u32 })             // F1
+    out
+}
+
+pub fn match_binding(bindings: [EditorBinding], key_code: u32, mods: u32) -> Option<EditorAction> {
+    let i: u64 = 0u64
+    while i < bindings.len() {
+        if bindings[i].key_code == key_code && bindings[i].mods == mods {
+            return .Some(bindings[i].action)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn has_binding_conflict(bindings: [EditorBinding], target: EditorAction, key_code: u32, mods: u32) -> bool {
+    if key_code == 0u32 { return false }
+    let i: u64 = 0u64
+    while i < bindings.len() {
+        if bindings[i].action != target && bindings[i].key_code == key_code && bindings[i].mods == mods {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+pub fn rebind_action(mut bindings: Vec<EditorBinding>, target: EditorAction, key_code: u32, mods: u32) {
+    let i: u64 = 0u64
+    while i < bindings.len() {
+        if bindings[i].action == target {
+            bindings[i].key_code = key_code
+            bindings[i].mods = mods
+        } else if key_code != 0u32 && bindings[i].key_code == key_code && bindings[i].mods == mods {
+            bindings[i].key_code = 0u32
+            bindings[i].mods = 0u32
+        }
+        i += 1u64
+    }
+}
+
+pub fn vk_short_label(vk: u32, lang_id: i32) -> str {
+    if vk == 0u32 {
+        return if lang_id == 0i32 { "Sin asignar" } else if lang_id == 2i32 { "Não definido" } else { "Not set" }
+    }
+    if vk == 0x20u32 { return if lang_id == 0i32 { "Espacio" } else if lang_id == 2i32 { "Espaço" } else { "Space" } }
+    if vk == 0x25u32 { return "←" }
+    if vk == 0x27u32 { return "→" }
+    if vk == 0x26u32 { return "↑" }
+    if vk == 0x28u32 { return "↓" }
+    if vk == 0x24u32 { return if lang_id == 0i32 { "Inicio" } else { "Home" } }
+    if vk == 0x23u32 { return if lang_id == 0i32 { "Fin" } else { "End" } }
+    if vk == 0x2Eu32 { return if lang_id == 0i32 { "Supr" } else { "Delete" } }
+    if vk == 0x08u32 { return if lang_id == 0i32 { "Retroceso" } else { "Backspace" } }
+    if vk == 0xBBu32 { return "+" }
+    if vk == 0xBDu32 { return "−" }
+    if vk >= 0x70u32 && vk <= 0x7Bu32 {
+        let fn_n = (vk - 0x70u32) + 1u32
+        return "F${fn_n}"
+    }
+    if (vk >= 0x30u32 && vk <= 0x39u32) || (vk >= 0x41u32 && vk <= 0x5Au32) {
+        let b: Vec<u8> = Vec.new()
+        b.push(vk.to_u8())
+        return std.text.from_utf8_lossy(b[0u64..1u64])
+    }
+    "K${vk}"
+}
+
+pub fn fmt_binding(b: EditorBinding, lang_id: i32) -> str {
+    if b.key_code == 0u32 {
+        return vk_short_label(0u32, lang_id)
+    }
+    let prefix = ""
+    if (b.mods & 2u32) != 0u32 { prefix = "${prefix}Ctrl + " }
+    if (b.mods & 4u32) != 0u32 { prefix = "${prefix}Shift + " }
+    if (b.mods & 1u32) != 0u32 { prefix = "${prefix}Alt + " }
+    let k = vk_short_label(b.key_code, lang_id)
+    if b.action == EditorAction.Redo && b.key_code == 0x59u32 && b.mods == 2u32 && lang_id == 0i32 {
+        return "Ctrl + Y o Ctrl + Shift + Z"
+    }
+    "${prefix}${k}"
+}
+
+test "editor default bindings match and detect conflicts" {
+    let b = default_bindings()
+    assert b.len() == 27u64
+    assert match_binding(b, 0x20u32, 0u32) == .Some(EditorAction.PlayPause)
+    assert match_binding(b, 0x5Au32, 2u32) == .Some(EditorAction.Undo)
+    assert match_binding(b, 0x53u32, 0u32) == .Some(EditorAction.SplitAtPlayhead)
+    assert match_binding(b, 0x4Du32, 4u32) == .Some(EditorAction.ToggleMute)
+    assert has_binding_conflict(b, EditorAction.Export, 0x5Au32, 2u32)
+    assert !has_binding_conflict(b, EditorAction.Undo, 0x5Au32, 2u32)
+    rebind_action(mut b, EditorAction.Export, 0x5Au32, 2u32)
+    assert match_binding(b, 0x5Au32, 2u32) == .Some(EditorAction.Export)
+    assert fmt_binding(b[0u64], 0i32) == "Espacio"
+}

@@ -1,0 +1,246 @@
+namespace blippy_editor_core
+
+// Pure Editor session, clip segment, and preferences model (zero FFI, 100% testable).
+
+@derive(Copy, Eq)
+pub struct ClipId {
+    pub raw: u64
+}
+
+pub struct EditClip {
+    pub id: u64
+    pub path: str
+    pub title: str
+    pub source_dur_ms: u64
+    pub in_ms: u64
+    pub out_ms: u64
+    pub volume_pct: u32     // 0..200
+    pub muted: bool
+    pub speed_pct: u32      // 25..400 (100 = 1.0x)
+    pub width: u32
+    pub height: u32
+    pub fps: u32
+    pub codec_hevc: bool
+    pub turns: u32 = 0u32          // 0..3 (90 deg clockwise steps)
+    pub flip_x: bool = false       // horizontal mirror
+    pub crop_x: f32 = 0.0          // normalized 0..1
+    pub crop_y: f32 = 0.0
+    pub crop_w: f32 = 1.0
+    pub crop_h: f32 = 1.0
+    pub sizing: u32 = 0u32         // 0=Whole, 1=Fill, 2=Stretch
+    pub is_still: bool = false     // frozen frame
+    pub crossfade_ms: u32 = 0u32   // 0 or 400 ms
+    pub linked: bool = true        // video + audio linked
+}
+
+pub fn clip_frame_modified(c: EditClip) -> bool {
+    c.turns != 0u32 || c.flip_x || c.sizing != 0u32
+        || c.crop_x > 0.001 || c.crop_y > 0.001
+        || c.crop_w < 0.999 || c.crop_h < 0.999
+}
+
+pub fn fmt_speed_pct(pct: u32) -> str {
+    let whole = pct / 100u32
+    let frac = pct % 100u32
+    if frac == 0u32 {
+        "${whole}×"
+    } else if frac % 10u32 == 0u32 {
+        let d = frac / 10u32
+        "${whole}.${d}×"
+    } else if frac < 10u32 {
+        "${whole}.0${frac}×"
+    } else {
+        "${whole}.${frac}×"
+    }
+}
+
+pub fn fmt_time_short_ms(ms: u64) -> str {
+    let total_s = ms / 1000u64
+    let centi = (ms % 1000u64) / 10u64
+    let mins = total_s / 60u64
+    let secs = total_s % 60u64
+    let s_pad = if secs < 10u64 { "0${secs}" } else { "${secs}" }
+    let c_pad = if centi < 10u64 { "0${centi}" } else { "${centi}" }
+    "${mins}:${s_pad}.${c_pad}"
+}
+
+pub fn fmt_duration_badge_ms(ms: u64) -> str {
+    let total_s = ms / 1000u64
+    if total_s < 60u64 {
+        let tenths = (ms % 1000u64) / 100u64
+        "${total_s}.${tenths} s"
+    } else {
+        let m = total_s / 60u64
+        let s = total_s % 60u64
+        let s_pad = if s < 10u64 { "0${s}" } else { "${s}" }
+        "${m}:${s_pad}"
+    }
+}
+
+pub struct EditorPrefs {
+    pub output_dir: str
+    pub codec: str          // "h264" | "hevc"
+    pub bitrate_mbps: u32
+    pub resolution: u32     // 0=source, 1440, 1080, 720
+    pub fps: u32            // 0=source, 30, 60
+    pub quality_id: u32 = 0u32     // 0=Recommended, 1=High, 2=Medium, 3=Low, 4=MaxSize
+    pub max_size_mb: u32 = 25u32
+    pub canvas_ratio: u32 = 0u32   // 0=Original, 1=16:9, 2=9:16, 3=1:1, 4=4:3
+    pub lib_grid_mode: bool = true // true=2x2 thumbnail grid, false=list/columns
+    pub snap_enabled: bool
+    pub loop_playback: bool
+    pub master_volume_pct: u32
+}
+
+pub fn default_prefs() -> EditorPrefs {
+    EditorPrefs {
+        output_dir: ""
+        codec: "h264"
+        bitrate_mbps: 30u32
+        resolution: 0u32
+        fps: 0u32
+        quality_id: 0u32
+        max_size_mb: 25u32
+        canvas_ratio: 0u32
+        lib_grid_mode: true
+        snap_enabled: true
+        loop_playback: false
+        master_volume_pct: 100u32
+    }
+}
+
+pub fn clamp_speed_pct(pct: u32) -> u32 {
+    if pct < 25u32 { 25u32 } else if pct > 400u32 { 400u32 } else { pct }
+}
+
+pub fn clamp_volume_pct(pct: u32) -> u32 {
+    if pct > 200u32 { 200u32 } else { pct }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn clip_trim_dur_ms(c: EditClip) -> u64 {
+    if c.out_ms <= c.in_ms { return 0u64 }
+    let raw = c.out_ms - c.in_ms
+    let sp = if c.speed_pct < 25u32 { 25u64 } else { c.speed_pct.to_u64() }
+    (raw * 100u64 + (sp / 2u64)) / sp
+}
+
+pub fn make_clip(
+    id: u64, path: str, title: str, dur_ms: u64,
+    w: u32, h: u32, fps: u32, codec_hevc: bool
+) -> EditClip {
+    EditClip {
+        id: id
+        path: path.clone()
+        title: title.clone()
+        source_dur_ms: dur_ms
+        in_ms: 0u64
+        out_ms: dur_ms
+        volume_pct: 100u32
+        muted: false
+        speed_pct: 100u32
+        width: w
+        height: h
+        fps: fps
+        codec_hevc: codec_hevc
+    }
+}
+
+pub fn clone_clip(c: EditClip) -> EditClip {
+    EditClip {
+        id: c.id
+        path: c.path.clone()
+        title: c.title.clone()
+        source_dur_ms: c.source_dur_ms
+        in_ms: c.in_ms
+        out_ms: c.out_ms
+        volume_pct: c.volume_pct
+        muted: c.muted
+        speed_pct: c.speed_pct
+        width: c.width
+        height: c.height
+        fps: c.fps
+        codec_hevc: c.codec_hevc
+        turns: c.turns
+        flip_x: c.flip_x
+        crop_x: c.crop_x
+        crop_y: c.crop_y
+        crop_w: c.crop_w
+        crop_h: c.crop_h
+        sizing: c.sizing
+        is_still: c.is_still
+        crossfade_ms: c.crossfade_ms
+        linked: c.linked
+    }
+}
+
+pub fn clone_clips(src: [EditClip]) -> Vec<EditClip> {
+    let out: Vec<EditClip> = Vec.new()
+    let i: u64 = 0u64
+    while i < src.len() {
+        out.push(clone_clip(src[i]))
+        i += 1u64
+    }
+    out
+}
+
+pub fn timeline_total_ms(clips: [EditClip]) -> u64 {
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < clips.len() {
+        total += clip_trim_dur_ms(clips[i])
+        i += 1u64
+    }
+    total
+}
+
+pub fn find_clip_index(clips: [EditClip], id: u64) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < clips.len() {
+        if clips[i].id == id { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+// Maps a global timeline playhead (ms) to (clip_index, source_time_ms).
+pub fn playhead_to_source(clips: [EditClip], t_ms: u64) -> Option<(u64, u64)> {
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < clips.len() {
+        let dur = clip_trim_dur_ms(clips[i])
+        if t_ms < acc + dur || i + 1u64 == clips.len() {
+            let local = if t_ms > acc { t_ms - acc } else { 0u64 }
+            let clamped = if local > dur { dur } else { local }
+            let sp = if clips[i].speed_pct < 25u32 { 25u64 } else { clips[i].speed_pct.to_u64() }
+            let src_off = (clamped * sp) / 100u64
+            let src_t = clips[i].in_ms + src_off
+            let final_t = if src_t > clips[i].out_ms { clips[i].out_ms } else { src_t }
+            return .Some((i, final_t))
+        }
+        acc += dur
+        i += 1u64
+    }
+    .None
+}
+
+pub fn clip_start_ms(clips: [EditClip], idx: u64) -> u64 {
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < idx && i < clips.len() {
+        acc += clip_trim_dur_ms(clips[i])
+        i += 1u64
+    }
+    acc
+}
+
+pub fn fmt_time_ms(ms: u64) -> str {
+    let total_s = ms / 1000u64
+    let rem_ms = ms % 1000u64
+    let mins = total_s / 60u64
+    let secs = total_s % 60u64
+    let s_pad = if secs < 10u64 { "0${secs}" } else { "${secs}" }
+    let m_pad = if mins < 10u64 { "0${mins}" } else { "${mins}" }
+    let ms_pad = if rem_ms < 10u64 { "00${rem_ms}" } else if rem_ms < 100u64 { "0${rem_ms}" } else { "${rem_ms}" }
+    "${m_pad}:${s_pad}.${ms_pad}"
+}

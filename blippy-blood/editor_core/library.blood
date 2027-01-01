@@ -1,0 +1,178 @@
+namespace blippy_editor_core
+
+// Pure clip library model: entries, sorting, case-insensitive filtering, filename sanitization.
+
+@derive(Copy, Eq)
+pub enum SortMode {
+    Newest
+    Oldest
+    NameAsc
+    Largest
+    Longest
+}
+
+pub struct LibraryItem {
+    pub path: str
+    pub name: str
+    pub size_bytes: u64
+    pub mtime_unix: i64
+    pub duration_ms: u64
+    pub width: u32
+    pub height: u32
+    pub fps: u32
+    pub codec_hevc: bool
+}
+
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+pub fn contains_ci(hay: str, needle: str) -> bool {
+    let hb = std.bytes.of_str(hay)
+    let nb = std.bytes.of_str(needle)
+    if nb.len() == 0u64 { return true }
+    if nb.len() > hb.len() { return false }
+    let limit = hb.len() - nb.len()
+    let i: u64 = 0u64
+    while i <= limit {
+        let ok = true
+        let j: u64 = 0u64
+        while j < nb.len() {
+            if ascii_lower_byte(hb[i + j]) != ascii_lower_byte(nb[j]) {
+                ok = false
+                break
+            }
+            j += 1u64
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+pub fn str_lt_ci(a: str, b: str) -> bool {
+    let ab = std.bytes.of_str(a)
+    let bb = std.bytes.of_str(b)
+    let n = if ab.len() < bb.len() { ab.len() } else { bb.len() }
+    let i: u64 = 0u64
+    while i < n {
+        let ca = ascii_lower_byte(ab[i])
+        let cb = ascii_lower_byte(bb[i])
+        if ca != cb { return ca < cb }
+        i += 1u64
+    }
+    ab.len() < bb.len()
+}
+
+priv fn comes_before(a: LibraryItem, b: LibraryItem, mode: SortMode) -> bool {
+    match mode {
+        SortMode.Newest => a.mtime_unix > b.mtime_unix
+        SortMode.Oldest => a.mtime_unix < b.mtime_unix
+        SortMode.NameAsc => str_lt_ci(a.name, b.name)
+        SortMode.Largest => a.size_bytes > b.size_bytes
+        SortMode.Longest => a.duration_ms > b.duration_ms
+    }
+}
+
+pub fn filter_and_sort(items: [LibraryItem], query: str, mode: SortMode) -> Vec<u64> {
+    let idxs: Vec<u64> = Vec.new()
+    let i: u64 = 0u64
+    while i < items.len() {
+        if contains_ci(items[i].name, query) {
+            // Simple insertion sort keeps code tiny and stable for hundreds of clips.
+            let pos = idxs.len()
+            while pos > 0u64 && comes_before(items[i], items[idxs[pos - 1u64]], mode) {
+                pos -= 1u64
+            }
+            if pos == idxs.len() {
+                idxs.push(i)
+            } else {
+                try {
+                    idxs.insert(pos, i)?
+                } catch {
+                    std.NotFound { .. } => idxs.push(i)
+                }
+            }
+        }
+        i += 1u64
+    }
+    idxs
+}
+
+pub fn sanitize_filename(raw: str) -> str {
+    let b = std.bytes.of_str(raw)
+    let out: Vec<u8> = Vec.new()
+    let i: u64 = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        // Reject Windows forbidden filename characters: < > : " / \ | ? * and control chars.
+        let bad = ch < 32u8 || ch == 60u8 || ch == 62u8 || ch == 58u8 || ch == 34u8
+            || ch == 47u8 || ch == 92u8 || ch == 124u8 || ch == 63u8 || ch == 42u8
+        if bad { out.push(95u8) } else { out.push(ch) }
+        i += 1u64
+    }
+    if out.len() == 0u64 { return "clip" }
+    std.text.from_utf8_lossy(out[0u64..out.len()])
+}
+
+// Formats "Blippy_2026-12-31_16-52-45_1.mp4" -> "31/12 · 16:52:45 (1)"
+pub fn pretty_clip_name(filename: str) -> str {
+    let b = std.bytes.of_str(filename)
+    // Strip extension
+    let end = b.len()
+    let i = b.len()
+    while i > 0u64 {
+        i -= 1u64
+        if b[i] == 46u8 {
+            end = i
+            break
+        }
+    }
+    let stem = if end > 0u64 { std.text.from_utf8_lossy(b[0u64..end]) } else { filename.clone() }
+    let sb = std.bytes.of_str(stem)
+    // Match Blippy_YYYY-MM-DD_HH-MM-SS_N (min 26 bytes: "Blippy_2026-12-31_16-52-45")
+    if sb.len() >= 26u64 && sb[0u64] == 66u8 && sb[6u64] == 95u8 && sb[11u64] == 45u8 && sb[14u64] == 45u8 && sb[17u64] == 95u8 && sb[20u64] == 45u8 && sb[23u64] == 45u8 {
+        let mo = std.text.from_utf8_lossy(sb[12u64..14u64])
+        let dy = std.text.from_utf8_lossy(sb[15u64..17u64])
+        let hh = std.text.from_utf8_lossy(sb[18u64..20u64])
+        let mm = std.text.from_utf8_lossy(sb[21u64..23u64])
+        let ss = std.text.from_utf8_lossy(sb[24u64..26u64])
+        if sb.len() > 27u64 && sb[26u64] == 95u8 {
+            let idx = std.text.from_utf8_lossy(sb[27u64..sb.len()])
+            return "${dy}/${mo} · ${hh}:${mm}:${ss} (${idx})"
+        }
+        return "${dy}/${mo} · ${hh}:${mm}:${ss}"
+    }
+    stem
+}
+
+pub fn fmt_size_mb(bytes: u64) -> str {
+    let mb = (bytes + 524288u64) / 1048576u64
+    if mb == 0u64 {
+        let kb = (bytes + 512u64) / 1024u64
+        "${kb} KB"
+    } else {
+        "${mb} MB"
+    }
+}
+
+test "library filter, sort, pretty name, and filename sanitization" {
+    let items: Vec<LibraryItem> = Vec.new()
+    items.push(LibraryItem { path: "a", name: "Fortnite_01.mp4", size_bytes: 500u64, mtime_unix: 100i64, duration_ms: 15000u64, width: 1920u32, height: 1080u32, fps: 60u32, codec_hevc: false })
+    items.push(LibraryItem { path: "b", name: "Valorant_Ace.mp4", size_bytes: 900u64, mtime_unix: 300i64, duration_ms: 30000u64, width: 1920u32, height: 1080u32, fps: 120u32, codec_hevc: true })
+    items.push(LibraryItem { path: "c", name: "fortnite_win.mp4", size_bytes: 200u64, mtime_unix: 200i64, duration_ms: 45000u64, width: 1920u32, height: 1080u32, fps: 60u32, codec_hevc: false })
+
+    let by_new = filter_and_sort(items, "", SortMode.Newest)
+    assert by_new[0u64] == 1u64
+    assert by_new[1u64] == 2u64
+    assert by_new[2u64] == 0u64
+
+    let only_fn = filter_and_sort(items, "FORTNITE", SortMode.Longest)
+    assert only_fn.len() == 2u64
+    assert only_fn[0u64] == 2u64
+    assert only_fn[1u64] == 0u64
+
+    assert sanitize_filename("win:2026/12*?") == "win_2026_12__"
+    assert pretty_clip_name("Blippy_2026-12-31_16-52-45_1.mp4") == "31/12 · 16:52:45 (1)"
+    assert fmt_size_mb(10485760u64) == "10 MB"
+}

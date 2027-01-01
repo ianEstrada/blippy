@@ -27,6 +27,7 @@ pub struct Config {
     pub capture_mode: CaptureMode = .Screen
     pub cursor: bool = false
     pub sound_on_save: bool = true
+    pub codec_hevc: bool = false
 }
 
 pub fn audio_on(cfg: Config) -> bool {
@@ -72,6 +73,7 @@ pub fn sanitize(cfg: Config) -> Config {
         capture_mode: cfg.capture_mode
         cursor: cfg.cursor
         sound_on_save: cfg.sound_on_save
+        codec_hevc: cfg.codec_hevc
     }
 }
 
@@ -145,6 +147,10 @@ pub fn is_valid_language(lang: str) -> bool {
     lang == "auto" || lang == "es" || lang == "en" || lang == "pt"
 }
 
+pub fn sanitize_codec(codec: str) -> str {
+    if codec == "hevc" || codec == "h265" { "hevc" } else { "h264" }
+}
+
 // Full %APPDATA%\Blippy\config.json schema (ported from clippy/blood/config).
 @derive(std.Json)
 pub struct FullConfig {
@@ -173,6 +179,7 @@ pub struct FullConfig {
     pub folder_vk: u32
     pub folder_mods: u32
     pub language: str
+    pub codec: str
 }
 
 pub fn default_full_config() -> FullConfig {
@@ -202,6 +209,7 @@ pub fn default_full_config() -> FullConfig {
         folder_vk: 0u32
         folder_mods: 0u32
         language: "auto"
+        codec: "h264"
     }
 }
 
@@ -223,6 +231,10 @@ test "full config json roundtrip and sanitizers" {
     assert sanitize_mods(15u32) == 7u32
     assert is_valid_language("es") == true
     assert is_valid_language("xx") == false
+    assert sanitize_codec("h264") == "h264"
+    assert sanitize_codec("hevc") == "hevc"
+    assert sanitize_codec("h265") == "hevc"
+    assert sanitize_codec("bogus") == "h264"
 
     let c = default_full_config()
     let s = std.json.encode(c)
@@ -231,4 +243,5 @@ test "full config json roundtrip and sanitizers" {
     assert c2.seconds == 30u32
     assert c2.capture_mode == "pantalla"
     assert c2.language == "auto"
+    assert c2.codec == "h264"
 }

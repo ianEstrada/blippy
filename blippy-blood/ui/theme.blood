@@ -1,0 +1,698 @@
+namespace blippy_ui_native
+
+// Exact 1:1 Blippy OLED palette ported from clippy/src/ui_kit/theme.rs.
+// Every color goes through ui.Color.from_rgb (true sRGB -> linear RGBA for D3D12).
+
+pub fn c_bg() -> ui.Color { ui.Color.from_rgb(0x000000u32, 1.0) }
+pub fn c_card() -> ui.Color { ui.Color.from_rgb(0x0D0D0Du32, 1.0) }
+pub fn c_line() -> ui.Color { ui.Color.from_rgb(0x1A1A1Au32, 1.0) }
+pub fn c_control() -> ui.Color { ui.Color.from_rgb(0x141414u32, 1.0) }
+pub fn c_control_hover() -> ui.Color { ui.Color.from_rgb(0x222222u32, 1.0) }
+pub fn c_control_pressed() -> ui.Color { ui.Color.from_rgb(0x2C2C2Cu32, 1.0) }
+pub fn c_border() -> ui.Color { ui.Color.from_rgb(0x2A2A2Au32, 1.0) }
+pub fn c_hero_bg() -> ui.Color { ui.Color.from_rgb(0x161616u32, 1.0) }
+pub fn c_hero_border() -> ui.Color { ui.Color.from_rgb(0x3C3C3Cu32, 1.0) }
+pub fn c_text() -> ui.Color { ui.Color.from_rgb(0xF5F5F5u32, 1.0) }
+pub fn c_muted() -> ui.Color { ui.Color.from_rgb(0x8C8C8Cu32, 1.0) }
+pub fn c_white() -> ui.Color { ui.Color.from_rgb(0xFAFAFAu32, 1.0) }
+pub fn c_crimson() -> ui.Color { ui.Color.from_rgb(0xE11D48u32, 1.0) }
+pub fn c_crimson_hover() -> ui.Color { ui.Color.from_rgb(0xFF2E54u32, 1.0) }
+pub fn c_crimson_pressed() -> ui.Color { ui.Color.from_rgb(0xB91C3Cu32, 1.0) }
+pub fn c_crimson_tint() -> ui.Color { ui.Color.from_rgb(0xE11D48u32, 0.16) }
+pub fn c_seg_thumb() -> ui.Color { ui.Color.from_rgb(0x280911u32, 1.0) }
+pub fn c_danger_text() -> ui.Color { ui.Color.from_rgb(0xFF7878u32, 1.0) }
+pub fn c_danger_border() -> ui.Color { ui.Color.from_rgb(0x6E2828u32, 1.0) }
+pub fn c_danger_hover() -> ui.Color { ui.Color.from_rgb(0x461818u32, 1.0) }
+pub fn c_danger_pressed() -> ui.Color { ui.Color.from_rgb(0x781E1Eu32, 1.0) }
+pub fn c_win_min_hover() -> ui.Color { ui.Color.from_rgb(0x1A1A1Fu32, 1.0) }
+pub fn c_toggle_off_track() -> ui.Color { ui.Color.from_rgb(0x282828u32, 1.0) }
+pub fn c_scrim() -> ui.Color { ui.Color.from_rgb(0x000000u32, 0.78) }
+
+pub fn f_body(pt: f32) -> ui.Font {
+    ui.Font { face: ui.FACE_USER, explicit_face: true, size_pt: pt, trim_line_height: false }
+}
+
+pub fn f_num(pt: f32) -> ui.Font {
+    ui.Font { face: ui.FACE_USER, explicit_face: true, size_pt: pt, trim_line_height: false, tabular_digits: true }
+}
+
+pub fn f_cap(pt: f32, spacing: f32) -> ui.Font {
+    ui.Font { face: ui.FACE_USER, explicit_face: true, size_pt: pt, trim_line_height: false, letter_spacing: spacing }
+}
+
+// ---------- Exact Blippy Logo & Icons via canvas_static (pixel-exact to blippy-sidebar-logo.png) ----------
+
+priv fn logo_pt(ox: f32, oy: f32, w: f32, h: f32, nx: f32, ny: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt { x: ox + nx * w, y: oy + ny * h }
+}
+
+priv fn fill_quad(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, d: ui.canvas.Pt, e: ui.canvas.Pt, col: ui.Color) {
+    c.tri_solid(a, b, d, col, 0u32)
+    c.tri_solid(a, d, e, col, 0u32)
+}
+
+pub fn paint_brand_mark(mut c: ui.canvas.Ctx) {
+    let ox = c.bounds.x
+    let oy = c.bounds.y
+    let w = c.bounds.w
+    let h = c.bounds.h
+    let red = c_crimson()
+    let wht = c_white()
+
+    // CONTOUR_0: lower/right angular flame-drop ring (exact quad strip along outer <-> inner edge).
+    let o0 = logo_pt(ox, oy, w, h, 0.0, 0.9018)
+    let o1 = logo_pt(ox, oy, w, h, 0.1452, 0.8650)
+    let o2 = logo_pt(ox, oy, w, h, 0.5000, 0.9939)
+    let o3 = logo_pt(ox, oy, w, h, 0.8387, 0.8650)
+    let o4 = logo_pt(ox, oy, w, h, 0.9758, 0.6135)
+    let o5 = logo_pt(ox, oy, w, h, 0.8871, 0.4356)
+    let o6 = logo_pt(ox, oy, w, h, 0.9919, 0.3252)
+
+    let i0 = logo_pt(ox, oy, w, h, 0.2419, 0.7607)
+    let i1 = logo_pt(ox, oy, w, h, 0.4677, 0.8466)
+    let i2 = logo_pt(ox, oy, w, h, 0.7097, 0.7669)
+    let i3 = logo_pt(ox, oy, w, h, 0.7903, 0.6258)
+    let i4 = logo_pt(ox, oy, w, h, 0.7258, 0.4847)
+
+    c.tri_solid(o0, o1, i0, red, 0u32)
+    fill_quad(mut c, o1, o2, i1, i0, red)
+    fill_quad(mut c, o2, o3, i2, i1, red)
+    fill_quad(mut c, o3, o4, i3, i2, red)
+    fill_quad(mut c, o4, o5, i4, i3, red)
+    c.tri_solid(o5, o6, i4, red, 0u32)
+
+    // CONTOUR_1: top flame peak shard (exact 6-vertex polygon).
+    let t0 = logo_pt(ox, oy, w, h, 0.4839, 0.0)
+    let t1 = logo_pt(ox, oy, w, h, 0.3226, 0.1718)
+    let t2 = logo_pt(ox, oy, w, h, 0.3226, 0.4417)
+    let t3 = logo_pt(ox, oy, w, h, 0.4839, 0.3804)
+    let t4 = logo_pt(ox, oy, w, h, 0.6694, 0.4417)
+    let t5 = logo_pt(ox, oy, w, h, 0.8145, 0.3497)
+    c.tri_solid(t0, t1, t3, red, 0u32)
+    c.tri_solid(t1, t2, t3, red, 0u32)
+    c.tri_solid(t0, t3, t5, red, 0u32)
+    c.tri_solid(t3, t4, t5, red, 0u32)
+
+    // CONTOUR_2: left wing shard (exact 5-vertex polygon).
+    let l0 = logo_pt(ox, oy, w, h, 0.2016, 0.2761)
+    let l1 = logo_pt(ox, oy, w, h, 0.0242, 0.4110)
+    let l2 = logo_pt(ox, oy, w, h, 0.0242, 0.6442)
+    let l3 = logo_pt(ox, oy, w, h, 0.0887, 0.7669)
+    let l4 = logo_pt(ox, oy, w, h, 0.2258, 0.6933)
+    c.tri_solid(l0, l1, l2, red, 0u32)
+    c.tri_solid(l0, l2, l4, red, 0u32)
+    c.tri_solid(l2, l3, l4, red, 0u32)
+
+    // W_3 & W_4: exact inner white double-rewind (<<) triangles.
+    c.tri_solid(
+        logo_pt(ox, oy, w, h, 0.4516, 0.5215),
+        logo_pt(ox, oy, w, h, 0.2742, 0.6135),
+        logo_pt(ox, oy, w, h, 0.4516, 0.7055),
+        wht, 0u32
+    )
+    c.tri_solid(
+        logo_pt(ox, oy, w, h, 0.6452, 0.5215),
+        logo_pt(ox, oy, w, h, 0.4758, 0.6135),
+        logo_pt(ox, oy, w, h, 0.6452, 0.7055),
+        wht, 0u32
+    )
+}
+
+pub fn paint_win_min(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5 + 5.0
+    let st = ui.canvas.StrokeStyle { width: 1.6, ink: c_muted() }
+    c.line(ui.canvas.Pt { x: cx - 7.5, y: cy }, ui.canvas.Pt { x: cx + 7.5, y: cy }, st)
+}
+
+pub fn paint_win_max(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let s = 6.5
+    let st = ui.canvas.StrokeStyle { width: 1.45, ink: c_crimson() }
+    let tl = ui.canvas.Pt { x: cx - s, y: cy - s }
+    let tr = ui.canvas.Pt { x: cx + s, y: cy - s }
+    let br = ui.canvas.Pt { x: cx + s, y: cy + s }
+    let bl = ui.canvas.Pt { x: cx - s, y: cy + s }
+    c.line(tl, tr, st)
+    c.line(tr, br, st)
+    c.line(br, bl, st)
+    c.line(bl, tl, st)
+}
+
+pub fn paint_win_close(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let s = 6.5
+    let st = ui.canvas.StrokeStyle { width: 1.55, ink: c_crimson() }
+    c.line(ui.canvas.Pt { x: cx - s, y: cy - s }, ui.canvas.Pt { x: cx + s, y: cy + s }, st)
+    c.line(ui.canvas.Pt { x: cx - s, y: cy + s }, ui.canvas.Pt { x: cx + s, y: cy - s }, st)
+}
+
+pub fn paint_icon_film(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.45, ink: c_text() }
+    let tl = ui.canvas.Pt { x: cx - 6.5, y: cy - 5.0 }
+    let tr = ui.canvas.Pt { x: cx + 6.5, y: cy - 5.0 }
+    let br = ui.canvas.Pt { x: cx + 6.5, y: cy + 5.0 }
+    let bl = ui.canvas.Pt { x: cx - 6.5, y: cy + 5.0 }
+    c.line(tl, tr, st)
+    c.line(tr, br, st)
+    c.line(br, bl, st)
+    c.line(bl, tl, st)
+    c.tri_solid(
+        ui.canvas.Pt { x: cx - 1.8, y: cy - 2.6 },
+        ui.canvas.Pt { x: cx + 2.8, y: cy },
+        ui.canvas.Pt { x: cx - 1.8, y: cy + 2.6 },
+        c_text(), 0u32
+    )
+}
+
+pub fn paint_icon_folder(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.45, ink: c_text() }
+    let p0 = ui.canvas.Pt { x: cx - 6.5, y: cy - 4.8 }
+    let p1 = ui.canvas.Pt { x: cx - 1.8, y: cy - 4.8 }
+    let p2 = ui.canvas.Pt { x: cx, y: cy - 2.6 }
+    let p3 = ui.canvas.Pt { x: cx + 6.5, y: cy - 2.6 }
+    let p4 = ui.canvas.Pt { x: cx + 6.5, y: cy + 5.0 }
+    let p5 = ui.canvas.Pt { x: cx - 6.5, y: cy + 5.0 }
+    c.line(p0, p1, st)
+    c.line(p1, p2, st)
+    c.line(p2, p3, st)
+    c.line(p3, p4, st)
+    c.line(p4, p5, st)
+    c.line(p5, p0, st)
+}
+
+pub fn paint_icon_refresh(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink: c_text() }
+    c.arc(ui.canvas.Pt { x: cx, y: cy }, 5.0, 0.35, 5.4, st)
+    c.tri_solid(
+        ui.canvas.Pt { x: cx + 3.2, y: cy - 5.2 },
+        ui.canvas.Pt { x: cx + 6.4, y: cy - 2.2 },
+        ui.canvas.Pt { x: cx + 1.8, y: cy - 1.2 },
+        c_text(), 0u32
+    )
+}
+
+// ---------- Reusable 1:1 Widgets ----------
+
+pub fn draw_divider<Msg>(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(c_line()) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: st })
+}
+
+pub fn draw_caption<Msg>(mut v: ui.View<Msg>, key: str, title: str) {
+    let st = v.style(ui.Style {
+        color: .Some(c_muted())
+        font: f_cap(13.0, 1.4)
+    })
+    v.text(key, title, st)
+}
+
+pub fn draw_card<Msg>(mut v: ui.View<Msg>, key: str, body: (mut ui.View<Msg>) -> ()) {
+    let st = v.style(ui.Style {
+        bg: .Some(c_card())
+        border: .Some(c_line())
+        border_w: 1.0
+        radius: 12.0
+        squircle: true
+        pad: ui.Insets.xy(26.0, 22.0)
+    })
+    v.col(key, ui.Box { w: .Fill, gap: 15.0, style: st }) { mut v =>
+        body(mut v)
+    }
+}
+
+pub fn draw_section<Msg>(mut v: ui.View<Msg>, key: str, title: str, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+        draw_caption(mut v, "${key}.cap", title)
+        draw_card(mut v, "${key}.card", body)
+    }
+}
+
+pub fn draw_hero_card<Msg>(mut v: ui.View<Msg>, key: str, body: (mut ui.View<Msg>) -> ()) {
+    let st = v.style(ui.Style {
+        bg: .Some(c_card())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 12.0
+        squircle: true
+        pad: ui.Insets.xy(24.0, 20.0)
+    })
+    v.col(key, ui.Box { w: .Fill, gap: 10.0, style: st }) { mut v =>
+        body(mut v)
+    }
+}
+
+pub fn draw_btn_primary<Msg>(mut v: ui.View<Msg>, key: str, label: str, fill_w: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(c_crimson())
+        hover_bg: .Some(c_crimson_hover())
+        pressed_bg: .Some(c_crimson_pressed())
+        border: .Some(c_crimson())
+        hover_border: .Some(c_crimson_hover())
+        border_w: 1.0
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(16.0, 11.0)
+        color: .Some(c_white())
+        font: f_body(15.5)
+        text_align: .Some(.Center)
+    })
+    let w: ui.Sizing = if fill_w { .Fill } else { .Hug }
+    v.button_box(key, label, w, .Hug, st, move msg)
+}
+
+pub fn draw_btn_primary_icon<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    paint_icon: (mut ui.canvas.Ctx) -> (),
+    move msg: Msg
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(c_crimson())
+        hover_bg: .Some(c_crimson_hover())
+        pressed_bg: .Some(c_crimson_pressed())
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(14.0, 11.5)
+    })
+    let txt_st = v.style(ui.Style { color: .Some(c_white()), font: f_body(15.5) })
+    v.row(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 9.0, style: st }) { mut v =>
+        v.canvas_static("${key}.ico", ui.Size.new(17.0, 17.0), paint_icon)
+        v.text("${key}.txt", label, txt_st)
+    }
+    v.on_click(move msg)
+}
+
+pub fn draw_btn_secondary<Msg>(mut v: ui.View<Msg>, key: str, label: str, fill_w: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(c_control())
+        hover_bg: .Some(c_control_hover())
+        pressed_bg: .Some(c_control_pressed())
+        border: .Some(c_line())
+        border_w: 1.0
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(16.0, 9.0)
+        color: .Some(c_text())
+        font: f_body(15.0)
+        text_align: .Some(.Center)
+    })
+    let w: ui.Sizing = if fill_w { .Fill } else { .Hug }
+    v.button_box(key, label, w, .Hug, st, move msg)
+}
+
+pub fn draw_btn_secondary_icon<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    paint_icon: (mut ui.canvas.Ctx) -> (),
+    move msg: Msg
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(c_control())
+        hover_bg: .Some(c_control_hover())
+        pressed_bg: .Some(c_control_pressed())
+        border: .Some(c_line())
+        border_w: 1.0
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(14.0, 10.5)
+    })
+    let txt_st = v.style(ui.Style { color: .Some(c_text()), font: f_body(15.5) })
+    v.row(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 9.0, style: st }) { mut v =>
+        v.canvas_static("${key}.ico", ui.Size.new(17.0, 17.0), paint_icon)
+        v.text("${key}.txt", label, txt_st)
+    }
+    v.on_click(move msg)
+}
+
+pub fn draw_btn_secondary_icon_hug<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    paint_icon: (mut ui.canvas.Ctx) -> (),
+    move msg: Msg
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(c_control())
+        hover_bg: .Some(c_control_hover())
+        pressed_bg: .Some(c_control_pressed())
+        border: .Some(c_line())
+        border_w: 1.0
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(18.0, 11.0)
+    })
+    let txt_st = v.style(ui.Style { color: .Some(c_text()), font: f_body(15.5) })
+    v.row(key, ui.Box { w: .Hug, min_w: 158.0, align: .Center, justify: .Center, gap: 9.0, style: st }) { mut v =>
+        v.canvas_static("${key}.ico", ui.Size.new(17.0, 17.0), paint_icon)
+        v.text("${key}.txt", label, txt_st)
+    }
+    v.on_click(move msg)
+}
+
+pub fn draw_btn_ghost<Msg>(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(c_control_hover())
+        pressed_bg: .Some(c_control())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(14.0, 9.0)
+        color: .Some(c_text())
+        font: f_body(14.5)
+        text_align: .Some(.Center)
+    })
+    v.button_box(key, label, .Hug, .Hug, st, move msg)
+}
+
+pub fn draw_btn_danger<Msg>(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(c_danger_hover())
+        pressed_bg: .Some(c_danger_pressed())
+        border: .Some(c_danger_border())
+        border_w: 1.0
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(14.0, 10.5)
+        color: .Some(c_danger_text())
+        font: f_body(15.5)
+        text_align: .Some(.Center)
+    })
+    v.button_box(key, label, .Fill, .Hug, st, move msg)
+}
+
+// Exact match to `theme::nav_item`: #141414 pill + spring-animated crisp 3px crimson bar on left.
+pub fn draw_nav_item<Msg>(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) {
+    let bh = v.spring("${key}.b", if active { 22.0 } else { 0.0 }, motion.SWIFT)
+    let st = v.style(ui.Style {
+        bg: .Some(if active { c_control() } else { ui.Color.clear() })
+        hover_bg: .Some(c_control_hover())
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(0.0, 0.0)
+        transition: .Inherit
+    })
+    let bar_st = v.style(ui.Style {
+        bg: .Some(c_crimson())
+        radius: 1.5
+        opacity: if bh > 0.5 { 1.0 } else { 0.0 }
+        transition: .Inherit
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(if active { c_white() } else { c_muted() })
+        font: f_body(16.0)
+        transition: .Inherit
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 14.0, style: st }) { mut v =>
+        v.rect("${key}.bar", ui.Box { w: .Fixed(3.0), h: .Fixed(bh), style: bar_st })
+        v.text("${key}.t", label, txt_st)
+    }
+    v.on_click(move msg)
+}
+
+pub fn draw_toggle<Msg>(mut v: ui.View<Msg>, key: str, on: bool, move msg: Msg) {
+    // True critically-damped spring slide for the toggle knob at native refresh rate (up to 240 Hz)!
+    let kx = v.spring("${key}.k", if on { 22.0 } else { 0.0 }, motion.SWIFT)
+    let track_st = v.style(ui.Style {
+        bg: .Some(if on { c_crimson() } else { c_toggle_off_track() })
+        hover_bg: .Some(if on { c_crimson_hover() } else { c_control_hover() })
+        radius: 13.0
+        pad: ui.Insets { left: 3.0 + kx, top: 3.0, right: 3.0, bottom: 3.0 }
+        transition: .Inherit
+    })
+    let knob_st = v.style(ui.Style {
+        bg: .Some(c_white())
+        radius: 10.0
+    })
+    v.row(
+        key,
+        ui.Box {
+            w: .Fixed(48.0)
+            h: .Fixed(26.0)
+            align: .Center
+            justify: .Start
+            style: track_st
+        }
+    ) { mut v =>
+        v.rect("${key}.knob", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: knob_st })
+    }
+    v.on_click(move msg)
+}
+
+// 1:1 Blippy slider: 6px crimson/dark capsule track + 26px hollow dark circle knob with white ring.
+pub fn draw_blippy_slider<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    key: str,
+    value: f32,
+    min_v: f32,
+    max_v: f32,
+    step: f32,
+    width: f32,
+    disabled: bool,
+    on_change: f32 -> Msg
+) {
+    let knob_d: f32 = 26.0
+    let track_h: f32 = 6.0
+    let w = if width > knob_d { width } else { knob_d }
+    let span = if max_v > min_v { max_v - min_v } else { 1.0 }
+    let ratio = ui.clamp01((value - min_v) / span)
+    let travel = w - knob_d
+    let thumb_x = travel * ratio
+    let fill_w = if ratio > 0.0 { thumb_x + knob_d * 0.5 } else { 0.0 }
+    let root_st = v.style(ui.Style { opacity: if disabled { 0.45 } else { 1.0 } })
+    let track_bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2A2A2Au32, 1.0)), corners: .Capsule, clip_children: true })
+    let fill_st = v.style(ui.Style { bg: .Some(c_crimson()), corners: .Capsule, opacity: if ratio > 0.0 { 1.0 } else { 0.0 } })
+    let knob_st = v.style(ui.Style {
+        corners: .Circle
+        bg: .Some(c_card())
+        border: .Some(c_white())
+        hover_border: .Some(c_crimson_hover())
+        border_w: 1.8
+        transition: .Inherit
+    })
+    let hit_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(30.0), style: root_st }) { mut v =>
+        v.stack("${key}.vis", ui.Box.fill()) { mut v =>
+            v.decorative()
+            v.row("${key}.tr", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                v.row("${key}.trk", ui.Box { w: .Fill, h: .Fixed(track_h), style: track_bg }) { mut v =>
+                    v.col("${key}.fl", ui.Box { w: .Fixed(fill_w), h: .Fill, style: fill_st }) { mut _v => {} }
+                }
+            }
+            let kp_st = v.style(ui.Style { pad: ui.Insets { left: thumb_x, top: 0.0, right: travel - thumb_x, bottom: 0.0 } })
+            v.row("${key}.kr", ui.Box { w: .Fill, h: .Fill, align: .Center, style: kp_st }) { mut v =>
+                v.col("${key}.k", ui.Box { w: .Fixed(knob_d), h: .Fixed(knob_d), style: knob_st }) { mut _v => {} }
+            }
+        }
+        if !disabled {
+            let dummy = on_change(value)
+            v.button_box("${key}.hit", "", .Fill, .Fill, hit_st, move dummy)
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                if ev.kind is .Cancel { return .None }
+                let s = ev.rect.w - knob_d
+                let r = if s > 0.0 { ui.clamp01((ev.x - ev.rect.x - knob_d * 0.5) / s) } else { 0.0 }
+                let raw = min_v + r * span
+                let snapped = if step > 0.0 {
+                    min_v + std.f32.round((raw - min_v) / step) * step
+                } else {
+                    raw
+                }
+                let clamped = if snapped < min_v { min_v } else if snapped > max_v { max_v } else { snapped }
+                if clamped == value { .None } else { .Some(on_change(clamped)) }
+            })
+        }
+    }
+}
+
+pub fn draw_keycap<Msg>(mut v: ui.View<Msg>, key: str, label: str, waiting: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if waiting { c_crimson() } else { c_control() })
+        hover_bg: .Some(if waiting { c_crimson_hover() } else { c_control_hover() })
+        border: .Some(if waiting { c_crimson_hover() } else { c_border() })
+        border_w: 1.0
+        radius: 10.0
+        squircle: true
+        pad: ui.Insets.xy(28.0, 20.0)
+        color: .Some(c_white())
+        font: f_num(28.0)
+        text_align: .Some(.Center)
+    })
+    v.button_box(key, label, .Hug, .Hug, st, move msg)
+}
+
+// Fluid lateral-sliding segmented control powered by Blood's native `v.spring` (up to 240 Hz)!
+pub fn draw_seg_anim<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    labels: [str],
+    choice: u64,
+    track_w: f32,
+    pick: u64 -> Msg
+) {
+    let n = labels.len()
+    let safe_w = if track_w > 60.0 { track_w } else { 200.0 }
+    let inner_w = safe_w - 4.0
+    let slot_w = if n > 0u64 { inner_w / n.to_f32() } else { inner_w }
+    let clamped_c = if choice < n { choice } else { 0u64 }
+    let tgt_x = clamped_c.to_f32() * slot_w
+    let slide_x = v.spring("${key}.sx", tgt_x, motion.SNAP)
+    let show_pill = choice < n
+
+    let track_st = v.style(ui.Style {
+        bg: .Some(c_control())
+        radius: 8.0
+        squircle: true
+        pad: ui.Insets.all(2.0)
+    })
+    let div_st = v.style(ui.Style { bg: .Some(c_border()) })
+    let pill_st = v.style(ui.Style {
+        bg: .Some(c_seg_thumb())
+        border: .Some(c_crimson())
+        border_w: 1.0
+        radius: 6.0
+        squircle: true
+        opacity: if show_pill { 1.0 } else { 0.0 }
+    })
+    let pill_pad = v.style(ui.Style {
+        pad: ui.Insets { left: slide_x, top: 0.0, right: 0.0, bottom: 0.0 }
+    })
+    let act_txt = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        radius: 6.0
+        pad: ui.Insets.xy(2.0, 8.0)
+        color: .Some(c_white())
+        font: f_num(13.5)
+        text_align: .Some(.Center)
+        transition: .Inherit
+    })
+    let idle_txt = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(c_control_hover())
+        radius: 6.0
+        pad: ui.Insets.xy(2.0, 8.0)
+        color: .Some(c_muted())
+        hover_color: .Some(c_text())
+        font: f_num(13.5)
+        text_align: .Some(.Center)
+        transition: .Inherit
+    })
+
+    v.stack(key, ui.Box { w: .Fixed(safe_w), h: .Fixed(36.0), style: track_st }) { mut v =>
+        v.row("${key}.pwrap", ui.Box { w: .Fill, h: .Fill, style: pill_pad }) { mut v =>
+            v.decorative()
+            v.rect("${key}.pill", ui.Box { w: .Fixed(slot_w), h: .Fill, style: pill_st })
+        }
+        v.row("${key}.lbls", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0 }) { mut v =>
+            let i: u64 = 0u64
+            while i < n {
+                if i > 0u64 && i != choice && (i - 1u64) != choice {
+                    v.rect("${key}.d${i}", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: div_st })
+                }
+                let st = if i == choice { act_txt } else { idle_txt }
+                v.button_box("${key}.${i}", labels[i], .Fill, .Fill, st, pick(i))
+                i += 1u64
+            }
+        }
+    }
+}
+
+// 1:1 segmented control matching `theme::seg`: full-width #141414 track, subtle dividers,
+// #280911 active pill with 1px #E11D48 border. Stretches cleanly across all window dimensions.
+pub fn draw_seg<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    labels: [str],
+    choice: u64,
+    pick: u64 -> Msg
+) {
+    let track_st = v.style(ui.Style {
+        bg: .Some(c_control())
+        radius: 8.0
+        squircle: true
+        pad: ui.Insets.all(2.0)
+    })
+    let div_st = v.style(ui.Style { bg: .Some(c_border()) })
+    let thumb_st = v.style(ui.Style {
+        bg: .Some(c_seg_thumb())
+        border: .Some(c_crimson())
+        border_w: 1.0
+        radius: 6.0
+        squircle: true
+        pad: ui.Insets.xy(2.0, 8.0)
+        color: .Some(c_white())
+        font: f_num(13.5)
+        text_align: .Some(.Center)
+        transition: .Inherit
+    })
+    let idle_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(c_control_hover())
+        radius: 6.0
+        squircle: true
+        pad: ui.Insets.xy(2.0, 8.0)
+        color: .Some(c_muted())
+        hover_color: .Some(c_text())
+        font: f_num(13.5)
+        text_align: .Some(.Center)
+        transition: .Inherit
+    })
+    v.row(key, ui.Box { w: .Fill, align: .Center, gap: 0.0, style: track_st }) { mut v =>
+        let i: u64 = 0u64
+        while i < labels.len() {
+            if i > 0u64 && i != choice && (i - 1u64) != choice {
+                v.rect("${key}.d${i}", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: div_st })
+            }
+            let st = if i == choice { thumb_st } else { idle_st }
+            v.button_box("${key}.${i}", labels[i], .Fill, .Hug, st, pick(i))
+            i += 1u64
+        }
+    }
+}
+
+pub fn draw_val_pill<Msg>(mut v: ui.View<Msg>, key: str, label: str, active: bool) {
+    let pill_st = v.style(ui.Style {
+        bg: .Some(c_control())
+        border: .Some(c_line())
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(11.0, 6.0)
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(if active { c_text() } else { c_muted() })
+        font: f_num(14.5)
+    })
+    v.row(key, ui.Box { w: .Hug, min_w: 68.0, align: .Center, justify: .Center, style: pill_st }) { mut v =>
+        v.text("${key}.t", label, txt_st)
+    }
+}
+
+pub fn draw_hint<Msg>(mut v: ui.View<Msg>, key: str, text: str) {
+    let st = v.style(ui.Style { color: .Some(c_muted()), font: f_body(13.5) })
+    v.text(key, text, st)
+}
+
+pub fn draw_row<Msg>(mut v: ui.View<Msg>, key: str, label: str, label_w: f32, body: (mut ui.View<Msg>) -> ()) {
+    let lbl_st = v.style(ui.Style { color: .Some(c_text()), font: f_body(16.0) })
+    v.row(key, ui.Box { w: .Fill, min_h: 36.0, align: .Center, gap: 12.0 }) { mut v =>
+        v.row("${key}.lw", ui.Box { w: .Fixed(label_w), align: .Center }) { mut v =>
+            v.text("${key}.l", label, lbl_st)
+        }
+        v.row("${key}.cw", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            body(mut v)
+        }
+    }
+}

@@ -1,0 +1,802 @@
+namespace blippy_ui_native
+
+// 1:1 Blippy Settings UI (`--settings`) built natively in Blood `pkg/ui` (D3D12 + DirectWrite).
+// Uses `ui.app.Runner` for direct HWND access to implement the frameless Custom Title Bar,
+// native drag, Aero Snap, minimize/maximize/close, live hotkey capture, and periodic refresh.
+
+priv const WIN_MAIN: u32 = 0u32
+priv const SIDEBAR_W: f32 = 296.0
+priv const PAGE_PAD_X: f32 = 30.0
+priv const PAGE_PAD_Y: f32 = 18.0
+priv const TWO_COL_GAP: f32 = 24.0
+priv const TWO_COL_BREAK: f32 = 960.0
+priv const SUBPAGE_MAX_W: f32 = 1080.0
+priv const LABEL_W_WIDE: f32 = 186.0
+priv const LABEL_W_NARROW: f32 = 122.0
+
+priv fn fmt_hotkey(mods: u32, vk: u32, lang_id: i32) -> str needs { SettingsHost } {
+    if vk == 0u32 {
+        return tr3(lang_id, "Sin asignar", "Not set", "Não definido")
+    }
+    let s = ""
+    if (mods & 2u32) != 0u32 { s = "${s}Ctrl + " }
+    if (mods & 1u32) != 0u32 { s = "${s}Alt + " }
+    if (mods & 4u32) != 0u32 { s = "${s}Shift + " }
+    let key = SettingsHost.vk_name(vk)
+    if key.is_empty() { "${s}Key" } else { "${s}${key}" }
+}
+
+priv fn effective_clips_dir(s: SettingsState) -> str {
+    if !s.cfg.output_dir.is_empty() { s.cfg.output_dir.clone() } else { s.videos_dir.clone() }
+}
+
+priv fn mic_display(s: SettingsState) -> str {
+    let def_lbl = tr3(s.lang_id, "Predeterminado de Windows", "Windows default", "Padrão do Windows")
+    if s.cfg.mic_device.is_empty() { return def_lbl }
+    let i: u64 = 0u64
+    while i < s.mics.len() {
+        if s.mics[i].id == s.cfg.mic_device {
+            return if s.mics[i].name.is_empty() { def_lbl } else { s.mics[i].name.clone() }
+        }
+        i += 1u64
+    }
+    tr3(s.lang_id, "Micrófono desconectado", "Microphone disconnected", "Microfone desconectado")
+}
+
+priv fn save_and_reload(s: SettingsState) needs { SettingsHost } {
+    if s.config_path.is_empty() { return }
+    let json = serialize_config(s.cfg)
+    if SettingsHost.save_config_atomic(s.config_path, json) {
+        let _ = SettingsHost.post_tray(WM_APP_RELOAD, 0u64)
+    }
+}
+
+priv fn end_capture(mut s: SettingsState) needs { SettingsHost } {
+    if s.capturing != ACTION_NONE {
+        s.capturing = ACTION_NONE
+        let _ = SettingsHost.post_tray(WM_HOTKEY_SUSPEND, 0u64)
+    }
+}
+
+// ---------- Page Title Bar (Custom Title Bar: drag region + flat _, □, × controls) ----------
+
+priv fn draw_title_bar(mut v: ui.View<SettingsMsg>, title: str, sub: str) {
+    let title_st = v.style(ui.Style { color: .Some(c_text()), font: f_cap(30.0, -0.3) })
+    let sub_st = v.style(ui.Style { color: .Some(c_muted()), font: f_body(16.0) })
+    let min_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(c_win_min_hover())
+        radius: 6.0
+    })
+    let win_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(c_crimson_tint())
+        radius: 6.0
+    })
+    v.row("titlebar", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+        v.row("tb.drag", ui.Box { w: .Fill, align: .Start }) { mut v =>
+            v.col("tb.text", ui.Box { gap: 3.0 }) { mut v =>
+                v.text("tb.h1", title, title_st)
+                v.text("tb.sub", sub, sub_st)
+            }
+        }
+        v.on_drag(|ev| {
+            if ev.kind == ui.DragKind.Start { .Some(SettingsMsg.WinStartDrag(ev)) } else { .None }
+        })
+        v.row("tb.ctl", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            v.row("tb.min.w", ui.Box { w: .Fixed(34.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: min_st }) { mut v =>
+                v.canvas_static("tb.min", ui.Size.new(34.0, 30.0), paint_win_min)
+            }
+            v.on_click(SettingsMsg.WinMinimize)
+            v.row("tb.max.w", ui.Box { w: .Fixed(34.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: win_st }) { mut v =>
+                v.canvas_static("tb.max", ui.Size.new(34.0, 30.0), paint_win_max)
+            }
+            v.on_click(SettingsMsg.WinToggleMaximize)
+            v.row("tb.cls.w", ui.Box { w: .Fixed(34.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: win_st }) { mut v =>
+                v.canvas_static("tb.cls", ui.Size.new(34.0, 30.0), paint_win_close)
+            }
+            v.on_click(SettingsMsg.WinClose)
+        }
+    }
+}
+
+// ---------- Audio Channel Row (1:1 toggle + hollow-ring slider + pill %) ----------
+
+priv fn draw_volume_block(
+    mut v: ui.View<SettingsMsg>,
+    key: str,
+    label: str,
+    hint: str,
+    slider_w: f32,
+    on: bool,
+    vol: u32,
+    max_vol: f32,
+    move toggle_msg: SettingsMsg,
+    on_vol: f32 -> SettingsMsg
+) {
+    v.col(key, ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+        v.row("${key}.r", ui.Box { w: .Fill, min_h: 36.0, align: .Center, gap: 12.0 }) { mut v =>
+            v.row("${key}.lw", ui.Box { w: .Fixed(112.0), align: .Center }) { mut v =>
+                let lst = v.style(ui.Style { color: .Some(c_text()), font: f_body(16.0) })
+                v.text("${key}.l", label, lst)
+            }
+            draw_toggle(mut v, "${key}.tg", on, move toggle_msg)
+            draw_blippy_slider(mut v, "${key}.sl", vol.to_f32(), 0.0, max_vol, 1.0, slider_w, !on, on_vol)
+            draw_val_pill(mut v, "${key}.pct", "${vol} %", on)
+        }
+        draw_hint(mut v, "${key}.h", hint)
+    }
+}
+
+priv fn draw_recording_card(
+    s: SettingsState,
+    mut v: ui.View<SettingsMsg>,
+    l: i32,
+    card_w: f32,
+    dur_txt: str,
+    max_s: u32,
+    ram_mb: u32,
+    clips_dir: str,
+    val_num: ui.StyleId,
+    muted_txt: ui.StyleId
+) {
+    let label_w = if card_w < 680.0 { LABEL_W_NARROW } else { LABEL_W_WIDE }
+    // Inner card padding = 26*2 = 52; row gap = 12; value pill ~72; slider gap = 10.
+    let inner_w = card_w - 52.0
+    let seg_w = if inner_w - label_w - 12.0 > 180.0 { inner_w - label_w - 12.0 } else { 180.0 }
+    let rec_slider_w = if inner_w - label_w - 106.0 > 80.0 { inner_w - label_w - 106.0 } else { 80.0 }
+
+    draw_section(mut v, "sec.rec", tr3(l, "GRABACIÓN", "RECORDING", "GRAVAÇÃO")) { mut v =>
+        draw_row(mut v, "r.dur", tr3(l, "Duración del clip", "Clip length", "Duração do clipe"), label_w) { mut v =>
+            draw_blippy_slider(mut v, "r.dur.sl", s.cfg.seconds.to_f32(), 5.0, max_s.to_f32(), 5.0, rec_slider_w, false, |val| SettingsMsg.SetSecondsSlider(val))
+            draw_val_pill(mut v, "r.dur.v", dur_txt, true)
+        }
+        draw_hint(mut v, "r.dur.h", tr3(l, "Guarda los últimos ${dur_txt} antes de apretar la tecla.", "Saves the last ${dur_txt} before you press the key.", "Salva os últimos ${dur_txt} antes de você apertar a tecla."))
+        draw_divider(mut v, "r.d1")
+
+        draw_row(mut v, "r.q", tr3(l, "Calidad", "Quality", "Qualidade"), label_w) { mut v =>
+            draw_seg_anim(mut v, "r.q.s", [tr3(l, "Baja", "Low", "Baixa"), tr3(l, "Media", "Medium", "Média"), tr3(l, "Alta", "High", "Alta"), tr3(l, "Personalizada", "Custom", "Personalizada")], quality_choice(s), seg_w, |i| SettingsMsg.PickQuality(i))
+        }
+        if quality_choice(s) == 3u64 {
+            draw_row(mut v, "r.mb", "", label_w) { mut v =>
+                draw_blippy_slider(mut v, "r.mb.sl", s.cfg.bitrate_mbps.to_f32(), 5.0, 150.0, 1.0, rec_slider_w - 28.0, false, |val| SettingsMsg.SetBitrateSlider(val))
+                draw_val_pill(mut v, "r.mb.v", "${s.cfg.bitrate_mbps} Mbps", true)
+            }
+        }
+
+        draw_row(mut v, "r.cod", tr3(l, "Códec", "Codec", "Codec"), label_w) { mut v =>
+            draw_seg_anim(mut v, "r.cod.s", ["H.264", "H.265 (HEVC)"], if s.cfg.codec == "hevc" { 1u64 } else { 0u64 }, seg_w, |i| SettingsMsg.PickCodec(i))
+        }
+        draw_hint(mut v, "r.cod.h", tr3(l, "H.264: máxima compatibilidad. H.265: ~40% menos RAM y archivo.", "H.264: widest compatibility. H.265: ~40% less RAM & file size.", "H.264: maior compatibilidade. H.265: ~40% menos RAM e arquivo."))
+
+        draw_row(mut v, "r.res", tr3(l, "Resolución", "Resolution", "Resolução"), label_w) { mut v =>
+            draw_seg_anim(mut v, "r.res.s", [tr3(l, "Como el monitor", "Monitor", "Monitor"), "1440p", "1080p", "720p"], res_choice(s.cfg.resolution), seg_w, |i| SettingsMsg.PickRes(i))
+        }
+        draw_hint(mut v, "r.res.h", tr3(l, "Con la forma de tu monitor: menos resolución, clips más livianos.", "Matches your monitor aspect ratio: lower resolution means smaller clips.", "Segue o formato do seu monitor: menos resolução, clipes mais leves."))
+
+        draw_row(mut v, "r.fps", tr3(l, "Cuadros por segundo", "Frames per second", "Quadros por segundo"), label_w) { mut v =>
+            draw_seg_anim(mut v, "r.fps.s", ["30", "60", "120"], fps_choice(s.cfg.fps), seg_w, |i| SettingsMsg.PickFps(i))
+        }
+        draw_divider(mut v, "r.d2")
+
+        draw_row(mut v, "r.mode", tr3(l, "Qué se graba", "What's recorded", "O que gravar"), label_w) { mut v =>
+            draw_seg_anim(mut v, "r.mode.s", [tr3(l, "Toda la pantalla", "Whole screen", "Tela inteira"), tr3(l, "Solo juegos", "Games only", "Só jogos")], if s.cfg.capture_mode == "juegos" { 1u64 } else { 0u64 }, seg_w, |i| SettingsMsg.PickMode(i))
+        }
+        draw_divider(mut v, "r.d3")
+
+        draw_row(mut v, "r.ram", tr3(l, "Memoria", "Memory", "Memória"), label_w) { mut v =>
+            let ram_txt = if s.cfg.capture_mode == "juegos" {
+                tr3(l, "~1.6 MB en espera · ~${ram_mb} MB grabando", "~1.6 MB idle · ~${ram_mb} MB recording", "~1.6 MB em espera · ~${ram_mb} MB gravando")
+            } else {
+                tr3(l, "~${ram_mb} MB promedio", "~${ram_mb} MB average", "~${ram_mb} MB em média")
+            }
+            v.text("r.ram.v", ram_txt, val_num)
+        }
+        draw_hint(mut v, "r.ram.h", tr3(l, "Estimación promedio grabando. En espera: ~1.6 MB WS (~3.4 MB privada, 4 hilos).", "Average estimate while recording. Idle: ~1.6 MB WS (~3.4 MB private, 4 threads).", "Estimativa média gravando. Em espera: ~1.6 MB WS (~3.4 MB privada, 4 threads)."))
+        draw_divider(mut v, "r.d4")
+
+        draw_row(mut v, "r.dir", tr3(l, "Carpeta", "Folder", "Pasta"), label_w) { mut v =>
+            v.row("r.dir.in", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                v.text("r.dir.p", clips_dir, muted_txt)
+                draw_btn_secondary(mut v, "r.dir.b", tr3(l, "Cambiar", "Change", "Alterar"), false, SettingsMsg.PickFolder)
+            }
+        }
+    }
+}
+
+priv fn draw_audio_and_editor(
+    s: SettingsState,
+    mut v: ui.View<SettingsMsg>,
+    l: i32,
+    card_w: f32,
+    bold_txt: ui.StyleId,
+    drop_st: ui.StyleId,
+    drop_panel_st: ui.StyleId,
+    drop_item_sel: ui.StyleId,
+    drop_item_idle: ui.StyleId
+) needs { SettingsHost } {
+    // Inner card padding = 26*2 = 52; label = 112; toggle = 48; pill = 72; 3 gaps of 12 = 36 -> 268.
+    let aud_slider_w = if card_w - 52.0 - 278.0 > 70.0 { card_w - 52.0 - 278.0 } else { 70.0 }
+
+    draw_section(mut v, "sec.aud", "AUDIO") { mut v =>
+        draw_volume_block(
+            mut v, "a.game",
+            tr3(l, "Juego", "Game", "Jogo"),
+            tr3(l, "Se aísla por proceso cuando hay un juego en pantalla completa.", "Isolated per process when a game is fullscreen.", "Isolado por processo quando há um jogo em tela cheia."),
+            aud_slider_w,
+            s.cfg.game_audio, s.cfg.game_volume, 100.0,
+            SettingsMsg.ToggleGameAudio, |val| SettingsMsg.SetGameVol(val)
+        )
+        draw_divider(mut v, "a.d1")
+        draw_volume_block(
+            mut v, "a.desk",
+            tr3(l, "Escritorio", "Desktop", "Área de trabalho"),
+            tr3(l, "Todo lo demás: Discord, música, navegador.", "Everything else: Discord, music, browser.", "Todo o resto: Discord, música, navegador."),
+            aud_slider_w,
+            s.cfg.desktop_audio, s.cfg.desktop_volume, 100.0,
+            SettingsMsg.ToggleDeskAudio, |val| SettingsMsg.SetDeskVol(val)
+        )
+        draw_divider(mut v, "a.d2")
+        draw_volume_block(
+            mut v, "a.mic",
+            tr3(l, "Micrófono", "Microphone", "Microfone"),
+            tr3(l, "Tu voz mezclada en el clip.", "Your voice mixed into the clip.", "Sua voz mixada no clipe."),
+            aud_slider_w,
+            s.cfg.mic_audio, s.cfg.mic_volume, 200.0,
+            SettingsMsg.ToggleMicAudio, |val| SettingsMsg.SetMicVol(val)
+        )
+        if s.cfg.mic_audio {
+            v.row("a.mic.row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                v.button_box("a.mic.btn", mic_display(s), .Fill, .Hug, drop_st, SettingsMsg.ToggleMicDropdown)
+                draw_btn_secondary(mut v, "a.mic.ref", tr3(l, "Actualizar", "Refresh", "Atualizar"), false, SettingsMsg.RefreshMics)
+            }
+            if s.mic_open {
+                v.col("a.mic.pop", ui.Box { w: .Fill, gap: 2.0, style: drop_panel_st }) { mut v =>
+                    let def_lbl = tr3(l, "Predeterminado de Windows", "Windows default", "Padrão do Windows")
+                    let i: u64 = 0u64
+                    while i < s.mics.len() {
+                        let item = s.mics[i]
+                        let is_sel = (i == 0u64 && s.cfg.mic_device.is_empty()) || (!item.id.is_empty() && item.id == s.cfg.mic_device)
+                        let lbl = if i == 0u64 || item.name.is_empty() { def_lbl.clone() } else { item.name.clone() }
+                        v.button_box("a.mic.opt.${i}", lbl, .Fill, .Hug, if is_sel { drop_item_sel } else { drop_item_idle }, SettingsMsg.SelectMic(i))
+                        i += 1u64
+                    }
+                }
+            }
+        }
+    }
+
+    draw_hero_card(mut v, "hero.ed") { mut v =>
+        let ed_title = v.style(ui.Style { color: .Some(c_text()), font: f_cap(19.0, -0.2) })
+        v.row("ed.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+            v.col("ed.info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("ed.t", tr3(l, "Editor de clips", "Clip editor", "Editor de clipes"), ed_title)
+                draw_hint(mut v, "ed.s", tr3(l, "Recortá, uní y exportá tus jugadas en un solo video.", "Trim, join and export your plays into a single video.", "Corte, junte e exporte suas jogadas em um só vídeo."))
+                let cinfo = if s.clip_count == 0u32 {
+                    tr3(l, "Todavía no hay clips guardados.", "No saved clips yet.", "Ainda não há clipes salvos.")
+                } else {
+                    let when = fmt_ago(s.last_clip_unix, s.now_unix, l)
+                    tr3(l, "${s.clip_count} clips guardados · el último ${when}", "${s.clip_count} saved clips · last one ${when}", "${s.clip_count} clipes salvos · o último ${when}")
+                }
+                draw_hint(mut v, "ed.cnt", cinfo)
+            }
+            draw_btn_secondary_icon_hug(mut v, "ed.btn", tr3(l, "Abrir editor", "Open editor", "Abrir editor"), paint_icon_film, SettingsMsg.OpenEditor)
+        }
+    }
+}
+
+// ---------- Full 1:1 Settings View ----------
+
+priv fn draw_settings(s: SettingsState, mut v: ui.View<SettingsMsg>) needs { SettingsHost } {
+    let l = s.lang_id
+    let root_st = v.style(ui.Style { bg: .Some(c_bg()) })
+    let side_st = v.style(ui.Style {
+        bg: .Some(c_card())
+        border: .Some(c_line())
+        border_w: 1.0
+        pad: ui.Insets.xy(18.0, 20.0)
+    })
+    let brand_st = v.style(ui.Style { color: .Some(c_white()), font: f_cap(44.0, -0.8) })
+    let status_st = v.style(ui.Style {
+        bg: .Some(c_bg())
+        border: .Some(c_line())
+        border_w: 1.0
+        radius: 9.0
+        squircle: true
+        pad: ui.Insets.all(15.0)
+    })
+    let dot_on = v.style(ui.Style { bg: .Some(c_crimson()), radius: 5.0 })
+    let dot_off = v.style(ui.Style { bg: .Some(c_muted()), radius: 5.0 })
+    let bold_txt = v.style(ui.Style { color: .Some(c_text()), font: f_body(16.0) })
+    let ed_title = v.style(ui.Style { color: .Some(c_text()), font: f_cap(19.0, -0.2) })
+    let muted_txt = v.style(ui.Style { color: .Some(c_muted()), font: f_body(14.0) })
+    let hero_t = v.style(ui.Style { color: .Some(c_text()), font: f_cap(23.0, -0.2) })
+    let val_num = v.style(ui.Style { color: .Some(c_text()), font: f_num(16.5) })
+    let drop_st = v.style(ui.Style {
+        bg: .Some(c_control())
+        hover_bg: .Some(c_control_hover())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(12.0, 9.0)
+        color: .Some(c_text())
+        font: f_body(14.5)
+        text_align: .Some(.Left)
+    })
+    let drop_panel_st = v.style(ui.Style {
+        bg: .Some(c_card())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 8.0
+        squircle: true
+        pad: ui.Insets.all(4.0)
+    })
+    let drop_item_sel = v.style(ui.Style {
+        bg: .Some(c_crimson_tint())
+        border: .Some(c_crimson())
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        color: .Some(c_white())
+        font: f_body(12.5)
+        text_align: .Some(.Left)
+    })
+    let drop_item_idle = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(c_control_hover())
+        radius: 5.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        color: .Some(c_muted())
+        hover_color: .Some(c_text())
+        font: f_body(12.5)
+        text_align: .Some(.Left)
+    })
+
+    let save_hk = fmt_hotkey(s.cfg.hotkey_mods, s.cfg.hotkey_vk, l)
+    let dur_txt = fmt_secs(s.cfg.seconds)
+    let max_s = cfg_max_seconds(s.cfg, s.total_ram_bytes)
+    let ram_mb = cfg_typical_ram_mb(s.cfg)
+    let clips_dir = effective_clips_dir(s)
+
+    let live_w = s.win_w
+    let avail = if live_w - SIDEBAR_W - (PAGE_PAD_X * 2.0) > 360.0 {
+        live_w - SIDEBAR_W - (PAGE_PAD_X * 2.0)
+    } else {
+        360.0
+    }
+    let two_col = avail >= TWO_COL_BREAK
+    let left_frac = if avail < 1200.0 { 0.58 } else { 0.56 }
+    let left_w = if two_col { ((avail - TWO_COL_GAP) * left_frac).floor() } else { avail }
+    let right_w = if two_col {
+        let rw = avail - TWO_COL_GAP - left_w
+        if rw > 340.0 { rw } else { 340.0 }
+    } else {
+        avail
+    }
+    let sub_w = if avail < SUBPAGE_MAX_W { avail } else { SUBPAGE_MAX_W }
+
+    v.stack("root.stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
+            // ---------- Sidebar (260px, #0D0D0D, exact match to clippy/src/settings/mod.rs) ----------
+            v.col("side", ui.Box { w: .Fixed(SIDEBAR_W), h: .Fill, justify: .SpaceBetween, gap: 14.0, style: side_st }) { mut v =>
+                v.col("side.top", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+                    // Real Blippy emblem (exact blippy-sidebar-logo.png) + large Electrolize wordmark (draggable!)
+                    v.row("brand", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+                        v.canvas_static("brand.m", ui.Size.new(38.0, 50.0), paint_brand_mark)
+                        v.text("brand.t", "blippy", brand_st)
+                    }
+                    v.on_drag(|ev| {
+                        if ev.kind == ui.DragKind.Start { .Some(SettingsMsg.WinStartDrag(ev)) } else { .None }
+                    })
+
+                    // Live Status Card
+                    v.col("st", ui.Box { w: .Fill, gap: 8.0, style: status_st }) { mut v =>
+                        if s.main_running {
+                            v.row("st.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                v.row("st.l", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                                    v.rect("st.dot", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: if s.cfg.enabled { dot_on } else { dot_off } })
+                                    v.text("st.txt", if s.cfg.enabled { tr3(l, "Grabando", "Recording", "Gravando") } else { tr3(l, "En pausa", "Paused", "Pausado") }, bold_txt)
+                                }
+                                draw_toggle(mut v, "st.tg", s.cfg.enabled, SettingsMsg.ToggleEnabled)
+                            }
+                            let sub = if s.cfg.enabled {
+                                tr3(l, "${save_hk} guarda los últimos ${dur_txt}", "${save_hk} saves the last ${dur_txt}", "${save_hk} salva os últimos ${dur_txt}")
+                            } else {
+                                tr3(l, "No se está guardando nada", "Nothing is being saved", "Nada está sendo salvo")
+                            }
+                            v.text("st.sub", sub, muted_txt)
+                        } else {
+                            v.text("st.off", tr3(l, "La grabadora está cerrada", "The recorder is closed", "O gravador está fechado"), bold_txt)
+                            draw_btn_primary(mut v, "st.start", tr3(l, "Iniciar grabadora", "Start recorder", "Iniciar gravador"), true, SettingsMsg.StartRecorder)
+                        }
+                    }
+
+                    // Nav Items
+                    v.col("nav", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                        draw_nav_item(mut v, "nav.h", tr3(l, "Inicio", "Home", "Início"), s.page == PAGE_HOME, SettingsMsg.SetPage(PAGE_HOME))
+                        draw_nav_item(mut v, "nav.k", tr3(l, "Atajos", "Shortcuts", "Atalhos"), s.page == PAGE_KEYS, SettingsMsg.SetPage(PAGE_KEYS))
+                        draw_nav_item(mut v, "nav.g", tr3(l, "General", "General", "Geral"), s.page == PAGE_GENERAL, SettingsMsg.SetPage(PAGE_GENERAL))
+                    }
+                }
+
+                // Footer
+                v.col("side.foot", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                    if s.main_running {
+                        draw_btn_primary_icon(mut v, "f.ed", tr3(l, "Abrir editor", "Open editor", "Abrir editor"), paint_icon_film, SettingsMsg.OpenEditor)
+                    } else {
+                        draw_btn_secondary_icon(mut v, "f.ed", tr3(l, "Abrir editor", "Open editor", "Abrir editor"), paint_icon_film, SettingsMsg.OpenEditor)
+                    }
+                    draw_btn_secondary_icon(mut v, "f.dir", tr3(l, "Carpeta de clips", "Clips folder", "Pasta de clipes"), paint_icon_folder, SettingsMsg.OpenClipsFolder)
+                    draw_divider(mut v, "f.div")
+                    draw_btn_danger(mut v, "f.quit", tr3(l, "Salir de Blippy", "Quit Blippy", "Sair do Blippy"), SettingsMsg.AskQuit)
+                }
+            }
+
+            // ---------- Main Content Area (#000000) ----------
+            v.scroll("main.sc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(PAGE_PAD_X, PAGE_PAD_Y), align: .Center }) { mut v =>
+                if s.page == PAGE_HOME {
+                    v.col("main.home", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+                        draw_title_bar(mut v, tr3(l, "Inicio", "Home", "Início"), tr3(l, "Cómo se graban tus clips.", "How your clips are recorded.", "Como seus clipes são gravados."))
+
+                        // Top Hero: Save-clip keycap (full width, 1:1 interactive live capture)
+                        let waiting_save = s.capturing == ACTION_SAVE_CLIP
+                        draw_hero_card(mut v, "hero.key") { mut v =>
+                            v.row("hk.row", ui.Box { w: .Fill, align: .Center, gap: 26.0 }) { mut v =>
+                                let ktext = if waiting_save { tr3(l, "Apretá…", "Press…", "Aperte…") } else { save_hk }
+                                draw_keycap(mut v, "hk.cap", ktext, waiting_save, SettingsMsg.StartCapture(ACTION_SAVE_CLIP))
+                                v.col("hk.info", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                                    v.text("hk.t", tr3(l, "Tu tecla para guardar clips", "Your key to save clips", "Sua tecla para salvar clipes"), hero_t)
+                                    let hsub = if waiting_save {
+                                        tr3(l, "Esc cancela. Podés combinarla con Ctrl, Shift o Alt.", "Esc cancels. You can combine it with Ctrl, Shift or Alt.", "Esc cancela. Você pode combiná-la com Ctrl, Shift ou Alt.")
+                                    } else {
+                                        tr3(l, "Apretá ${save_hk} en cualquier momento, incluso en el juego, y se guardan los últimos ${dur_txt}.", "Press ${save_hk} at any time, even in game, and the last ${dur_txt} are saved.", "Aperte ${save_hk} a qualquer momento, até no jogo, e os últimos ${dur_txt} são salvos.")
+                                    }
+                                    draw_hint(mut v, "hk.s", hsub)
+                                    if !waiting_save {
+                                        draw_hint(mut v, "hk.tip", tr3(l, "Tocá la tecla para cambiarla.", "Click the key to change it.", "Clique na tecla para mudar."))
+                                    }
+                                    if !s.global_note.is_empty() && !waiting_save {
+                                        draw_hint(mut v, "hk.n", s.global_note)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Responsive 56% / 44% 2-column layout (matches clippy/src/settings/pages.rs:221)
+                        if two_col {
+                            v.row("cols", ui.Box { w: .Fill, gap: TWO_COL_GAP, align: .Start }) { mut v =>
+                                v.col("col.l", ui.Box { w: .Fixed(left_w), gap: 12.0 }) { mut v =>
+                                    draw_recording_card(s, mut v, l, left_w, dur_txt, max_s, ram_mb, clips_dir, val_num, muted_txt)
+                                }
+                                v.col("col.r", ui.Box { w: .Fixed(right_w), gap: 12.0 }) { mut v =>
+                                    draw_audio_and_editor(s, mut v, l, right_w, bold_txt, drop_st, drop_panel_st, drop_item_sel, drop_item_idle)
+                                }
+                            }
+                        } else {
+                            v.col("cols.stack", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+                                draw_recording_card(s, mut v, l, avail, dur_txt, max_s, ram_mb, clips_dir, val_num, muted_txt)
+                                draw_audio_and_editor(s, mut v, l, avail, bold_txt, drop_st, drop_panel_st, drop_item_sel, drop_item_idle)
+                            }
+                        }
+                    }
+                } else if s.page == PAGE_KEYS {
+                    v.col("main.keys", ui.Box { w: .Fixed(sub_w), gap: 14.0 }) { mut v =>
+                        draw_title_bar(mut v, tr3(l, "Atajos", "Shortcuts", "Atalhos"), tr3(l, "Teclas globales activas incluso dentro de un juego.", "Global keys active even inside a game.", "Teclas globais ativas mesmo dentro de um jogo."))
+                        draw_card(mut v, "card.keys") { mut v =>
+                            let actions: [u32; 4] = [ACTION_SAVE_CLIP, ACTION_TOGGLE_REC, ACTION_OPEN_EDITOR, ACTION_OPEN_FOLDER]
+                            let k: u64 = 0u64
+                            while k < 4u64 {
+                                let act = actions[k]
+                                let optional = act != ACTION_SAVE_CLIP
+                                if k > 0u64 { draw_divider(mut v, "k.div.${k}") }
+                                let (vk, mods) = hotkey_pair(s.cfg, act)
+                                let cap = s.capturing == act
+                                draw_row(mut v, "k.r.${k}", action_label(l, act), 190.0) { mut v =>
+                                    let btxt = if cap {
+                                        tr3(l, "Apretá una tecla…", "Press a key…", "Aperte uma tecla…")
+                                    } else {
+                                        fmt_hotkey(mods, vk, l)
+                                    }
+                                    if cap {
+                                        draw_btn_primary(mut v, "k.b.${k}", btxt, true, SettingsMsg.StartCapture(act))
+                                    } else {
+                                        draw_btn_secondary(mut v, "k.b.${k}", btxt, true, SettingsMsg.StartCapture(act))
+                                    }
+                                    if optional && vk != 0u32 && !cap {
+                                        draw_btn_ghost(mut v, "k.cl.${k}", tr3(l, "Quitar", "Remove", "Remover"), SettingsMsg.ClearHotkey(act))
+                                    }
+                                }
+                                k += 1u64
+                            }
+                            let note = if s.capturing != ACTION_NONE {
+                                tr3(l, "Esc cancela. Podés combinarla con Ctrl, Shift o Alt.", "Esc cancels. You can combine it with Ctrl, Shift or Alt.", "Esc cancela. Você pode combiná-la com Ctrl, Shift ou Alt.")
+                            } else if !s.global_note.is_empty() {
+                                s.global_note.clone()
+                            } else {
+                                tr3(l, "Los atajos del editor se cambian desde el propio editor.", "Editor shortcuts are changed inside the editor.", "Os atalhos do editor são alterados no próprio editor.")
+                            }
+                            draw_hint(mut v, "k.note", note)
+                        }
+                    }
+                } else {
+                    v.col("main.gen", ui.Box { w: .Fixed(sub_w), gap: 14.0 }) { mut v =>
+                        draw_title_bar(mut v, tr3(l, "General", "General", "Geral"), tr3(l, "Idioma, inicio con Windows y actualizaciones.", "Language, startup and updates.", "Idioma, inicialização e atualizações."))
+                        draw_section(mut v, "sec.pref", tr3(l, "PREFERENCIAS", "PREFERENCES", "PREFERÊNCIAS")) { mut v =>
+                            let g_seg_w = if sub_w - 52.0 - LABEL_W_WIDE - 12.0 > 240.0 { sub_w - 52.0 - LABEL_W_WIDE - 12.0 } else { 240.0 }
+                            draw_row(mut v, "g.lang", tr3(l, "Idioma", "Language", "Idioma"), LABEL_W_WIDE) { mut v =>
+                                draw_seg_anim(mut v, "g.lang.s", [tr3(l, "Automático", "Auto", "Auto"), "Español", "English", "Português"], lang_choice(s.cfg.language), g_seg_w, |i| SettingsMsg.PickLang(i))
+                            }
+                            draw_divider(mut v, "g.d1")
+                            draw_row(mut v, "g.snd", tr3(l, "Sonido al guardar", "Sound on save", "Som ao salvar"), LABEL_W_WIDE) { mut v =>
+                                v.row("g.snd.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                    draw_btn_secondary(mut v, "g.snd.t", tr3(l, "Probar sonido", "Test sound", "Testar som"), false, SettingsMsg.TestSound)
+                                    draw_toggle(mut v, "g.snd.tg", s.cfg.sound_on_save, SettingsMsg.ToggleSoundOnSave)
+                                }
+                            }
+                            draw_divider(mut v, "g.d2")
+                            draw_row(mut v, "g.auto", tr3(l, "Iniciar con Windows", "Start with Windows", "Iniciar com o Windows"), LABEL_W_WIDE) { mut v =>
+                                v.row("g.auto.r", ui.Box { w: .Fill, align: .Center, justify: .End }) { mut v =>
+                                    draw_toggle(mut v, "g.auto.tg", s.autostart, SettingsMsg.ToggleAutostart)
+                                }
+                            }
+                        }
+                        draw_section(mut v, "sec.about", tr3(l, "ACERCA DE", "ABOUT", "SOBRE")) { mut v =>
+                            draw_row(mut v, "ab.v", tr3(l, "Versión", "Version", "Versão"), LABEL_W_WIDE) { mut v =>
+                                v.row("ab.v.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                    v.text("ab.v.t", "Blippy 1.2.0", val_num)
+                                    draw_btn_secondary(mut v, "ab.v.chk", tr3(l, "Buscar actualizaciones", "Check for updates", "Buscar atualizações"), false, SettingsMsg.CheckUpdates)
+                                }
+                            }
+                            if !s.check_note.is_empty() {
+                                draw_hint(mut v, "ab.v.n", s.check_note)
+                            }
+                            draw_divider(mut v, "ab.d")
+                            draw_row(mut v, "ab.dir", tr3(l, "Datos y registro", "Data and log", "Dados e registro"), LABEL_W_WIDE) { mut v =>
+                                v.row("ab.dir.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                                    v.text("ab.dir.p", s.app_dir, muted_txt)
+                                    draw_btn_secondary(mut v, "ab.dir.b", tr3(l, "Abrir carpeta", "Open folder", "Abrir pasta"), false, SettingsMsg.OpenAppDir)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quit Confirmation Modal
+        if s.confirm_quit {
+            let scrim_st = v.style(ui.Style { bg: .Some(c_scrim()), overlay: true, blocks_input: true })
+            let modal_st = v.style(ui.Style {
+                bg: .Some(c_card())
+                border: .Some(c_border())
+                border_w: 1.0
+                radius: 12.0
+                squircle: true
+                pad: ui.Insets.all(22.0)
+            })
+            v.col("quit.scrim", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }) { mut v =>
+                v.col("quit.box", ui.Box { w: .Fixed(380.0), gap: 12.0, style: modal_st }) { mut v =>
+                    v.text("quit.t", tr3(l, "¿Salir de Blippy?", "Quit Blippy?", "Sair do Blippy?"), hero_t)
+                    draw_hint(mut v, "quit.s", tr3(l, "Deja de grabar y cierra la bandeja.", "Stops recording and closes the tray icon.", "Para de gravar e fecha o ícone da bandeja."))
+                    v.row("quit.btns", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                        draw_btn_secondary(mut v, "quit.no", tr3(l, "Cancelar", "Cancel", "Cancelar"), false, SettingsMsg.CancelQuit)
+                        draw_btn_danger(mut v, "quit.yes", tr3(l, "Salir de Blippy", "Quit Blippy", "Sair do Blippy"), SettingsMsg.ConfirmQuit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn on_settings(mut s: SettingsState, move msg: SettingsMsg, mut cmds: ui.Cmds<SettingsMsg>) needs { SettingsHost } {
+    if apply_pure_edit(mut s, msg) {
+        save_and_reload(s)
+        return
+    }
+    match move msg {
+        SettingsMsg.SetPage(p) => {
+            s.page = p
+            s.mic_open = false
+            end_capture(mut s)
+        }
+        SettingsMsg.PickFolder => {
+            let p = SettingsHost.pick_folder()
+            if !p.is_empty() {
+                s.cfg.output_dir = p
+                save_and_reload(s)
+                let (cnt, last) = SettingsHost.clips_stats(effective_clips_dir(s))
+                s.clip_count = cnt
+                s.last_clip_unix = last
+            }
+        }
+        SettingsMsg.ToggleMicDropdown => { s.mic_open = !s.mic_open }
+        SettingsMsg.SelectMic(ix) => {
+            s.mic_open = false
+            if ix < s.mics.len() {
+                s.cfg.mic_device = s.mics[ix].id.clone()
+                save_and_reload(s)
+            }
+        }
+        SettingsMsg.RefreshMics => {
+            s.mics = parse_mics_json(SettingsHost.list_mics_json())
+        }
+        SettingsMsg.StartCapture(action) => {
+            s.capturing = action
+            s.global_note = ""
+            let _ = SettingsHost.post_tray(WM_HOTKEY_SUSPEND, 1u64)
+            SettingsHost.hotkey_capture_arm()
+        }
+        SettingsMsg.CaptureTick => {
+            if s.capturing != ACTION_NONE {
+                let (rc, vk, mods) = SettingsHost.hotkey_capture_poll()
+                if rc == 2i32 {
+                    end_capture(mut s)
+                } else if rc == 1i32 {
+                    let act = s.capturing
+                    let clash = hotkey_conflict(s.cfg, act, vk, mods)
+                    if clash != ACTION_NONE {
+                        let name = action_label(s.lang_id, clash)
+                        s.global_note = tr3(s.lang_id, "Ya se usa para «${name}».", "Already used for “${name}”.", "Já usado para “${name}”.")
+                        end_capture(mut s)
+                    } else {
+                        set_hotkey(mut s.cfg, act, vk, mods)
+                        s.global_note = ""
+                        end_capture(mut s)
+                        save_and_reload(s)
+                    }
+                }
+            }
+        }
+        SettingsMsg.RefreshTick => {
+            s.main_running = SettingsHost.tray_running()
+            let (cnt, last) = SettingsHost.clips_stats(effective_clips_dir(s))
+            s.clip_count = cnt
+            s.last_clip_unix = last
+            s.now_unix = SettingsHost.unix_now_sec()
+        }
+        SettingsMsg.PickLang(i) => {
+            let nl = if i == 1u64 { "es" } else if i == 2u64 { "en" } else if i == 3u64 { "pt" } else { "auto" }
+            s.lang_id = resolve_lang_str(nl, SettingsHost.user_lang_id())
+            s.cfg.language = nl
+            save_and_reload(s)
+        }
+        SettingsMsg.ToggleAutostart => {
+            let want = !s.autostart
+            if SettingsHost.autostart_set(want) {
+                s.autostart = SettingsHost.autostart_enabled()
+            }
+        }
+        SettingsMsg.TestSound => { SettingsHost.play_saved_sound() }
+        SettingsMsg.CheckUpdates => {
+            let tag = SettingsHost.check_latest_tag()
+            if tag.is_empty() {
+                s.check_note = tr3(s.lang_id, "No se pudo consultar GitHub.", "Couldn't reach GitHub.", "Não foi possível consultar o GitHub.")
+            } else if compare_semver("1.2.0", tag) {
+                s.check_note = tr3(s.lang_id, "Nueva versión disponible: ${tag}", "New version available: ${tag}", "Nova versão disponível: ${tag}")
+            } else {
+                s.check_note = tr3(s.lang_id, "Tenés la última versión (1.2.0).", "You have the latest version (1.2.0).", "Você tem a versão mais recente (1.2.0).")
+            }
+        }
+        SettingsMsg.OpenEditor => { let _ = SettingsHost.spawn_mode(2i32) }
+        SettingsMsg.OpenClipsFolder => {
+            let dir = effective_clips_dir(s)
+            if !dir.is_empty() { SettingsHost.open_folder(dir) }
+        }
+        SettingsMsg.OpenAppDir => {
+            if !s.app_dir.is_empty() { SettingsHost.open_folder(s.app_dir) }
+        }
+        SettingsMsg.StartRecorder => { let _ = SettingsHost.spawn_mode(0i32) }
+        SettingsMsg.AskQuit => { s.confirm_quit = true }
+        SettingsMsg.CancelQuit => { s.confirm_quit = false }
+        SettingsMsg.ConfirmQuit => {
+            end_capture(mut s)
+            let _ = SettingsHost.post_tray(WM_CLOSE_MSG, 0u64)
+            cmds.quit()
+        }
+        SettingsMsg.WinStartDrag(_) => {
+            if s.hwnd != 0u64 { SettingsHost.win_start_drag(s.hwnd) }
+        }
+        SettingsMsg.WinMinimize => {
+            if s.hwnd != 0u64 { SettingsHost.win_minimize(s.hwnd) }
+        }
+        SettingsMsg.WinToggleMaximize => {
+            if s.hwnd != 0u64 { SettingsHost.win_toggle_maximize(s.hwnd) }
+        }
+        SettingsMsg.WinClose => {
+            end_capture(mut s)
+            if s.hwnd != 0u64 { SettingsHost.win_close(s.hwnd) }
+            cmds.quit()
+        }
+        SettingsMsg.WinResized(w, h) => {
+            if w > 200.0 { s.win_w = w }
+            if h > 200.0 { s.win_h = h }
+        }
+        _ => {}
+    }
+}
+
+pub fn run_settings() -> u8 needs { SettingsHost, ui.WindowHost } {
+    let cfg = SettingsHost.load_config()
+    let app_dir = SettingsHost.app_dir()
+    let videos_dir = SettingsHost.default_videos_dir()
+    let config_path = if !app_dir.is_empty() { "${app_dir}\\config.json" } else { "" }
+    let lang_id = resolve_lang_str(cfg.language, SettingsHost.user_lang_id())
+    let autostart = SettingsHost.autostart_enabled()
+    let main_running = SettingsHost.tray_running()
+    let total_ram = SettingsHost.total_ram_bytes()
+    let mics = parse_mics_json(SettingsHost.list_mics_json())
+    let clips_dir = if !cfg.output_dir.is_empty() { cfg.output_dir.clone() } else { videos_dir.clone() }
+    let (clip_count, last_clip_unix) = SettingsHost.clips_stats(clips_dir)
+    let now_unix = SettingsHost.unix_now_sec()
+
+    let st = SettingsState {
+        page: PAGE_HOME
+        cfg: move cfg
+        lang_id: lang_id
+        autostart: autostart
+        main_running: main_running
+        total_ram_bytes: total_ram
+        custom_quality: false
+        capturing: ACTION_NONE
+        global_note: ""
+        app_dir: move app_dir
+        videos_dir: move videos_dir
+        config_path: move config_path
+        mics: move mics
+        mic_open: false
+        clip_count: clip_count
+        last_clip_unix: last_clip_unix
+        now_unix: now_unix
+        check_note: ""
+        confirm_quit: false
+        hwnd: 0u64
+        chrome_applied: false
+        win_w: 1480.0
+        win_h: 900.0
+    }
+
+    let font_path = SettingsHost.ensure_font_path()
+    let r: ui.app.Runner<u32, SettingsMsg> = ui.app.Runner.open()
+    defer r.close()
+    if !font_path.is_empty() {
+        r.font(ui.FACE_USER, font_path, 0u8)
+    }
+    let hz = SettingsHost.display_refresh_hz()
+    let wait_ms = if hz >= 200u32 { 4u64 } else if hz >= 140u32 { 7u64 } else if hz >= 100u32 { 8u64 } else { 16u64 }
+    r.set_idle_wait_ms(wait_ms)
+
+    while r.next(
+        mut st,
+        |cur, mut sh| {
+            let spec = ui.app.WindowSpec {
+                kind: .Standard {
+                    initial_size: ui.Size.new(1480.0, 900.0)
+                    min: .Some(ui.Size.new(980.0, 620.0))
+                    toolbar: .None
+                }
+                theme: ui.tokens.Theme.Dark
+            }
+            sh.window_with(WIN_MAIN, "Blippy", spec)
+            sh.on_change(|info| SettingsMsg.WinResized(info.w, info.h))
+            sh.on_close(SettingsMsg.WinClose)
+            sh.on_quit(SettingsMsg.WinClose)
+            sh.every("refresh", std.time.millis(2000i64), SettingsMsg.RefreshTick)
+            if cur.capturing != ACTION_NONE {
+                sh.every("capture", std.time.millis(20i64), SettingsMsg.CaptureTick)
+            }
+        },
+        |_id, cur, mut v| { draw_settings(cur, mut v) },
+        |mut cur, move msg, mut cmds| { on_settings(mut cur, move msg, mut cmds) }
+    ) {
+        if !st.chrome_applied {
+            let h = r.window_handle(WIN_MAIN)
+            if h != 0u64 {
+                st.hwnd = h
+                st.chrome_applied = true
+                SettingsHost.win_set_frameless(h)
+            }
+        }
+    }
+    0u8
+}

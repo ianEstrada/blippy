@@ -903,6 +903,7 @@ typedef struct {
     uint32_t fps;
     uint32_t bitrate_bps;
     uint32_t nv12_bytes;
+    int codec_hevc;
     int is_hw;
     int is_async;
     int pending_need_input;
@@ -1076,8 +1077,9 @@ static int h264_configure_mft(MfH264Session *s, IMFTransform *mft, int is_hw) {
     if (FAILED(s->mf.MFCreateMediaType(&out_type)) || !out_type) {
         goto done;
     }
+    const GUID *sub_guid = s->codec_hevc ? &MFVideoFormat_HEVC : &MFVideoFormat_H264;
     if (FAILED(IMFMediaType_SetGUID(out_type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video)) ||
-        FAILED(IMFMediaType_SetGUID(out_type, &MF_MT_SUBTYPE, &MFVideoFormat_H264)) ||
+        FAILED(IMFMediaType_SetGUID(out_type, &MF_MT_SUBTYPE, sub_guid)) ||
         FAILED(IMFMediaType_SetUINT32(out_type, &MF_MT_AVG_BITRATE, s->bitrate_bps)) ||
         FAILED(IMFMediaType_SetUINT32(out_type, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive)) ||
         FAILED(IMFMediaType_SetUINT64(out_type, &MF_MT_FRAME_SIZE, pack_u32_pair(s->width, s->height))) ||
@@ -1085,7 +1087,9 @@ static int h264_configure_mft(MfH264Session *s, IMFTransform *mft, int is_hw) {
         FAILED(IMFMediaType_SetUINT64(out_type, &MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1u, 1u)))) {
         goto done;
     }
-    (void)IMFMediaType_SetUINT32(out_type, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
+    if (!s->codec_hevc) {
+        (void)IMFMediaType_SetUINT32(out_type, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
+    }
     h264_set_bt709_attrs(out_type);
     hr = IMFTransform_SetOutputType(mft, out_id, out_type, 0);
     if (FAILED(hr)) {
@@ -1228,7 +1232,7 @@ static int h264_try_open_mode(MfH264Session *s, int is_hw) {
     MFT_REGISTER_TYPE_INFO out_reg;
     ZeroMemory(&out_reg, sizeof(out_reg));
     out_reg.guidMajorType = MFMediaType_Video;
-    out_reg.guidSubtype = MFVideoFormat_H264;
+    out_reg.guidSubtype = s->codec_hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
 
     UINT32 flags = is_hw
         ? (MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER)
@@ -1324,8 +1328,9 @@ static int h264_renegotiate_output(MfH264Session *s) {
         if (hr == MF_E_NO_MORE_TYPES || FAILED(hr) || !cand) break;
         GUID sub;
         ZeroMemory(&sub, sizeof(sub));
+        const GUID *want_sub = s->codec_hevc ? &MFVideoFormat_HEVC : &MFVideoFormat_H264;
         if (SUCCEEDED(IMFMediaType_GetGUID(cand, &MF_MT_SUBTYPE, &sub)) &&
-            IsEqualGUID(&sub, &MFVideoFormat_H264)) {
+            IsEqualGUID(&sub, want_sub)) {
             h264_set_bt709_attrs(cand);
             hr = IMFTransform_SetOutputType(s->mft, s->out_id, cand, 0);
             if (FAILED(hr)) {
@@ -1654,9 +1659,16 @@ void win_mf_h264_close(uint64_t handle) {
     free(s);
 }
 
-int32_t win_mf_h264_open(
+int32_t win_mf_is_hevc(uint64_t handle) {
+    if (handle == 0) return 0;
+    MfH264Session *s = (MfH264Session *)(uintptr_t)handle;
+    return s->codec_hevc ? 1 : 0;
+}
+
+int32_t win_mf_video_open(
     uint64_t d3d11_dev_ptr, uint32_t width, uint32_t height,
-    uint32_t fps, uint32_t bitrate_bps, uint64_t *out_handle, int32_t *out_is_hw) {
+    uint32_t fps, uint32_t bitrate_bps, int32_t codec_hevc,
+    uint64_t *out_handle, int32_t *out_is_hw) {
     if (out_handle) *out_handle = 0;
     if (out_is_hw) *out_is_hw = 0;
     if (!out_handle || !out_is_hw) return -1;
@@ -1672,6 +1684,7 @@ int32_t win_mf_h264_open(
     s->fps = fps;
     s->bitrate_bps = bitrate_bps;
     s->nv12_bytes = (uint32_t)nv12_64;
+    s->codec_hevc = codec_hevc ? 1 : 0;
 
     if (d3d11_dev_ptr != 0) {
         s->d3d_dev = (ID3D11Device *)(uintptr_t)d3d11_dev_ptr;
@@ -1708,9 +1721,29 @@ int32_t win_mf_h264_open(
         *out_is_hw = 0;
         return 0;
     }
+    /* Graceful fallback from HEVC to H.264 if no HEVC encoder is installed. */
+    if (s->codec_hevc) {
+        s->codec_hevc = 0;
+        if (s->d3d_dev && h264_try_open_mode(s, 1) == 0) {
+            *out_handle = (uint64_t)(uintptr_t)s;
+            *out_is_hw = 1;
+            return 0;
+        }
+        if (h264_try_open_mode(s, 0) == 0) {
+            *out_handle = (uint64_t)(uintptr_t)s;
+            *out_is_hw = 0;
+            return 0;
+        }
+    }
 
     win_mf_h264_close((uint64_t)(uintptr_t)s);
     return -4;
+}
+
+int32_t win_mf_h264_open(
+    uint64_t d3d11_dev_ptr, uint32_t width, uint32_t height,
+    uint32_t fps, uint32_t bitrate_bps, uint64_t *out_handle, int32_t *out_is_hw) {
+    return win_mf_video_open(d3d11_dev_ptr, width, height, fps, bitrate_bps, 0, out_handle, out_is_hw);
 }
 
 int32_t win_mf_h264_encode(

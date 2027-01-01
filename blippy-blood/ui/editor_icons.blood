@@ -1,0 +1,289 @@
+namespace blippy_ui_native
+
+// Crisp geometric vector icons for the 1:1 Blippy Editor (zero emojis, pure Blood canvas).
+
+priv fn ed_rect_stroke(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, st: ui.canvas.StrokeStyle) {
+    c.line(ui.canvas.Pt { x: x0, y: y0 }, ui.canvas.Pt { x: x1, y: y0 }, st)
+    c.line(ui.canvas.Pt { x: x1, y: y0 }, ui.canvas.Pt { x: x1, y: y1 }, st)
+    c.line(ui.canvas.Pt { x: x1, y: y1 }, ui.canvas.Pt { x: x0, y: y1 }, st)
+    c.line(ui.canvas.Pt { x: x0, y: y1 }, ui.canvas.Pt { x: x0, y: y0 }, st)
+}
+
+pub fn paint_ico_undo(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx - 5.0, y: cy - 1.5 }, ui.canvas.Pt { x: cx + 2.5, y: cy - 1.5 }, st)
+    c.arc(ui.canvas.Pt { x: cx + 2.5, y: cy + 2.0 }, 3.5, -1.57, 1.57, st)
+    c.line(ui.canvas.Pt { x: cx + 2.5, y: cy + 5.5 }, ui.canvas.Pt { x: cx - 1.5, y: cy + 5.5 }, st)
+    c.tri_solid(
+        ui.canvas.Pt { x: cx - 6.5, y: cy - 1.5 },
+        ui.canvas.Pt { x: cx - 2.5, y: cy - 4.8 },
+        ui.canvas.Pt { x: cx - 2.5, y: cy + 1.8 },
+        c_text(), 0u32
+    )
+}
+
+pub fn paint_ico_redo(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx + 5.0, y: cy - 1.5 }, ui.canvas.Pt { x: cx - 2.5, y: cy - 1.5 }, st)
+    c.arc(ui.canvas.Pt { x: cx - 2.5, y: cy + 2.0 }, 3.5, 1.57, 4.71, st)
+    c.line(ui.canvas.Pt { x: cx - 2.5, y: cy + 5.5 }, ui.canvas.Pt { x: cx + 1.5, y: cy + 5.5 }, st)
+    c.tri_solid(
+        ui.canvas.Pt { x: cx + 6.5, y: cy - 1.5 },
+        ui.canvas.Pt { x: cx + 2.5, y: cy - 4.8 },
+        ui.canvas.Pt { x: cx + 2.5, y: cy + 1.8 },
+        c_text(), 0u32
+    )
+}
+
+pub fn paint_ico_export_up(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.6, ink: c_white() }
+    c.line(ui.canvas.Pt { x: cx, y: cy - 5.5 }, ui.canvas.Pt { x: cx, y: cy + 2.5 }, st)
+    c.line(ui.canvas.Pt { x: cx - 3.6, y: cy - 2.0 }, ui.canvas.Pt { x: cx, y: cy - 5.6 }, st)
+    c.line(ui.canvas.Pt { x: cx + 3.6, y: cy - 2.0 }, ui.canvas.Pt { x: cx, y: cy - 5.6 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy + 1.5 }, ui.canvas.Pt { x: cx - 6.0, y: cy + 5.5 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy + 5.5 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 5.5 }, st)
+    c.line(ui.canvas.Pt { x: cx + 6.0, y: cy + 5.5 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 1.5 }, st)
+}
+
+pub fn paint_ico_gear(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.55, ink: c_text() }
+    c.arc(ui.canvas.Pt { x: cx, y: cy }, 5.0, 0.0, 6.283, st)
+    c.arc(ui.canvas.Pt { x: cx, y: cy }, 2.1, 0.0, 6.283, st)
+    c.line(ui.canvas.Pt { x: cx, y: cy - 7.4 }, ui.canvas.Pt { x: cx, y: cy - 5.0 }, st)
+    c.line(ui.canvas.Pt { x: cx, y: cy + 5.0 }, ui.canvas.Pt { x: cx, y: cy + 7.4 }, st)
+    c.line(ui.canvas.Pt { x: cx - 7.4, y: cy }, ui.canvas.Pt { x: cx - 5.0, y: cy }, st)
+    c.line(ui.canvas.Pt { x: cx + 5.0, y: cy }, ui.canvas.Pt { x: cx + 7.4, y: cy }, st)
+    c.line(ui.canvas.Pt { x: cx - 5.2, y: cy - 5.2 }, ui.canvas.Pt { x: cx - 3.6, y: cy - 3.6 }, st)
+    c.line(ui.canvas.Pt { x: cx + 3.6, y: cy + 3.6 }, ui.canvas.Pt { x: cx + 5.2, y: cy + 5.2 }, st)
+    c.line(ui.canvas.Pt { x: cx + 5.2, y: cy - 5.2 }, ui.canvas.Pt { x: cx + 3.6, y: cy - 3.6 }, st)
+    c.line(ui.canvas.Pt { x: cx - 3.6, y: cy + 3.6 }, ui.canvas.Pt { x: cx - 5.2, y: cy + 5.2 }, st)
+}
+
+pub fn paint_ico_folder_plus(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx - 6.5, y: cy - 4.5 }, ui.canvas.Pt { x: cx - 1.8, y: cy - 4.5 }, st)
+    c.line(ui.canvas.Pt { x: cx - 1.8, y: cy - 4.5 }, ui.canvas.Pt { x: cx, y: cy - 2.3 }, st)
+    c.line(ui.canvas.Pt { x: cx, y: cy - 2.3 }, ui.canvas.Pt { x: cx + 6.5, y: cy - 2.3 }, st)
+    c.line(ui.canvas.Pt { x: cx + 6.5, y: cy - 2.3 }, ui.canvas.Pt { x: cx + 6.5, y: cy + 5.2 }, st)
+    c.line(ui.canvas.Pt { x: cx + 6.5, y: cy + 5.2 }, ui.canvas.Pt { x: cx - 6.5, y: cy + 5.2 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.5, y: cy + 5.2 }, ui.canvas.Pt { x: cx - 6.5, y: cy - 4.5 }, st)
+    c.line(ui.canvas.Pt { x: cx, y: cy - 0.6 }, ui.canvas.Pt { x: cx, y: cy + 3.6 }, st)
+    c.line(ui.canvas.Pt { x: cx - 2.1, y: cy + 1.5 }, ui.canvas.Pt { x: cx + 2.1, y: cy + 1.5 }, st)
+}
+
+pub fn paint_ico_grid(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_text() }
+    ed_rect_stroke(mut c, cx - 6.0, cy - 6.0, cx - 1.0, cy - 1.0, st)
+    ed_rect_stroke(mut c, cx + 1.0, cy - 6.0, cx + 6.0, cy - 1.0, st)
+    ed_rect_stroke(mut c, cx - 6.0, cy + 1.0, cx - 1.0, cy + 6.0, st)
+    ed_rect_stroke(mut c, cx + 1.0, cy + 1.0, cx + 6.0, cy + 6.0, st)
+}
+
+pub fn paint_ico_list(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.55, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy - 4.2 }, ui.canvas.Pt { x: cx + 6.0, y: cy - 4.2 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy }, ui.canvas.Pt { x: cx + 6.0, y: cy }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy + 4.2 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 4.2 }, st)
+}
+
+pub fn paint_ico_play_dark(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5 + 1.0
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    c.tri_solid(
+        ui.canvas.Pt { x: cx - 5.5, y: cy - 7.0 },
+        ui.canvas.Pt { x: cx + 6.5, y: cy },
+        ui.canvas.Pt { x: cx - 5.5, y: cy + 7.0 },
+        c_bg(), 0u32
+    )
+}
+
+pub fn paint_ico_pause_dark(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let col = c_bg()
+    c.tri_solid(ui.canvas.Pt { x: cx - 5.5, y: cy - 6.5 }, ui.canvas.Pt { x: cx - 1.5, y: cy - 6.5 }, ui.canvas.Pt { x: cx - 1.5, y: cy + 6.5 }, col, 0u32)
+    c.tri_solid(ui.canvas.Pt { x: cx - 5.5, y: cy - 6.5 }, ui.canvas.Pt { x: cx - 1.5, y: cy + 6.5 }, ui.canvas.Pt { x: cx - 5.5, y: cy + 6.5 }, col, 0u32)
+    c.tri_solid(ui.canvas.Pt { x: cx + 1.5, y: cy - 6.5 }, ui.canvas.Pt { x: cx + 5.5, y: cy - 6.5 }, ui.canvas.Pt { x: cx + 5.5, y: cy + 6.5 }, col, 0u32)
+    c.tri_solid(ui.canvas.Pt { x: cx + 1.5, y: cy - 6.5 }, ui.canvas.Pt { x: cx + 5.5, y: cy + 6.5 }, ui.canvas.Pt { x: cx + 1.5, y: cy + 6.5 }, col, 0u32)
+}
+
+pub fn paint_ico_scissors(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_text() }
+    c.arc(ui.canvas.Pt { x: cx - 4.0, y: cy - 3.6 }, 2.2, 0.0, 6.283, st)
+    c.arc(ui.canvas.Pt { x: cx - 4.0, y: cy + 3.6 }, 2.2, 0.0, 6.283, st)
+    c.line(ui.canvas.Pt { x: cx - 2.0, y: cy - 2.2 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 4.2 }, st)
+    c.line(ui.canvas.Pt { x: cx - 2.0, y: cy + 2.2 }, ui.canvas.Pt { x: cx + 6.0, y: cy - 4.2 }, st)
+}
+
+pub fn paint_ico_trash(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx - 5.5, y: cy - 4.0 }, ui.canvas.Pt { x: cx + 5.5, y: cy - 4.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 2.2, y: cy - 6.0 }, ui.canvas.Pt { x: cx + 2.2, y: cy - 6.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 4.2, y: cy - 4.0 }, ui.canvas.Pt { x: cx - 3.6, y: cy + 5.8 }, st)
+    c.line(ui.canvas.Pt { x: cx + 4.2, y: cy - 4.0 }, ui.canvas.Pt { x: cx + 3.6, y: cy + 5.8 }, st)
+    c.line(ui.canvas.Pt { x: cx - 3.6, y: cy + 5.8 }, ui.canvas.Pt { x: cx + 3.6, y: cy + 5.8 }, st)
+}
+
+pub fn paint_ico_crossfade(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy - 4.0 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 4.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy + 4.0 }, ui.canvas.Pt { x: cx + 6.0, y: cy - 4.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy - 4.0 }, ui.canvas.Pt { x: cx - 6.0, y: cy + 4.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 6.0, y: cy - 4.0 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 4.0 }, st)
+}
+
+pub fn paint_ico_freeze(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx, y: cy - 6.0 }, ui.canvas.Pt { x: cx, y: cy + 6.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy }, ui.canvas.Pt { x: cx + 6.0, y: cy }, st)
+    c.line(ui.canvas.Pt { x: cx - 4.2, y: cy - 4.2 }, ui.canvas.Pt { x: cx + 4.2, y: cy + 4.2 }, st)
+    c.line(ui.canvas.Pt { x: cx + 4.2, y: cy - 4.2 }, ui.canvas.Pt { x: cx - 4.2, y: cy + 4.2 }, st)
+}
+
+pub fn paint_ico_marker(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.45, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx - 4.2, y: cy - 5.6 }, ui.canvas.Pt { x: cx + 4.2, y: cy - 5.6 }, st)
+    c.line(ui.canvas.Pt { x: cx + 4.2, y: cy - 5.6 }, ui.canvas.Pt { x: cx + 4.2, y: cy + 1.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 4.2, y: cy + 1.0 }, ui.canvas.Pt { x: cx, y: cy + 5.8 }, st)
+    c.line(ui.canvas.Pt { x: cx, y: cy + 5.8 }, ui.canvas.Pt { x: cx - 4.2, y: cy + 1.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 4.2, y: cy + 1.0 }, ui.canvas.Pt { x: cx - 4.2, y: cy - 5.6 }, st)
+}
+
+pub fn paint_ico_magnet(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.55, ink: c_text() }
+    c.arc(ui.canvas.Pt { x: cx, y: cy + 0.5 }, 4.5, 0.0, 3.1416, st)
+    c.line(ui.canvas.Pt { x: cx - 4.5, y: cy + 0.5 }, ui.canvas.Pt { x: cx - 4.5, y: cy - 5.5 }, st)
+    c.line(ui.canvas.Pt { x: cx + 4.5, y: cy + 0.5 }, ui.canvas.Pt { x: cx + 4.5, y: cy - 5.5 }, st)
+}
+
+pub fn paint_ico_eye(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_muted() }
+    c.arc(ui.canvas.Pt { x: cx, y: cy + 4.2 }, 7.0, -2.35, -0.79, st)
+    c.arc(ui.canvas.Pt { x: cx, y: cy - 4.2 }, 7.0, 0.79, 2.35, st)
+    c.arc(ui.canvas.Pt { x: cx, y: cy }, 2.0, 0.0, 6.283, st)
+}
+
+pub fn paint_ico_eye_off(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_crimson() }
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy - 4.5 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 4.5 }, st)
+    c.arc(ui.canvas.Pt { x: cx, y: cy }, 2.0, 0.0, 6.283, st)
+}
+
+pub fn paint_ico_speaker(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_muted() }
+    c.line(ui.canvas.Pt { x: cx - 5.8, y: cy - 2.2 }, ui.canvas.Pt { x: cx - 3.0, y: cy - 2.2 }, st)
+    c.line(ui.canvas.Pt { x: cx - 3.0, y: cy - 2.2 }, ui.canvas.Pt { x: cx + 0.8, y: cy - 5.4 }, st)
+    c.line(ui.canvas.Pt { x: cx + 0.8, y: cy - 5.4 }, ui.canvas.Pt { x: cx + 0.8, y: cy + 5.4 }, st)
+    c.line(ui.canvas.Pt { x: cx + 0.8, y: cy + 5.4 }, ui.canvas.Pt { x: cx - 3.0, y: cy + 2.2 }, st)
+    c.line(ui.canvas.Pt { x: cx - 3.0, y: cy + 2.2 }, ui.canvas.Pt { x: cx - 5.8, y: cy + 2.2 }, st)
+    c.line(ui.canvas.Pt { x: cx - 5.8, y: cy + 2.2 }, ui.canvas.Pt { x: cx - 5.8, y: cy - 2.2 }, st)
+    c.arc(ui.canvas.Pt { x: cx + 1.5, y: cy }, 3.4, -0.9, 0.9, st)
+    c.arc(ui.canvas.Pt { x: cx + 1.5, y: cy }, 5.6, -0.8, 0.8, st)
+}
+
+pub fn paint_ico_speaker_off(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_crimson() }
+    c.line(ui.canvas.Pt { x: cx - 5.5, y: cy - 2.0 }, ui.canvas.Pt { x: cx - 2.5, y: cy - 2.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 2.5, y: cy - 2.0 }, ui.canvas.Pt { x: cx + 0.5, y: cy - 5.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 0.5, y: cy - 5.0 }, ui.canvas.Pt { x: cx + 0.5, y: cy + 5.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 0.5, y: cy + 5.0 }, ui.canvas.Pt { x: cx - 2.5, y: cy + 2.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 2.5, y: cy + 2.0 }, ui.canvas.Pt { x: cx - 5.5, y: cy + 2.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 5.5, y: cy + 2.0 }, ui.canvas.Pt { x: cx - 5.5, y: cy - 2.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 2.5, y: cy - 2.5 }, ui.canvas.Pt { x: cx + 6.5, y: cy + 2.5 }, st)
+    c.line(ui.canvas.Pt { x: cx + 6.5, y: cy - 2.5 }, ui.canvas.Pt { x: cx + 2.5, y: cy + 2.5 }, st)
+}
+
+pub fn paint_ico_rotate(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.45, ink: c_text() }
+    c.arc(ui.canvas.Pt { x: cx, y: cy }, 5.0, -1.5, 3.6, st)
+    c.tri_solid(
+        ui.canvas.Pt { x: cx + 1.0, y: cy - 7.5 },
+        ui.canvas.Pt { x: cx + 4.8, y: cy - 4.5 },
+        ui.canvas.Pt { x: cx + 0.2, y: cy - 2.8 },
+        c_text(), 0u32
+    )
+}
+
+pub fn paint_ico_flip(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.35, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx, y: cy - 6.0 }, ui.canvas.Pt { x: cx, y: cy + 6.0 }, st)
+    c.tri_solid(
+        ui.canvas.Pt { x: cx - 2.0, y: cy - 4.0 },
+        ui.canvas.Pt { x: cx - 6.5, y: cy + 4.0 },
+        ui.canvas.Pt { x: cx - 2.0, y: cy + 4.0 },
+        c_text(), 0u32
+    )
+    c.line(ui.canvas.Pt { x: cx + 2.0, y: cy - 4.0 }, ui.canvas.Pt { x: cx + 6.5, y: cy + 4.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 6.5, y: cy + 4.0 }, ui.canvas.Pt { x: cx + 2.0, y: cy + 4.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 2.0, y: cy + 4.0 }, ui.canvas.Pt { x: cx + 2.0, y: cy - 4.0 }, st)
+}
+
+pub fn paint_ico_crop(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.45, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx - 3.5, y: cy - 6.5 }, ui.canvas.Pt { x: cx - 3.5, y: cy + 3.5 }, st)
+    c.line(ui.canvas.Pt { x: cx - 3.5, y: cy + 3.5 }, ui.canvas.Pt { x: cx + 6.5, y: cy + 3.5 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.5, y: cy - 3.5 }, ui.canvas.Pt { x: cx + 3.5, y: cy - 3.5 }, st)
+    c.line(ui.canvas.Pt { x: cx + 3.5, y: cy - 3.5 }, ui.canvas.Pt { x: cx + 3.5, y: cy + 6.5 }, st)
+}
+
+pub fn paint_ico_fullscreen(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.45, ink: c_text() }
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy - 2.5 }, ui.canvas.Pt { x: cx - 6.0, y: cy - 6.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy - 6.0 }, ui.canvas.Pt { x: cx - 2.5, y: cy - 6.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 2.5, y: cy - 6.0 }, ui.canvas.Pt { x: cx + 6.0, y: cy - 6.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 6.0, y: cy - 6.0 }, ui.canvas.Pt { x: cx + 6.0, y: cy - 2.5 }, st)
+    c.line(ui.canvas.Pt { x: cx + 6.0, y: cy + 2.5 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 6.0 }, st)
+    c.line(ui.canvas.Pt { x: cx + 6.0, y: cy + 6.0 }, ui.canvas.Pt { x: cx + 2.5, y: cy + 6.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 2.5, y: cy + 6.0 }, ui.canvas.Pt { x: cx - 6.0, y: cy + 6.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy + 6.0 }, ui.canvas.Pt { x: cx - 6.0, y: cy + 2.5 }, st)
+}
+
+pub fn paint_ico_check(mut c: ui.canvas.Ctx) {
+    let cx = c.bounds.x + c.bounds.w * 0.5
+    let cy = c.bounds.y + c.bounds.h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.9, ink: c_bg() }
+    c.line(ui.canvas.Pt { x: cx - 3.6, y: cy + 0.2 }, ui.canvas.Pt { x: cx - 1.0, y: cy + 3.0 }, st)
+    c.line(ui.canvas.Pt { x: cx - 1.0, y: cy + 3.0 }, ui.canvas.Pt { x: cx + 4.0, y: cy - 3.0 }, st)
+}

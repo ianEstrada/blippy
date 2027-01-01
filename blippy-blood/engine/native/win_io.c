@@ -629,6 +629,69 @@ int32_t win_extract_sps_pps(
     return (got_sps && got_pps) ? 0 : -4;
 }
 
+int32_t win_extract_vps_sps_pps(
+    const uint8_t *annexb, size_t len,
+    uint8_t *vps_out, size_t vps_cap, uint32_t *vps_len,
+    uint8_t *sps_out, size_t sps_cap, uint32_t *sps_len,
+    uint8_t *pps_out, size_t pps_cap, uint32_t *pps_len) {
+    if (!vps_len || !sps_len || !pps_len) {
+        return -1;
+    }
+    *vps_len = 0;
+    *sps_len = 0;
+    *pps_len = 0;
+    if (!annexb || len < 6u || !vps_out || !sps_out || !pps_out) {
+        return -1;
+    }
+
+    int got_vps = 0;
+    int got_sps = 0;
+    int got_pps = 0;
+    size_t sc_pos = 0;
+    size_t sc_len = 0;
+    if (!find_start_code(annexb, len, 0u, &sc_pos, &sc_len)) {
+        return -4;
+    }
+
+    while (!(got_vps && got_sps && got_pps)) {
+        size_t nal_start = sc_pos + sc_len;
+        size_t next_pos = 0;
+        size_t next_len = 0;
+        int has_next = find_start_code(annexb, len, nal_start, &next_pos, &next_len);
+        size_t nal_end = has_next ? next_pos : len;
+        while (nal_end > nal_start && annexb[nal_end - 1u] == 0u) {
+            nal_end--;
+        }
+        if (nal_end > nal_start + 1u) {
+            uint8_t nal_type = (annexb[nal_start] >> 1) & 0x3Fu;
+            size_t nal_len = nal_end - nal_start;
+            if (nal_type == 32u && !got_vps) {
+                if (nal_len > vps_cap || nal_len > (size_t)UINT32_MAX) return -2;
+                memcpy(vps_out, annexb + nal_start, nal_len);
+                *vps_len = (uint32_t)nal_len;
+                got_vps = 1;
+            } else if (nal_type == 33u && !got_sps) {
+                if (nal_len > sps_cap || nal_len > (size_t)UINT32_MAX) return -2;
+                memcpy(sps_out, annexb + nal_start, nal_len);
+                *sps_len = (uint32_t)nal_len;
+                got_sps = 1;
+            } else if (nal_type == 34u && !got_pps) {
+                if (nal_len > pps_cap || nal_len > (size_t)UINT32_MAX) return -3;
+                memcpy(pps_out, annexb + nal_start, nal_len);
+                *pps_len = (uint32_t)nal_len;
+                got_pps = 1;
+            }
+        }
+        if (!has_next) {
+            break;
+        }
+        sc_pos = next_pos;
+        sc_len = next_len;
+    }
+
+    return (got_vps && got_sps && got_pps) ? 0 : -4;
+}
+
 int32_t win_set_current_thread_bg_eco(void) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     typedef BOOL (WINAPI *pfn_SetThreadInformation)(HANDLE, INT, LPVOID, DWORD);

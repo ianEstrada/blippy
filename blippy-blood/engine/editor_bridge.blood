@@ -1,0 +1,335 @@
+namespace blippy_engine
+
+// Non-blocking async bridge for the native Media Foundation editor backend (`native/win_editor_mf.c`).
+// ALL MF calls run on a dedicated MTA worker thread; the UI thread ONLY submits requests and
+// uploads completed D3D12 textures via `poll_ready()`.
+
+extern service EditorMedia {
+    fn probe(
+        path_utf8: [u8],
+        mut out_dur_ms: u64, mut out_w: u32, mut out_h: u32, mut out_fps: u32, mut out_hevc: u32
+    ) -> i32 = "bb_ed_probe"
+    fn req_preview(
+        slot: u32, path_utf8: [u8], time_ms: u64, force_seek: u32, max_w: u32,
+        turns: u32, flip_x: u32, cx_m: u32, cy_m: u32, cw_m: u32, ch_m: u32
+    ) = "bb_ed_req_preview"
+    fn req_thumb(
+        slot: u32, path_utf8: [u8], time_ms: u64, tw: u32, th: u32
+    ) = "bb_ed_req_thumb"
+    fn req_waveform(path_utf8: [u8], buckets: u32) = "bb_ed_req_waveform"
+    fn req_probe(slot_idx: i32, path_utf8: [u8]) = "bb_ed_req_probe"
+    fn clear_queues() = "bb_ed_clear_queues"
+    fn poll_ready(
+        host: u64,
+        mut out_prev_w: u32, mut out_prev_h: u32,
+        mut out_wf_peaks: [u8], mut out_wf_len: u32,
+        mut out_thumbs_uploaded: u32
+    ) -> i32 = "bb_ed_poll_ready"
+    fn poll_probe(
+        mut out_slot_idx: i32, mut out_dur_ms: u64,
+        mut out_w: u32, mut out_h: u32, mut out_fps: u32, mut out_hevc: u32
+    ) -> i32 = "bb_ed_poll_probe"
+    fn preview_close() = "bb_ed_preview_close"
+    fn waveform(
+        path_utf8: [u8], mut out_peaks: [u8], mut out_filled: u32
+    ) -> i32 = "bb_ed_waveform"
+    fn list_clips_ex(dir_utf8: [u8], mut dst: [u8], mut out_len: u32) -> i32 = "bb_ed_list_clips_ex"
+    fn create_folder(parent_utf8: [u8], name_utf8: [u8]) -> i32 = "bb_ed_create_folder"
+    fn trash_file(path_utf8: [u8]) -> i32 = "bb_ed_trash_file"
+    fn timestamp(mut dst: [u8], mut out_len: u32) -> i32 = "bb_ed_timestamp"
+    fn pick_folder_at(initial_utf8: [u8], mut dst: [u8], mut out_len: u32) -> i32 = "bb_ed_pick_folder_at"
+    fn pick_mp4_open(mut dst: [u8], mut out_len: u32) -> i32 = "bb_pick_mp4_open"
+    fn pick_audio_open(mut dst: [u8], mut out_len: u32) -> i32 = "bb_pick_audio_open"
+    fn export_set_extra_audio(spec_utf8: [u8]) = "bb_ed_export_set_extra_audio"
+    fn export_start(
+        src_utf8: [u8], dst_utf8: [u8],
+        in_ms: u64, out_ms: u64,
+        codec_hevc: u32, out_w: u32, out_h: u32,
+        out_fps: u32, bitrate_mbps: u32, vol_pct: u32, muted: u32
+    ) -> i32 = "bb_ed_export_start"
+    fn export_multi_start(
+        spec_utf8: [u8], dst_utf8: [u8],
+        codec_hevc: u32, out_w: u32, out_h: u32,
+        out_fps: u32, bitrate_mbps: u32
+    ) -> i32 = "bb_ed_export_multi_start"
+    fn export_poll(mut out_pct: u32, mut out_rc: i32) -> i32 = "bb_ed_export_poll"
+    fn export_cancel() = "bb_ed_export_cancel"
+    fn gpu_init(host: u64, x: i32, y: i32, w: i32, h: i32) -> i32 = "bb_ed_gpu_init"
+    fn gpu_set_rect(host: u64, x: i32, y: i32, w: i32, h: i32, visible: i32) = "bb_ed_gpu_set_rect"
+    fn gpu_set_timeline(spec_utf8: [u8], track_audio_muted: i32) = "bb_ed_gpu_set_timeline"
+    fn gpu_set_extra_audio(spec_utf8: [u8]) = "bb_ed_gpu_set_extra_audio"
+    fn gpu_set_playing(playing: i32) = "bb_ed_gpu_set_playing"
+    fn gpu_seek_ms(pos_ms: u64) = "bb_ed_gpu_seek_ms"
+    fn gpu_get_state(mut out_pos_ms: u64, mut out_playing: i32, mut out_fps_x10: u32, mut out_dropped: u32) -> i32 = "bb_ed_gpu_get_state"
+    fn gpu_first_presented() -> i32 = "bb_ed_gpu_first_presented"
+    fn gpu_close() = "bb_ed_gpu_close"
+}
+
+priv layer LiveEditorHost: blippy_ui_native.EditorHost needs { EditorMedia, UiBridge, WinHost, std.sys.Env } {
+    fn probe(path: str) -> (i32, u64, u32, u32, u32, bool) {
+        let dur: u64 = 0u64
+        let w: u32 = 0u32
+        let h: u32 = 0u32
+        let fps: u32 = 0u32
+        let hevc: u32 = 0u32
+        let rc = EditorMedia.probe(std.bytes.of_str(path), mut dur, mut w, mut h, mut fps, mut hevc)
+        (rc, dur, w, h, fps, hevc != 0u32)
+    }
+    fn req_preview(
+        slot: u32, path: str, time_ms: u64, force_seek: bool,
+        max_w: u32, turns: u32, flip_x: bool,
+        cx_m: u32, cy_m: u32, cw_m: u32, ch_m: u32
+    ) {
+        EditorMedia.req_preview(
+            slot, std.bytes.of_str(path), time_ms,
+            if force_seek { 1u32 } else { 0u32 },
+            max_w, turns, if flip_x { 1u32 } else { 0u32 },
+            cx_m, cy_m, cw_m, ch_m
+        )
+    }
+    fn req_thumb(slot: u32, path: str, time_ms: u64, tw: u32, th: u32) {
+        EditorMedia.req_thumb(slot, std.bytes.of_str(path), time_ms, tw, th)
+    }
+    fn req_waveform(path: str, buckets: u32) {
+        EditorMedia.req_waveform(std.bytes.of_str(path), buckets)
+    }
+    fn req_probe(slot_idx: i32, path: str) {
+        EditorMedia.req_probe(slot_idx, std.bytes.of_str(path))
+    }
+    fn clear_queues() {
+        EditorMedia.clear_queues()
+    }
+    fn poll_ready(host: u64) -> (i32, u32, u32, Vec<u8>, u32) {
+        let pw: u32 = 0u32
+        let ph: u32 = 0u32
+        let peaks: Vec<u8> = Vec.filled(160u64, 0u8)
+        let wf_len: u32 = 0u32
+        let up: u32 = 0u32
+        let mask = EditorMedia.poll_ready(host, mut pw, mut ph, mut peaks, mut wf_len, mut up)
+        if wf_len == 0u32 {
+            (mask, pw, ph, Vec.new(), up)
+        } else {
+            let out: Vec<u8> = Vec.new()
+            let i: u64 = 0u64
+            let lim = if wf_len.to_u64() < peaks.len() { wf_len.to_u64() } else { peaks.len() }
+            while i < lim { out.push(peaks[i]); i += 1u64 }
+            (mask, pw, ph, move out, up)
+        }
+    }
+    fn poll_probe() -> (i32, i32, u64, u32, u32, u32, bool) {
+        let idx: i32 = -1i32
+        let dur: u64 = 0u64
+        let w: u32 = 0u32
+        let h: u32 = 0u32
+        let fps: u32 = 0u32
+        let hevc: u32 = 0u32
+        let rc = EditorMedia.poll_probe(mut idx, mut dur, mut w, mut h, mut fps, mut hevc)
+        (rc, idx, dur, w, h, fps, hevc != 0u32)
+    }
+    fn preview_close() {
+        EditorMedia.preview_close()
+    }
+    fn list_entries(dir: str) -> str {
+        if dir.is_empty() { return "" }
+        let buf: Vec<u8> = Vec.filled(131072u64, 0u8)
+        let n: u32 = 0u32
+        if EditorMedia.list_clips_ex(std.bytes.of_str(dir), mut buf, mut n) != 0i32 || n == 0u32 {
+            return ""
+        }
+        let lim = if n.to_u64() < buf.len() { n.to_u64() } else { buf.len() }
+        std.text.from_utf8_lossy(buf[0u64..lim])
+    }
+    fn create_folder(parent: str, name: str) -> bool {
+        if parent.is_empty() || name.is_empty() { return false }
+        EditorMedia.create_folder(std.bytes.of_str(parent), std.bytes.of_str(name)) == 0i32
+    }
+    fn trash_file(path: str) -> bool {
+        if path.is_empty() { return false }
+        EditorMedia.trash_file(std.bytes.of_str(path)) == 0i32
+    }
+    fn timestamp() -> str {
+        let buf: Vec<u8> = Vec.filled(64u64, 0u8)
+        let n: u32 = 0u32
+        if EditorMedia.timestamp(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return "clip"
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn default_clips_dir() -> str {
+        let cfg = load_config()
+        if !cfg.output_dir.is_empty() { return cfg.output_dir }
+        let buf: Vec<u8> = Vec.filled(2048u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.default_videos_dir(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn pick_folder_at(initial: str) -> str {
+        let buf: Vec<u8> = Vec.filled(4096u64, 0u8)
+        let n: u32 = 0u32
+        if EditorMedia.pick_folder_at(std.bytes.of_str(initial), mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn pick_mp4_open() -> str {
+        let buf: Vec<u8> = Vec.filled(4096u64, 0u8)
+        let n: u32 = 0u32
+        if EditorMedia.pick_mp4_open(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn pick_audio_open() -> str {
+        let buf: Vec<u8> = Vec.filled(4096u64, 0u8)
+        let n: u32 = 0u32
+        if EditorMedia.pick_audio_open(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn export_set_extra_audio(spec: str) {
+        EditorMedia.export_set_extra_audio(std.bytes.of_str(spec))
+    }
+    fn export_multi_start(
+        spec: str, dst: str, codec_hevc: bool, out_w: u32, out_h: u32, out_fps: u32, bitrate_mbps: u32
+    ) -> i32 {
+        EditorMedia.export_multi_start(
+            std.bytes.of_str(spec), std.bytes.of_str(dst),
+            if codec_hevc { 1u32 } else { 0u32 },
+            out_w, out_h, out_fps, bitrate_mbps
+        )
+    }
+    fn export_poll() -> (i32, u32, i32) {
+        let pct: u32 = 0u32
+        let rc: i32 = 0i32
+        let running = EditorMedia.export_poll(mut pct, mut rc)
+        (running, pct, rc)
+    }
+    fn export_cancel() { EditorMedia.export_cancel() }
+    fn hotkey_capture_arm() { UiBridge.hotkey_capture_arm() }
+    fn hotkey_capture_poll() -> (i32, u32, u32) {
+        let vk: u32 = 0u32
+        let mods: u32 = 0u32
+        let rc = UiBridge.hotkey_capture_poll(mut vk, mut mods)
+        (rc, vk, mods)
+    }
+    fn win_set_frameless(hwnd: u64) { let _ = UiBridge.win_set_frameless(hwnd) }
+    fn win_start_drag(hwnd: u64) { UiBridge.win_start_drag(hwnd) }
+    fn win_minimize(hwnd: u64) { UiBridge.win_minimize(hwnd) }
+    fn win_toggle_maximize(hwnd: u64) { UiBridge.win_toggle_maximize(hwnd) }
+    fn win_close(hwnd: u64) { UiBridge.win_close(hwnd) }
+    fn win_set_fullscreen(hwnd: u64, on: bool) {
+        UiBridge.win_set_fullscreen(hwnd, if on { 1i32 } else { 0i32 })
+    }
+    fn win_is_fullscreen(hwnd: u64) -> bool {
+        UiBridge.win_is_fullscreen(hwnd) != 0i32
+    }
+    fn ensure_font_path() -> str {
+        let buf: Vec<u8> = Vec.filled(2048u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.ensure_font_path(mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() {
+            return ""
+        }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn user_lang_id() -> i32 {
+        let cfg = load_config()
+        blippy_ui_native.resolve_lang_str(cfg.language, UiBridge.user_lang_id())
+    }
+    fn display_refresh_hz() -> u32 { UiBridge.display_refresh_hz() }
+    fn mono_now_ms() -> u64 { UiBridge.mono_now_ms() }
+    fn cursor_client_pt(host: u64) -> (f32, f32) {
+        let x: f32 = 0.0
+        let y: f32 = 0.0
+        UiBridge.cursor_client_pt(host, mut x, mut y)
+        (x, y)
+    }
+    fn gpu_init(host: u64, x: i32, y: i32, w: i32, h: i32) -> bool {
+        EditorMedia.gpu_init(host, x, y, w, h) != 0i32
+    }
+    fn gpu_set_rect(host: u64, x: i32, y: i32, w: i32, h: i32, visible: bool) {
+        EditorMedia.gpu_set_rect(host, x, y, w, h, if visible { 1i32 } else { 0i32 })
+    }
+    fn gpu_set_timeline(spec: str, track_audio_muted: bool) {
+        EditorMedia.gpu_set_timeline(std.bytes.of_str(spec), if track_audio_muted { 1i32 } else { 0i32 })
+    }
+    fn gpu_set_extra_audio(spec: str) {
+        EditorMedia.gpu_set_extra_audio(std.bytes.of_str(spec))
+    }
+    fn gpu_set_playing(playing: bool) {
+        EditorMedia.gpu_set_playing(if playing { 1i32 } else { 0i32 })
+    }
+    fn gpu_seek_ms(pos_ms: u64) {
+        EditorMedia.gpu_seek_ms(pos_ms)
+    }
+    fn gpu_get_state() -> (bool, u64, bool, u32, u32) {
+        let pos: u64 = 0u64
+        let pl: i32 = 0i32
+        let fx10: u32 = 0u32
+        let drp: u32 = 0u32
+        let ok = EditorMedia.gpu_get_state(mut pos, mut pl, mut fx10, mut drp) != 0i32
+        (ok, pos, pl != 0i32, fx10, drp)
+    }
+    fn gpu_first_presented() -> bool { EditorMedia.gpu_first_presented() != 0i32 }
+    fn gpu_close() { EditorMedia.gpu_close() }
+    fn open_folder(path: str) {
+        if !path.is_empty() { UiBridge.open_folder_utf8(std.bytes.of_str(path)) }
+    }
+}
+
+pub fn run_blood_editor(initial_path: str) -> u8 needs { std.sys.Env, WinHost, UiBridge, EditorMedia, ui.WindowHost } {
+    provide { LiveEditorHost } {
+        blippy_ui_native.run_editor(initial_path)
+    }
+}
+
+pub fn run_editor_probe(clip_path: str, out_mp4: str) -> u8 needs { EditorMedia, std.sys.Clock } {
+    let pb = std.bytes.of_str(clip_path)
+    let dur_ms: u64 = 0u64
+    let w: u32 = 0u32
+    let h: u32 = 0u32
+    let fps: u32 = 0u32
+    let hevc: u32 = 0u32
+    let prc = EditorMedia.probe(pb, mut dur_ms, mut w, mut h, mut fps, mut hevc)
+    if prc != 0i32 { return 2u8 }
+
+    let peaks: Vec<u8> = Vec.filled(256u64, 0u8)
+    let filled: u32 = 0u32
+    if EditorMedia.waveform(pb, mut peaks, mut filled) != 0i32 { return 3u8 }
+
+    if !out_mp4.is_empty() {
+        let trim_end: u64 = if dur_ms > 2500u64 { 2500u64 } else { dur_ms }
+        if EditorMedia.export_start(
+            pb, std.bytes.of_str(out_mp4),
+            0u64, trim_end,
+            0u32, 0u32, 0u32, 0u32, 15u32, 100u32, 0u32
+        ) != 0i32 { return 4u8 }
+        let pct: u32 = 0u32
+        let rc: i32 = 0i32
+        let tries: u32 = 0u32
+        let finished: bool = false
+        while tries < 300u32 {
+            if EditorMedia.export_poll(mut pct, mut rc) == 0i32 { finished = true; break }
+            std.sys.Clock.sleep(std.time.millis(50i64))
+            tries += 1u32
+        }
+        if !finished {
+            EditorMedia.export_cancel()
+            EditorMedia.preview_close()
+            return 6u8
+        }
+        EditorMedia.preview_close()
+        if rc != 0i32 { return 5u8 }
+    }
+    0u8
+}
+
+pub fn run_editor_mix_probe(clip_path: str, extra_audio_path: str, out_mp4: str, offset_ms: str) -> u8 needs { EditorMedia, std.sys.Clock } {
+    let spec = "${extra_audio_path}\t${offset_ms}\t100\t0\n"
+    EditorMedia.export_set_extra_audio(std.bytes.of_str(spec))
+    let rc = run_editor_probe(clip_path, out_mp4)
+    EditorMedia.export_set_extra_audio(std.bytes.of_str(""))
+    rc
+}
