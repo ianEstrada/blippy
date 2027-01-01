@@ -1399,6 +1399,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
     if args.len() >= 1u64 && args[0u64] == "--settings" {
         provide { WinHost } {
             provide { UiBridge } {
+                UiBridge.ui_prepare_env()
                 provide { ui.WindowHost } {
                     return run_blood_settings()
                 }
@@ -1408,6 +1409,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
     if args.len() >= 1u64 && args[0u64] == "--editor" {
         provide { WinHost } {
             provide { UiBridge } {
+                UiBridge.ui_prepare_env()
                 provide { EditorMedia } {
                     provide { ui.WindowHost } {
                         let initial = if args.len() >= 2u64 { args[1u64] } else { "" }

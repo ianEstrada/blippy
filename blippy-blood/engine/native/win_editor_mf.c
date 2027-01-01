@@ -568,8 +568,15 @@ static DWORD WINAPI ed_media_worker_thread(LPVOID param) {
     uint32_t strip_sw = 0, strip_sh = 0;
 
     while (InterlockedCompareExchange(&g_mq_stop, 0, 0) == 0) {
-        WaitForSingleObject(g_mq_ev, INFINITE);
+        DWORD wr = WaitForSingleObject(g_mq_ev, (strip_sr || prev_sr) ? 1500u : INFINITE);
         if (InterlockedCompareExchange(&g_mq_stop, 0, 0) != 0) break;
+        if (wr == WAIT_TIMEOUT) {
+            if (strip_sr) { IMFSourceReader_Release(strip_sr); strip_sr = NULL; strip_p[0] = 0; strip_sw = 0; strip_sh = 0; }
+            if (prev_sr) { IMFSourceReader_Release(prev_sr); prev_sr = NULL; prev_p[0] = 0; prev_sw = 0; prev_sh = 0; prev_last_pts_hns = -1; }
+            if (work_prev) { free(work_prev); work_prev = NULL; work_prev_cap = 0; }
+            (void)HeapCompact(GetProcessHeap(), 0);
+            continue;
+        }
 
         for (;;) {
             if (InterlockedCompareExchange(&g_mq_stop, 0, 0) != 0) break;

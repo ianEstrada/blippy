@@ -5,7 +5,7 @@
      SWP_SHOWWINDOW (never SW_SHOWNA!), g_last_nv12 VRAM cache re-presented on Resize/Paint/Alt+Tab,
      and g_gp_first_presented gate so background thumbs never contend with first NVDEC frame.
    - True ~0% idle CPU/GPU when paused (INFINITE event waits on both GPU and audio threads).
-   - Latest-seek-wins: ReadSample loop aborts immediately on new g_gp_seek_gen.
+   - Latest-seek-wins: ReadSample loop aborts immediately on new g_seek_gen.
    - Anti-pop 4 ms micro-fade in WASAPI PCM FIFO (250 ms buffer, 0 truncation, silent-clip aware).
    - DXGI_ERROR_DEVICE_REMOVED / DXGI_ERROR_DEVICE_RESET auto-recovery.
    - Bulletproof GPU export (NVDEC -> VideoProcessorBlt -> NVENC, 4-surface NV12 ring,
@@ -41,6 +41,7 @@
 
 extern HWND bb_resolve_hwnd_pub(uint64_t hwnd_u64);
 extern float bb_win_dpi_scale(uint64_t hwnd_u64);
+extern void *blood_win_shared_d3d11_device(void);
 extern int bb_ed_seg_has_audio(const wchar_t *wpath);
 extern void bb_ed_write_silence(IMFSinkWriter *writer, DWORD a_idx, int64_t start_hns, int64_t end_hns, void *mx);
 extern void *bb_ed_exp_mixer_open(void);
@@ -168,44 +169,64 @@ static int gpu_create_d3d11_and_dm(
     IMFDXGIDeviceManager **out_dm, UINT *out_token
 ) {
     *out_dev = NULL; *out_ctx = NULL; *out_dm = NULL; *out_token = 0;
-    IDXGIFactory1 *fac = NULL;
-    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&fac)) || !fac) return -1;
 
-    IDXGIAdapter1 *best = NULL;
-    SIZE_T best_vram = 0;
-    for (UINT i = 0; ; i++) {
-        IDXGIAdapter1 *ad = NULL;
-        if (FAILED(IDXGIFactory1_EnumAdapters1(fac, i, &ad)) || !ad) break;
-        DXGI_ADAPTER_DESC1 desc;
-        ZeroMemory(&desc, sizeof(desc));
-        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &desc))) {
-            int is_sw = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
-            int is_virt = (wcsstr(desc.Description, L"Virtual") != NULL ||
-                           wcsstr(desc.Description, L"MuMu") != NULL ||
-                           wcsstr(desc.Description, L"Basic Render") != NULL);
-            if (!is_sw && !is_virt && desc.DedicatedVideoMemory >= best_vram) {
-                if (best) IDXGIAdapter1_Release(best);
-                best = ad;
-                best_vram = desc.DedicatedVideoMemory;
-                continue;
-            }
-        }
-        IDXGIAdapter1_Release(ad);
-    }
-    IDXGIFactory1_Release(fac);
-    if (!best) return -2;
-
-    D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
-    D3D_FEATURE_LEVEL got = D3D_FEATURE_LEVEL_11_0;
-    ID3D11Device *dev = NULL;
+    ID3D11Device *dev = (ID3D11Device *)blood_win_shared_d3d11_device();
     ID3D11DeviceContext *ctx = NULL;
-    UINT flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    HRESULT hr = D3D11CreateDevice(
-        (IDXGIAdapter *)best, D3D_DRIVER_TYPE_UNKNOWN, NULL, flags,
-        levels, 2, D3D11_SDK_VERSION, &dev, &got, &ctx
-    );
-    IDXGIAdapter1_Release(best);
-    if (FAILED(hr) || !dev || !ctx) return -3;
+    if (dev) {
+        ID3D11VideoDevice *vprobe = NULL;
+        HRESULT vhr = ID3D11Device_QueryInterface(dev, &G_IID_ID3D11VideoDevice, (void **)&vprobe);
+        if (SUCCEEDED(vhr) && vprobe) {
+            ID3D11VideoDevice_Release(vprobe);
+            ID3D11Device_GetImmediateContext(dev, &ctx);
+            if (!ctx) {
+                ID3D11Device_Release(dev);
+                dev = NULL;
+            }
+        } else {
+            if (vprobe) ID3D11VideoDevice_Release(vprobe);
+            ID3D11Device_Release(dev);
+            dev = NULL;
+        }
+    }
+
+    if (!dev) {
+        IDXGIFactory1 *fac = NULL;
+        if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&fac)) || !fac) return -1;
+
+        IDXGIAdapter1 *best = NULL;
+        SIZE_T best_vram = 0;
+        for (UINT i = 0; ; i++) {
+            IDXGIAdapter1 *ad = NULL;
+            if (FAILED(IDXGIFactory1_EnumAdapters1(fac, i, &ad)) || !ad) break;
+            DXGI_ADAPTER_DESC1 desc;
+            ZeroMemory(&desc, sizeof(desc));
+            if (SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &desc))) {
+                int is_sw = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+                int is_virt = (wcsstr(desc.Description, L"Virtual") != NULL ||
+                               wcsstr(desc.Description, L"MuMu") != NULL ||
+                               wcsstr(desc.Description, L"Basic Render") != NULL);
+                if (!is_sw && !is_virt && desc.DedicatedVideoMemory >= best_vram) {
+                    if (best) IDXGIAdapter1_Release(best);
+                    best = ad;
+                    best_vram = desc.DedicatedVideoMemory;
+                    continue;
+                }
+            }
+            IDXGIAdapter1_Release(ad);
+        }
+        IDXGIFactory1_Release(fac);
+        if (!best) return -2;
+
+        D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+        D3D_FEATURE_LEVEL got = D3D_FEATURE_LEVEL_11_0;
+        UINT flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        HRESULT hr = D3D11CreateDevice(
+            (IDXGIAdapter *)best, D3D_DRIVER_TYPE_UNKNOWN, NULL, flags,
+            levels, 2, D3D11_SDK_VERSION, &dev, &got, &ctx
+        );
+        IDXGIAdapter1_Release(best);
+        if (FAILED(hr) || !dev || !ctx) return -3;
+    }
 
     ID3D11Multithread *mt = NULL;
     if (SUCCEEDED(ID3D11Device_QueryInterface(dev, &G_IID_ID3D11Multithread, (void **)&mt)) && mt) {
@@ -215,7 +236,7 @@ static int gpu_create_d3d11_and_dm(
 
     IMFDXGIDeviceManager *dm = NULL;
     UINT tok = 0;
-    hr = MFCreateDXGIDeviceManager(&tok, &dm);
+    HRESULT hr = MFCreateDXGIDeviceManager(&tok, &dm);
     if (FAILED(hr) || !dm) {
         ID3D11DeviceContext_Release(ctx);
         ID3D11Device_Release(dev);
@@ -305,13 +326,15 @@ static void gpu_sleep_hns(HANDLE timer, int64_t delta_hns) {
     if (ms > 0) Sleep(ms > 20 ? 20 : ms);
 }
 
-static void gpu_clear_swapchain(ID3D11Device *dev, ID3D11DeviceContext *ctx, IDXGISwapChain1 *sc) {
+static void gpu_clear_swapchain(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Multithread *mt, IDXGISwapChain1 *sc) {
     ID3D11Texture2D *bb = NULL;
     if (SUCCEEDED(IDXGISwapChain1_GetBuffer(sc, 0, &G_IID_ID3D11Texture2D, (void **)&bb)) && bb) {
         ID3D11RenderTargetView *rtv = NULL;
         if (SUCCEEDED(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)bb, NULL, &rtv)) && rtv) {
             const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+            if (mt) ID3D11Multithread_Enter(mt);
             ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, black);
+            if (mt) ID3D11Multithread_Leave(mt);
             ID3D11RenderTargetView_Release(rtv);
         }
         ID3D11Texture2D_Release(bb);
@@ -358,7 +381,7 @@ static volatile LONG g_gp_failed = 0;
 static volatile LONG g_gp_active = 0;
 static volatile LONG g_gp_first_presented = 0;
 static HANDLE g_gp_thread = NULL;
-static HANDLE g_gp_ev = NULL;
+static HANDLE g_wake_ev = NULL;
 static HANDLE g_gp_aud_thread = NULL;
 static HANDLE g_gp_aud_ev = NULL;
 
@@ -370,6 +393,14 @@ static volatile LONG g_gp_resize_dirty = 0;
 static volatile LONG g_gp_force_redraw = 0;
 static volatile LONG g_gp_seek_dirty = 0;
 
+/* Lock-free seek & state atomics (never guarded by g_gp_cs on callers). */
+static volatile LONG64 g_seek_target_ms = 0;
+static volatile LONG   g_seek_gen = 0;
+static volatile LONG64 g_cur_pos_ms = 0;
+static volatile LONG   g_playing_atom = 0;
+static volatile LONG   g_fps_x10_atom = 0;
+static volatile LONG   g_dropped_atom = 0;
+
 static GpuClip g_gp_clips[GPU_MAX_CLIPS];
 static uint32_t g_gp_clip_count = 0;
 static GpuExtraAudio g_gp_extra[GPU_MAX_EXTRA_AUDIO];
@@ -378,7 +409,7 @@ static volatile LONG g_gp_extra_gen = 0;
 static uint64_t g_gp_total_ms = 0;
 static uint64_t g_gp_extra_end_ms = 0;
 static volatile LONG g_gp_tl_gen = 0;
-static volatile LONG g_gp_seek_gen = 0;
+static LONG g_gp_applied_seek_gen = 0; /* guarded by g_gp_cs */
 static int g_gp_aud_track_muted = 0;
 
 static int g_gp_playing = 0;
@@ -386,8 +417,6 @@ static int64_t g_gp_pos_hns = 0;
 static int64_t g_gp_epoch_qpc_hns = 0;
 static int64_t g_gp_epoch_pos_hns = 0;
 static volatile LONG g_gp_cur_clip_idx = 0;
-static volatile LONG g_gp_eff_fps_x10 = 0;
-static volatile LONG g_gp_dropped = 0;
 
 static LRESULT CALLBACK gpu_child_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_ERASEBKGND) return 1;
@@ -397,7 +426,7 @@ static LRESULT CALLBACK gpu_child_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         BeginPaint(hwnd, &ps);
         EndPaint(hwnd, &ps);
         InterlockedExchange(&g_gp_force_redraw, 1);
-        if (g_gp_ev) SetEvent(g_gp_ev);
+        if (g_wake_ev) SetEvent(g_wake_ev);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -406,7 +435,7 @@ static LRESULT CALLBACK gpu_child_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 static void gp_ensure_init(void) {
     if (InterlockedCompareExchange(&g_gp_inited, 1, 0) == 0) {
         InitializeCriticalSection(&g_gp_cs);
-        g_gp_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+        g_wake_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
         g_gp_aud_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
         WNDCLASSEXW wc; ZeroMemory(&wc, sizeof(wc));
         wc.cbSize = sizeof(wc);
@@ -449,19 +478,46 @@ static int gp_find_clip_at(uint64_t tl_ms, uint64_t *out_src_ms, GpuClip *out_cl
     return best;
 }
 
-static int64_t gp_current_pos_hns_locked(void) {
-    if (!g_gp_playing) return g_gp_pos_hns;
-    int64_t elapsed = gpu_qpc_now_hns() - g_gp_epoch_qpc_hns;
-    if (elapsed < 0) elapsed = 0;
-    int64_t p = g_gp_epoch_pos_hns + elapsed;
+static int gp_apply_pending_seek_locked(void) {
+    LONG gen = InterlockedCompareExchange(&g_seek_gen, 0, 0);
+    if (gen == g_gp_applied_seek_gen) return 0;
+    LONG64 t_ms = InterlockedCompareExchange64(&g_seek_target_ms, 0, 0);
+    if (t_ms < 0) t_ms = 0;
+    uint64_t pos_ms = (uint64_t)t_ms;
     uint64_t eff_tot_ms = g_gp_extra_end_ms > g_gp_total_ms ? g_gp_extra_end_ms : g_gp_total_ms;
-    int64_t tot = (int64_t)eff_tot_ms * 10000LL;
-    if (tot > 0 && p >= tot) {
-        p = tot;
-        g_gp_pos_hns = tot;
-        g_gp_playing = 0;
+    if (eff_tot_ms > 0 && pos_ms > eff_tot_ms) pos_ms = eff_tot_ms;
+    int64_t hns = (int64_t)pos_ms * 10000LL;
+    g_gp_pos_hns = hns;
+    g_gp_epoch_pos_hns = hns;
+    g_gp_epoch_qpc_hns = gpu_qpc_now_hns();
+    g_gp_applied_seek_gen = gen;
+    if (InterlockedCompareExchange(&g_seek_gen, 0, 0) == gen) {
+        InterlockedExchange64(&g_cur_pos_ms, (LONG64)pos_ms);
+    }
+    return 1;
+}
+
+static int64_t gp_current_pos_hns_locked(void) {
+    int64_t p;
+    if (!g_gp_playing) {
+        p = g_gp_pos_hns;
     } else {
-        g_gp_pos_hns = p;
+        int64_t elapsed = gpu_qpc_now_hns() - g_gp_epoch_qpc_hns;
+        if (elapsed < 0) elapsed = 0;
+        p = g_gp_epoch_pos_hns + elapsed;
+        uint64_t eff_tot_ms = g_gp_extra_end_ms > g_gp_total_ms ? g_gp_extra_end_ms : g_gp_total_ms;
+        int64_t tot = (int64_t)eff_tot_ms * 10000LL;
+        if (tot > 0 && p >= tot) {
+            p = tot;
+            g_gp_pos_hns = tot;
+            g_gp_playing = 0;
+            InterlockedExchange(&g_playing_atom, 0);
+        } else {
+            g_gp_pos_hns = p;
+        }
+    }
+    if (InterlockedCompareExchange(&g_seek_gen, 0, 0) == g_gp_applied_seek_gen) {
+        InterlockedExchange64(&g_cur_pos_ms, (LONG64)(p / 10000LL));
     }
     return p;
 }
@@ -544,10 +600,11 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
         LONG seek_gen = 0;
 
         EnterCriticalSection(&g_gp_cs);
+        gp_apply_pending_seek_locked();
         pos_hns = gp_current_pos_hns_locked();
         playing = g_gp_playing;
         track_muted = g_gp_aud_track_muted;
-        seek_gen = InterlockedCompareExchange(&g_gp_seek_gen, 0, 0);
+        seek_gen = InterlockedCompareExchange(&g_seek_gen, 0, 0);
         ex_gen = InterlockedCompareExchange(&g_gp_extra_gen, 0, 0);
         ex_cnt = g_gp_extra_count;
         if (ex_cnt > 0) memcpy(ex_snap, g_gp_extra, sizeof(ex_snap));
@@ -940,7 +997,7 @@ static void gp_calc_sizing_rects(
 }
 
 static HRESULT gp_present_sample(
-    ID3D11VideoDevice *vdev, ID3D11VideoContext *vctx,
+    ID3D11VideoDevice *vdev, ID3D11VideoContext *vctx, ID3D11Multithread *mt,
     IDXGISwapChain1 *sc,
     ID3D11VideoProcessorEnumerator **p_vpe, ID3D11VideoProcessor **p_vp,
     uint32_t *p_in_w, uint32_t *p_in_h, uint32_t *p_out_w, uint32_t *p_out_h,
@@ -992,12 +1049,16 @@ static HRESULT gp_present_sample(
 
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE in_cs; ZeroMemory(&in_cs, sizeof(in_cs));
     in_cs.YCbCr_Matrix = 1; in_cs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
-    ID3D11VideoContext_VideoProcessorSetStreamColorSpace(vctx, *p_vp, 0, &in_cs);
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE out_cs; ZeroMemory(&out_cs, sizeof(out_cs));
     out_cs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
+    D3D11_VIDEO_COLOR bg; ZeroMemory(&bg, sizeof(bg)); bg.RGBA.A = 1.0f;
+    ID3D11VideoContext1 *vctx1 = NULL;
+    (void)ID3D11VideoContext_QueryInterface(vctx, &G_IID_ID3D11VideoContext1, (void **)&vctx1);
+
+    if (mt) ID3D11Multithread_Enter(mt);
+    ID3D11VideoContext_VideoProcessorSetStreamColorSpace(vctx, *p_vp, 0, &in_cs);
     ID3D11VideoContext_VideoProcessorSetOutputColorSpace(vctx, *p_vp, &out_cs);
     ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(vctx, *p_vp, 0, FALSE);
-    D3D11_VIDEO_COLOR bg; ZeroMemory(&bg, sizeof(bg)); bg.RGBA.A = 1.0f;
     ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(vctx, *p_vp, FALSE, &bg);
     ID3D11VideoContext_VideoProcessorSetOutputTargetRect(vctx, *p_vp, TRUE, &target_rc);
     ID3D11VideoContext_VideoProcessorSetStreamSourceRect(vctx, *p_vp, 0, TRUE, &src_rc);
@@ -1006,15 +1067,16 @@ static HRESULT gp_present_sample(
     ID3D11VideoContext_VideoProcessorSetStreamRotation(vctx, *p_vp, 0, t != 0u, (D3D11_VIDEO_PROCESSOR_ROTATION)t);
     ID3D11VideoContext_VideoProcessorSetStreamOutputRate(vctx, *p_vp, 0, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE_NORMAL, FALSE, NULL);
     ID3D11VideoContext_VideoProcessorSetStreamAlpha(vctx, *p_vp, 0, alpha < 0.998f, alpha);
-    ID3D11VideoContext1 *vctx1 = NULL;
-    if (SUCCEEDED(ID3D11VideoContext_QueryInterface(vctx, &G_IID_ID3D11VideoContext1, (void **)&vctx1)) && vctx1) {
+    if (vctx1) {
         ID3D11VideoContext1_VideoProcessorSetStreamMirror(vctx1, *p_vp, 0, flip_x != 0u, flip_x != 0u, FALSE);
-        ID3D11VideoContext1_Release(vctx1);
     }
 
     D3D11_VIDEO_PROCESSOR_STREAM st; ZeroMemory(&st, sizeof(st));
     st.Enable = TRUE; st.pInputSurface = iv;
     hr = ID3D11VideoContext_VideoProcessorBlt(vctx, *p_vp, ov, 0, 1, &st);
+    if (mt) ID3D11Multithread_Leave(mt);
+    if (vctx1) ID3D11VideoContext1_Release(vctx1);
+
     if (SUCCEEDED(hr)) {
         hr = IDXGISwapChain1_Present(sc, 0, 0);
     }
@@ -1040,6 +1102,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
     int retries = 0;
     while (InterlockedCompareExchange(&g_gp_stop, 0, 0) == 0 && retries < 3) {
         ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
+        ID3D11Multithread *mt = NULL;
         IMFDXGIDeviceManager *dm = NULL; UINT dm_tok = 0;
         ID3D11VideoDevice *vdev = NULL; ID3D11VideoContext *vctx = NULL;
         IDXGIDevice *dxgi_dev = NULL; IDXGIAdapter *ad = NULL; IDXGIFactory2 *fac2 = NULL;
@@ -1061,10 +1124,12 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
         int64_t fps_win_start = gpu_qpc_now_hns();
         int fps_count = 0, prev_playing = 0, device_lost = 0;
         int first_decode_logged = 0, first_present_logged = 0;
+        LONG last_video_seek_gen = -1;
 
         if (gpu_create_d3d11_and_dm(&dev, &ctx, &dm, &dm_tok) != 0) {
             InterlockedExchange(&g_gp_failed, 1); break;
         }
+        (void)ID3D11Device_QueryInterface(dev, &G_IID_ID3D11Multithread, (void **)&mt);
         if (FAILED(ID3D11Device_QueryInterface(dev, &G_IID_ID3D11VideoDevice, (void **)&vdev)) ||
             FAILED(ID3D11DeviceContext_QueryInterface(ctx, &G_IID_ID3D11VideoContext, (void **)&vctx)) ||
             FAILED(ID3D11Device_QueryInterface(dev, &G_IID_IDXGIDevice, (void **)&dxgi_dev)) ||
@@ -1092,7 +1157,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
             goto dev_cleanup;
         }
         /* Clear backbuffer to solid black BEFORE revealing child HWND (never uninitialized!). */
-        gpu_clear_swapchain(dev, ctx, sc);
+        gpu_clear_swapchain(dev, ctx, mt, sc);
         InterlockedExchange(&g_gp_active, 1);
         prof_mark("t_rect_valid");
 
@@ -1114,27 +1179,31 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
 
             int playing = 0, vis = 0;
             int64_t pos_hns = 0; uint64_t src_ms = 0;
+            uint32_t clip_cnt = 0;
             GpuClip clip; ZeroMemory(&clip, sizeof(clip));
             EnterCriticalSection(&g_gp_cs);
+            gp_apply_pending_seek_locked();
+            LONG local_gen = InterlockedCompareExchange(&g_seek_gen, 0, 0);
             pos_hns = gp_current_pos_hns_locked();
             playing = g_gp_playing;
             vis = g_gp_visible;
+            clip_cnt = g_gp_clip_count;
             int ci = gp_find_clip_at((uint64_t)(pos_hns / 10000LL), &src_ms, &clip);
             LeaveCriticalSection(&g_gp_cs);
 
-            int do_seek = InterlockedExchange(&g_gp_seek_dirty, 0);
+            int do_seek = InterlockedExchange(&g_gp_seek_dirty, 0) || (local_gen != last_video_seek_gen);
             int force_redraw = InterlockedExchange(&g_gp_force_redraw, 0);
 
             if (ci < 0 || !vis) {
                 /* Inside an empty video gap while visible: clear swapchain to crisp black! */
-                if (ci < 0 && vis && g_gp_clip_count > 0 && (has_last_nv12 || do_seek || force_redraw)) {
-                    gpu_clear_swapchain(dev, ctx, sc);
+                if (ci < 0 && vis && clip_cnt > 0 && (has_last_nv12 || do_seek || force_redraw)) {
+                    gpu_clear_swapchain(dev, ctx, mt, sc);
                     has_last_nv12 = 0;
                 }
                 if (playing && vis) {
-                    WaitForSingleObject(g_gp_ev, 16);
+                    WaitForSingleObject(g_wake_ev, 16);
                 } else {
-                    WaitForSingleObject(g_gp_ev, INFINITE);
+                    WaitForSingleObject(g_wake_ev, INFINITE);
                 }
                 continue;
             }
@@ -1147,7 +1216,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                 if (!sr) {
                     /* Preserve force_redraw and back off gracefully (handles deleted/contended files!). */
                     if (force_redraw) InterlockedExchange(&g_gp_force_redraw, 1);
-                    WaitForSingleObject(g_gp_ev, 200);
+                    WaitForSingleObject(g_wake_ev, 200);
                     continue;
                 }
                 prof_mark("t_reader_open");
@@ -1164,7 +1233,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
             /* Paused with no seek/redraw? Sleep INFINITE = TRUE 0.00% CPU & 0.00% GPU! */
             if (!playing && !do_seek && !force_redraw) {
                 prev_playing = 0;
-                WaitForSingleObject(g_gp_ev, INFINITE);
+                WaitForSingleObject(g_wake_ev, INFINITE);
                 continue;
             }
             if (playing && !prev_playing) {
@@ -1178,7 +1247,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
 
             /* Deterministic instant re-present from g_last_nv12 VRAM cache (Resize, Paint, Alt+Tab, Rotate, Freeze)! */
             if (((!playing && force_redraw && !do_seek) || (clip.is_still && !do_seek && last_ts >= 0)) && has_last_nv12 && g_last_nv12) {
-                HRESULT hr_p = gp_present_sample(vdev, vctx, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
+                HRESULT hr_p = gp_present_sample(vdev, vctx, mt, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
                     g_last_nv12, 0, last_cw, last_ch, last_dw, last_dh, sc_w, sc_h,
                     clip.turns, clip.flip_x, clip.cx_m, clip.cy_m, clip.cw_m, clip.ch_m, clip.sizing, live_alpha);
                 if (gp_is_device_lost(hr_p)) { device_lost = 1; break; }
@@ -1187,6 +1256,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
             }
 
             if (do_seek) {
+                last_video_seek_gen = local_gen;
                 (void)IMFSourceReader_Flush(sr, (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM);
                 PROPVARIANT pos; PropVariantInit(&pos);
                 pos.vt = VT_I8; pos.hVal.QuadPart = target_hns;
@@ -1200,7 +1270,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
             int seek_aborted = 0;
             int iters = do_seek ? 260 : 24;
             for (int k = 0; k < iters; k++) {
-                if (do_seek && k > 0 && InterlockedCompareExchange(&g_gp_seek_dirty, 0, 0) != 0) {
+                if (InterlockedCompareExchange(&g_seek_gen, 0, 0) != local_gen) {
                     seek_aborted = 1; break;
                 }
                 if (samp) { IMFSample_Release(samp); samp = NULL; }
@@ -1221,16 +1291,16 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                     if (ts + frame_dur_hns >= target_hns) break;
                 } else if (playing) {
                     if (ts + (frame_dur_hns * 3LL) / 2LL >= target_hns) break;
-                    InterlockedIncrement(&g_gp_dropped);
+                    InterlockedIncrement(&g_dropped_atom);
                 } else {
                     break;
                 }
             }
             if (seek_aborted) { if (samp) IMFSample_Release(samp); continue; }
             if (!samp) {
-                if (!has_last_nv12) WaitForSingleObject(g_gp_ev, 25);
-                else if (playing) WaitForSingleObject(g_gp_ev, 4);
-                else WaitForSingleObject(g_gp_ev, INFINITE);
+                if (!has_last_nv12) WaitForSingleObject(g_wake_ev, 25);
+                else if (playing) WaitForSingleObject(g_wake_ev, 4);
+                else WaitForSingleObject(g_wake_ev, INFINITE);
                 continue;
             }
             if (!first_decode_logged) { first_decode_logged = 1; prof_mark("t_first_decode"); }
@@ -1267,7 +1337,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                             last_cw = coded_w; last_ch = coded_h; last_dw = disp_w; last_dh = disp_h;
                         }
 
-                        HRESULT hr_p = gp_present_sample(vdev, vctx, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
+                        HRESULT hr_p = gp_present_sample(vdev, vctx, mt, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
                             tex, sub, coded_w, coded_h, disp_w, disp_h, sc_w, sc_h,
                             clip.turns, clip.flip_x, clip.cx_m, clip.cy_m, clip.cw_m, clip.ch_m, clip.sizing, live_alpha);
                         if (gp_is_device_lost(hr_p)) {
@@ -1286,7 +1356,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                             int64_t now_q = gpu_qpc_now_hns();
                             if (now_q - fps_win_start >= 5000000LL) {
                                 LONG fx10 = (LONG)(((int64_t)fps_count * 100000000LL) / (now_q - fps_win_start));
-                                InterlockedExchange(&g_gp_eff_fps_x10, fx10);
+                                InterlockedExchange(&g_fps_x10_atom, fx10);
                                 fps_win_start = now_q; fps_count = 0;
                             }
                         }
@@ -1311,6 +1381,7 @@ dev_cleanup:
         if (vctx) ID3D11VideoContext_Release(vctx);
         if (vdev) ID3D11VideoDevice_Release(vdev);
         if (dm) IMFDXGIDeviceManager_Release(dm);
+        if (mt) ID3D11Multithread_Release(mt);
         if (ctx) ID3D11DeviceContext_Release(ctx);
         if (dev) ID3D11Device_Release(dev);
         if (!device_lost) break;
@@ -1377,7 +1448,7 @@ void bb_ed_gpu_set_rect(uint64_t host_or_hwnd, int32_t x, int32_t y, int32_t w, 
         if (vis) {
             SetWindowPos(g_gp_hwnd, HWND_TOP, px, py, pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             InterlockedExchange(&g_gp_force_redraw, 1);
-            if (g_gp_ev) SetEvent(g_gp_ev);
+            if (g_wake_ev) SetEvent(g_wake_ev);
         } else {
             ShowWindow(g_gp_hwnd, SW_HIDE);
         }
@@ -1389,7 +1460,7 @@ void bb_ed_gpu_set_rect(uint64_t host_or_hwnd, int32_t x, int32_t y, int32_t w, 
         SetWindowPos(g_gp_hwnd, HWND_TOP, px, py, pw, ph, SWP_NOACTIVATE | (vis ? SWP_SHOWWINDOW : 0));
         InterlockedExchange(&g_gp_resize_dirty, 1);
         InterlockedExchange(&g_gp_force_redraw, 1);
-        if (g_gp_ev) SetEvent(g_gp_ev);
+        if (g_wake_ev) SetEvent(g_wake_ev);
     }
 }
 
@@ -1448,9 +1519,13 @@ void bb_ed_gpu_set_timeline(const uint8_t *spec_utf8, size_t spec_len, int32_t t
     }
     InterlockedIncrement(&g_gp_tl_gen);
     InterlockedExchange(&g_gp_force_redraw, 1);
+    InterlockedExchange(&g_playing_atom, (LONG)g_gp_playing);
+    if (InterlockedCompareExchange(&g_seek_gen, 0, 0) == g_gp_applied_seek_gen) {
+        InterlockedExchange64(&g_cur_pos_ms, (LONG64)(g_gp_pos_hns / 10000LL));
+    }
     LeaveCriticalSection(&g_gp_cs);
     free(copy);
-    if (g_gp_ev) SetEvent(g_gp_ev);
+    if (g_wake_ev) SetEvent(g_wake_ev);
     if (g_gp_aud_ev) SetEvent(g_gp_aud_ev);
 }
 
@@ -1514,42 +1589,55 @@ void bb_ed_gpu_set_extra_audio(const uint8_t *spec_utf8, size_t spec_len) {
 void bb_ed_gpu_set_playing(int32_t playing) {
     gp_ensure_init();
     EnterCriticalSection(&g_gp_cs);
+    gp_apply_pending_seek_locked();
     int64_t cur = gp_current_pos_hns_locked();
     if (playing && !g_gp_playing) {
         uint64_t eff_tot_ms = g_gp_extra_end_ms > g_gp_total_ms ? g_gp_extra_end_ms : g_gp_total_ms;
         int64_t tot = (int64_t)eff_tot_ms * 10000LL;
-        if (tot > 0 && cur >= tot) { cur = 0; g_gp_pos_hns = 0; InterlockedExchange(&g_gp_seek_dirty, 1); InterlockedIncrement(&g_gp_seek_gen); }
+        if (tot > 0 && cur >= tot) {
+            cur = 0;
+            g_gp_pos_hns = 0;
+            InterlockedExchange64(&g_seek_target_ms, 0);
+            InterlockedExchange64(&g_cur_pos_ms, 0);
+            InterlockedExchange(&g_gp_seek_dirty, 1);
+            LONG ng = InterlockedIncrement(&g_seek_gen);
+            if (InterlockedCompareExchange(&g_seek_gen, 0, 0) == ng) {
+                g_gp_applied_seek_gen = ng;
+            }
+        }
         g_gp_epoch_qpc_hns = gpu_qpc_now_hns();
         g_gp_epoch_pos_hns = cur;
         g_gp_playing = 1;
-        InterlockedExchange(&g_gp_dropped, 0);
+        InterlockedExchange(&g_playing_atom, 1);
+        InterlockedExchange(&g_dropped_atom, 0);
     } else if (!playing && g_gp_playing) {
         g_gp_pos_hns = cur;
         g_gp_playing = 0;
+        InterlockedExchange(&g_playing_atom, 0);
+    }
+    if (InterlockedCompareExchange(&g_seek_gen, 0, 0) == g_gp_applied_seek_gen) {
+        InterlockedExchange64(&g_cur_pos_ms, (LONG64)(cur / 10000LL));
     }
     LeaveCriticalSection(&g_gp_cs);
-    if (g_gp_ev) SetEvent(g_gp_ev);
+    if (g_wake_ev) SetEvent(g_wake_ev);
     if (g_gp_aud_ev) SetEvent(g_gp_aud_ev);
 }
 
 void bb_ed_gpu_seek_ms(uint64_t pos_ms) {
-    gp_ensure_init();
-    EnterCriticalSection(&g_gp_cs);
-    uint64_t eff_tot_ms = g_gp_extra_end_ms > g_gp_total_ms ? g_gp_extra_end_ms : g_gp_total_ms;
-    if (eff_tot_ms > 0 && pos_ms > eff_tot_ms) pos_ms = eff_tot_ms;
-    int64_t hns = (int64_t)pos_ms * 10000LL;
-    g_gp_pos_hns = hns;
-    g_gp_epoch_pos_hns = hns;
-    g_gp_epoch_qpc_hns = gpu_qpc_now_hns();
+    /* 100% lock-free: never acquires g_gp_cs on the UI thread. */
+    InterlockedExchange64(&g_seek_target_ms, (LONG64)pos_ms);
+    InterlockedExchange64(&g_cur_pos_ms, (LONG64)pos_ms);
     InterlockedExchange(&g_gp_seek_dirty, 1);
     InterlockedExchange(&g_gp_force_redraw, 1);
-    InterlockedIncrement(&g_gp_seek_gen);
-    LeaveCriticalSection(&g_gp_cs);
-    if (g_gp_ev) SetEvent(g_gp_ev);
-    if (g_gp_aud_ev) SetEvent(g_gp_aud_ev);
+    InterlockedIncrement(&g_seek_gen);
+    HANDLE ev = g_wake_ev;
+    if (ev) SetEvent(ev);
+    HANDLE aev = g_gp_aud_ev;
+    if (aev) SetEvent(aev);
 }
 
 int32_t bb_ed_gpu_get_state(uint64_t *out_pos_ms, int32_t *out_playing, uint32_t *out_fps_x10, uint32_t *out_dropped) {
+    /* 100% lock-free: reads volatile atomics without acquiring g_gp_cs. */
     if (InterlockedCompareExchange(&g_gp_active, 0, 0) == 0) {
         if (out_pos_ms) *out_pos_ms = 0;
         if (out_playing) *out_playing = 0;
@@ -1557,28 +1645,33 @@ int32_t bb_ed_gpu_get_state(uint64_t *out_pos_ms, int32_t *out_playing, uint32_t
         if (out_dropped) *out_dropped = 0;
         return 0;
     }
-    EnterCriticalSection(&g_gp_cs);
-    int64_t hns = gp_current_pos_hns_locked();
-    int pl = g_gp_playing;
-    LeaveCriticalSection(&g_gp_cs);
-    if (out_pos_ms) *out_pos_ms = (uint64_t)(hns / 10000LL);
-    if (out_playing) *out_playing = pl;
-    if (out_fps_x10) *out_fps_x10 = (uint32_t)InterlockedCompareExchange(&g_gp_eff_fps_x10, 0, 0);
-    if (out_dropped) *out_dropped = (uint32_t)InterlockedCompareExchange(&g_gp_dropped, 0, 0);
+    LONG64 pos = InterlockedCompareExchange64(&g_cur_pos_ms, 0, 0);
+    if (pos < 0) pos = 0;
+    if (out_pos_ms) *out_pos_ms = (uint64_t)pos;
+    if (out_playing) *out_playing = (int32_t)InterlockedCompareExchange(&g_playing_atom, 0, 0);
+    if (out_fps_x10) *out_fps_x10 = (uint32_t)InterlockedCompareExchange(&g_fps_x10_atom, 0, 0);
+    if (out_dropped) *out_dropped = (uint32_t)InterlockedCompareExchange(&g_dropped_atom, 0, 0);
     return 1;
 }
 
 void bb_ed_gpu_close(void) {
     if (InterlockedCompareExchange(&g_gp_inited, 2, 2) != 2) return;
     InterlockedExchange(&g_gp_stop, 1);
-    if (g_gp_ev) SetEvent(g_gp_ev);
+    if (g_wake_ev) SetEvent(g_wake_ev);
     if (g_gp_aud_ev) SetEvent(g_gp_aud_ev);
     if (g_gp_thread) { WaitForSingleObject(g_gp_thread, 2000); CloseHandle(g_gp_thread); g_gp_thread = NULL; }
     if (g_gp_aud_thread) { WaitForSingleObject(g_gp_aud_thread, 1500); CloseHandle(g_gp_aud_thread); g_gp_aud_thread = NULL; }
     if (g_gp_hwnd) { DestroyWindow(g_gp_hwnd); g_gp_hwnd = NULL; }
-    if (g_gp_ev) { CloseHandle(g_gp_ev); g_gp_ev = NULL; }
+    if (g_wake_ev) { CloseHandle(g_wake_ev); g_wake_ev = NULL; }
     if (g_gp_aud_ev) { CloseHandle(g_gp_aud_ev); g_gp_aud_ev = NULL; }
     g_gp_clip_count = 0; g_gp_total_ms = 0; g_gp_extra_end_ms = 0; g_gp_playing = 0; g_gp_pos_hns = 0;
+    g_gp_applied_seek_gen = 0;
+    InterlockedExchange64(&g_seek_target_ms, 0);
+    InterlockedExchange(&g_seek_gen, 0);
+    InterlockedExchange64(&g_cur_pos_ms, 0);
+    InterlockedExchange(&g_playing_atom, 0);
+    InterlockedExchange(&g_fps_x10_atom, 0);
+    InterlockedExchange(&g_dropped_atom, 0);
     InterlockedExchange(&g_gp_first_presented, 0);
     InterlockedExchange(&g_gp_active, 0);
     InterlockedExchange(&g_gp_failed, 0);
@@ -1625,12 +1718,15 @@ int32_t bb_ed_export_gpu_try(
     }
 
     ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
+    ID3D11Multithread *mt = NULL;
     IMFDXGIDeviceManager *dm = NULL; UINT dm_tok = 0;
     ID3D11VideoDevice *vdev = NULL; ID3D11VideoContext *vctx = NULL;
     if (gpu_create_d3d11_and_dm(&dev, &ctx, &dm, &dm_tok) != 0) return -100;
+    (void)ID3D11Device_QueryInterface(dev, &G_IID_ID3D11Multithread, (void **)&mt);
     if (FAILED(ID3D11Device_QueryInterface(dev, &G_IID_ID3D11VideoDevice, (void **)&vdev)) ||
         FAILED(ID3D11DeviceContext_QueryInterface(ctx, &G_IID_ID3D11VideoContext, (void **)&vctx))) {
         if (vdev) ID3D11VideoDevice_Release(vdev);
+        if (mt) ID3D11Multithread_Release(mt);
         IMFDXGIDeviceManager_Release(dm); ID3D11DeviceContext_Release(ctx); ID3D11Device_Release(dev);
         return -100;
     }
@@ -1841,10 +1937,14 @@ int32_t bb_ed_export_gpu_try(
             int64_t t_hns = 0;
             while (t_hns < total_out_hns && (!cancel_flag || InterlockedCompareExchange(cancel_flag, 0, 0) == 0)) {
                 uint64_t t_ms = (uint64_t)(t_hns / 10000LL);
-                D3D11_VIDEO_PROCESSOR_STREAM sts[8];
-                ID3D11VideoProcessorInputView *ivs[8] = { 0 };
-                ZeroMemory(sts, sizeof(sts));
-                UINT ns = 0;
+                typedef struct {
+                    ID3D11Texture2D *tex;
+                    const GSeg *sg;
+                    uint32_t disp_w, disp_h;
+                    float alpha;
+                } GCompDraw;
+                GCompDraw draws[8];
+                UINT nd = 0;
                 int need_resize_vp = 0;
                 for (uint32_t i = 0; i < nsl; i++) {
                     GCompSlot *cs = &slots[i];
@@ -1856,7 +1956,7 @@ int32_t bb_ed_export_gpu_try(
                         }
                         continue;
                     }
-                    if (ns >= 8u || ns >= caps.MaxInputStreams) continue;
+                    if (nd >= 8u || nd >= caps.MaxInputStreams) continue;
                     const GSeg *sg = cs->sg;
                     if (!cs->open_tried) {
                         cs->open_tried = 1;
@@ -1923,55 +2023,27 @@ int32_t bb_ed_export_gpu_try(
                     if (!cs->has_last || !cs->last_tex) continue;
                     float alpha = bb_ed_fade_alpha(loc_ms, cs->dur_ms, sg->fade_in_ms, sg->fade_out_ms, sg->fade_curve);
                     if (alpha <= 0.002f) continue;
-                    if (need_resize_vp) {
-                        need_resize_vp = 0;
-                        for (UINT k = 0; k < ns; k++) if (ivs[k]) { ID3D11VideoProcessorInputView_Release(ivs[k]); ivs[k] = NULL; }
-                        ns = 0;
-                        if (vp) { ID3D11VideoProcessor_Release(vp); vp = NULL; }
-                        if (vpe) { ID3D11VideoProcessorEnumerator_Release(vpe); vpe = NULL; }
-                        D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd; ZeroMemory(&cd, sizeof(cd));
-                        cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
-                        cd.InputWidth = max_in_w; cd.InputHeight = max_in_h;
-                        cd.OutputWidth = ow; cd.OutputHeight = oh;
-                        cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
-                        if (SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(vdev, &cd, &vpe)) && vpe) {
-                            (void)ID3D11VideoDevice_CreateVideoProcessor(vdev, vpe, 0, &vp);
-                            vp_iw = max_in_w; vp_ih = max_in_h;
-                        }
-                        i = (uint32_t)-1;
-                        continue;
-                    }
-                    if (!vp || !vpe) continue;
-                    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd; ZeroMemory(&ivd, sizeof(ivd));
-                    ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
-                    if (FAILED(ID3D11VideoDevice_CreateVideoProcessorInputView(vdev, (ID3D11Resource *)cs->last_tex, vpe, &ivd, &ivs[ns])) || !ivs[ns]) {
-                        continue;
-                    }
-                    ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(vctx, vp, ns, FALSE);
-                    uint32_t t = sg->turns & 3u;
-                    RECT sr_rc, dr_rc;
-                    gp_calc_sizing_rects(cs->disp_w, cs->disp_h, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m, t, ow, oh, sg->sizing, &sr_rc, &dr_rc);
-                    D3D11_VIDEO_PROCESSOR_COLOR_SPACE pcs; ZeroMemory(&pcs, sizeof(pcs));
-                    pcs.YCbCr_Matrix = 1; pcs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
-                    ID3D11VideoContext_VideoProcessorSetStreamColorSpace(vctx, vp, ns, &pcs);
-                    ID3D11VideoContext_VideoProcessorSetStreamSourceRect(vctx, vp, ns, TRUE, &sr_rc);
-                    ID3D11VideoContext_VideoProcessorSetStreamDestRect(vctx, vp, ns, TRUE, &dr_rc);
-                    ID3D11VideoContext_VideoProcessorSetStreamRotation(vctx, vp, ns, t != 0u, (D3D11_VIDEO_PROCESSOR_ROTATION)t);
-                    ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(vctx, vp, ns, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
-                    ID3D11VideoContext_VideoProcessorSetStreamOutputRate(vctx, vp, ns, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE_NORMAL, FALSE, NULL);
-                    ID3D11VideoContext_VideoProcessorSetStreamAlpha(vctx, vp, ns, alpha < 0.998f, alpha);
-                    {
-                        ID3D11VideoContext1 *vc1 = NULL;
-                        if (SUCCEEDED(ID3D11VideoContext_QueryInterface(vctx, &G_IID_ID3D11VideoContext1, (void **)&vc1)) && vc1) {
-                            ID3D11VideoContext1_VideoProcessorSetStreamMirror(vc1, vp, ns, sg->flip_x != 0u, sg->flip_x != 0u, FALSE);
-                            ID3D11VideoContext1_Release(vc1);
-                        }
-                    }
-                    sts[ns].Enable = TRUE;
-                    sts[ns].pInputSurface = ivs[ns];
-                    ns++;
+                    draws[nd].tex = cs->last_tex;
+                    draws[nd].sg = sg;
+                    draws[nd].disp_w = cs->disp_w;
+                    draws[nd].disp_h = cs->disp_h;
+                    draws[nd].alpha = alpha;
+                    nd++;
                 }
-                if (ns == 0u) {
+                if (nd > 0u && need_resize_vp) {
+                    if (vp) { ID3D11VideoProcessor_Release(vp); vp = NULL; }
+                    if (vpe) { ID3D11VideoProcessorEnumerator_Release(vpe); vpe = NULL; }
+                    D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd; ZeroMemory(&cd, sizeof(cd));
+                    cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+                    cd.InputWidth = max_in_w; cd.InputHeight = max_in_h;
+                    cd.OutputWidth = ow; cd.OutputHeight = oh;
+                    cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
+                    if (SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(vdev, &cd, &vpe)) && vpe) {
+                        (void)ID3D11VideoDevice_CreateVideoProcessor(vdev, vpe, 0, &vp);
+                        vp_iw = max_in_w; vp_ih = max_in_h;
+                    }
+                }
+                if (nd == 0u) {
                     DWORD nv12_sz = (ow * oh * 3u) / 2u;
                     IMFMediaBuffer *gmb = NULL;
                     if (SUCCEEDED(MFCreateMemoryBuffer(nv12_sz, &gmb)) && gmb) {
@@ -2003,14 +2075,56 @@ int32_t bb_ed_export_gpu_try(
                     ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
                     ID3D11VideoProcessorOutputView *ov = NULL;
                     if (SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorOutputView(vdev, (ID3D11Resource *)cur_out, vpe, &ovd, &ov)) && ov) {
-                        RECT tg_rc = { 0, 0, (LONG)ow, (LONG)oh };
-                        D3D11_VIDEO_COLOR bcol; ZeroMemory(&bcol, sizeof(bcol)); bcol.RGBA.A = 1.0f;
-                        D3D11_VIDEO_PROCESSOR_COLOR_SPACE ocs; ZeroMemory(&ocs, sizeof(ocs));
-                        ocs.YCbCr_Matrix = 1; ocs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
-                        ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(vctx, vp, FALSE, &bcol);
-                        ID3D11VideoContext_VideoProcessorSetOutputColorSpace(vctx, vp, &ocs);
-                        ID3D11VideoContext_VideoProcessorSetOutputTargetRect(vctx, vp, TRUE, &tg_rc);
-                        if (SUCCEEDED(ID3D11VideoContext_VideoProcessorBlt(vctx, vp, ov, 0, ns, sts))) {
+                        D3D11_VIDEO_PROCESSOR_STREAM sts[8];
+                        ID3D11VideoProcessorInputView *ivs[8] = { 0 };
+                        ZeroMemory(sts, sizeof(sts));
+                        UINT ns = 0;
+                        HRESULT blt_hr = E_FAIL;
+                        if (mt) ID3D11Multithread_Enter(mt);
+                        for (UINT di = 0; di < nd; di++) {
+                            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd; ZeroMemory(&ivd, sizeof(ivd));
+                            ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+                            if (FAILED(ID3D11VideoDevice_CreateVideoProcessorInputView(vdev, (ID3D11Resource *)draws[di].tex, vpe, &ivd, &ivs[ns])) || !ivs[ns]) {
+                                continue;
+                            }
+                            const GSeg *sg = draws[di].sg;
+                            ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(vctx, vp, ns, FALSE);
+                            uint32_t t = sg->turns & 3u;
+                            RECT sr_rc, dr_rc;
+                            gp_calc_sizing_rects(draws[di].disp_w, draws[di].disp_h, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m, t, ow, oh, sg->sizing, &sr_rc, &dr_rc);
+                            D3D11_VIDEO_PROCESSOR_COLOR_SPACE pcs; ZeroMemory(&pcs, sizeof(pcs));
+                            pcs.YCbCr_Matrix = 1; pcs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+                            ID3D11VideoContext_VideoProcessorSetStreamColorSpace(vctx, vp, ns, &pcs);
+                            ID3D11VideoContext_VideoProcessorSetStreamSourceRect(vctx, vp, ns, TRUE, &sr_rc);
+                            ID3D11VideoContext_VideoProcessorSetStreamDestRect(vctx, vp, ns, TRUE, &dr_rc);
+                            ID3D11VideoContext_VideoProcessorSetStreamRotation(vctx, vp, ns, t != 0u, (D3D11_VIDEO_PROCESSOR_ROTATION)t);
+                            ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(vctx, vp, ns, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+                            ID3D11VideoContext_VideoProcessorSetStreamOutputRate(vctx, vp, ns, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE_NORMAL, FALSE, NULL);
+                            ID3D11VideoContext_VideoProcessorSetStreamAlpha(vctx, vp, ns, draws[di].alpha < 0.998f, draws[di].alpha);
+                            {
+                                ID3D11VideoContext1 *vc1 = NULL;
+                                if (SUCCEEDED(ID3D11VideoContext_QueryInterface(vctx, &G_IID_ID3D11VideoContext1, (void **)&vc1)) && vc1) {
+                                    ID3D11VideoContext1_VideoProcessorSetStreamMirror(vc1, vp, ns, sg->flip_x != 0u, sg->flip_x != 0u, FALSE);
+                                    ID3D11VideoContext1_Release(vc1);
+                                }
+                            }
+                            sts[ns].Enable = TRUE;
+                            sts[ns].pInputSurface = ivs[ns];
+                            ns++;
+                        }
+                        if (ns > 0u) {
+                            RECT tg_rc = { 0, 0, (LONG)ow, (LONG)oh };
+                            D3D11_VIDEO_COLOR bcol; ZeroMemory(&bcol, sizeof(bcol)); bcol.RGBA.A = 1.0f;
+                            D3D11_VIDEO_PROCESSOR_COLOR_SPACE ocs; ZeroMemory(&ocs, sizeof(ocs));
+                            ocs.YCbCr_Matrix = 1; ocs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+                            ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(vctx, vp, FALSE, &bcol);
+                            ID3D11VideoContext_VideoProcessorSetOutputColorSpace(vctx, vp, &ocs);
+                            ID3D11VideoContext_VideoProcessorSetOutputTargetRect(vctx, vp, TRUE, &tg_rc);
+                            blt_hr = ID3D11VideoContext_VideoProcessorBlt(vctx, vp, ov, 0, ns, sts);
+                        }
+                        if (mt) ID3D11Multithread_Leave(mt);
+                        for (UINT k = 0; k < ns; k++) if (ivs[k]) ID3D11VideoProcessorInputView_Release(ivs[k]);
+                        if (SUCCEEDED(blt_hr)) {
                             IMFMediaBuffer *omb = NULL;
                             if (SUCCEEDED(MFCreateDXGISurfaceBuffer(&G_IID_ID3D11Texture2D, (IUnknown *)cur_out, 0, FALSE, &omb)) && omb) {
                                 IMF2DBuffer *b2d = NULL; DWORD clen = 0;
@@ -2033,7 +2147,6 @@ int32_t bb_ed_export_gpu_try(
                     }
                     ID3D11Texture2D_Release(cur_out);
                 }
-                for (UINT k = 0; k < ns; k++) if (ivs[k]) ID3D11VideoProcessorInputView_Release(ivs[k]);
                 if (has_any_audio) bb_ed_write_silence(writer, a_idx, t_hns, t_hns + frame_dur_hns, exp_mx);
                 if (pct_out) {
                     LONG p = (LONG)((t_hns * 100LL) / total_out_hns);
@@ -2202,6 +2315,7 @@ int32_t bb_ed_export_gpu_try(
                         D3D11_VIDEO_COLOR bcol; ZeroMemory(&bcol, sizeof(bcol)); bcol.RGBA.A = 1.0f;
                         D3D11_VIDEO_PROCESSOR_COLOR_SPACE cs; ZeroMemory(&cs, sizeof(cs));
                         cs.YCbCr_Matrix = 1; cs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+                        if (mt) ID3D11Multithread_Enter(mt);
                         ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(vctx, vp, FALSE, &bcol);
                         ID3D11VideoContext_VideoProcessorSetStreamColorSpace(vctx, vp, 0, &cs);
                         ID3D11VideoContext_VideoProcessorSetOutputColorSpace(vctx, vp, &cs);
@@ -2218,7 +2332,9 @@ int32_t bb_ed_export_gpu_try(
                             }
                         }
                         D3D11_VIDEO_PROCESSOR_STREAM st; ZeroMemory(&st, sizeof(st)); st.Enable = TRUE; st.pInputSurface = iv;
-                        if (SUCCEEDED(ID3D11VideoContext_VideoProcessorBlt(vctx, vp, ov, 0, 1, &st))) {
+                        HRESULT blt_hr = ID3D11VideoContext_VideoProcessorBlt(vctx, vp, ov, 0, 1, &st);
+                        if (mt) ID3D11Multithread_Leave(mt);
+                        if (SUCCEEDED(blt_hr)) {
                             IMFMediaBuffer *omb = NULL;
                             if (SUCCEEDED(MFCreateDXGISurfaceBuffer(&G_IID_ID3D11Texture2D, (IUnknown *)cur_out, 0, FALSE, &omb)) && omb) {
                                 IMF2DBuffer *b2d = NULL; DWORD clen = 0;
@@ -2330,6 +2446,7 @@ int32_t bb_ed_export_gpu_try(
                                     gp_calc_sizing_rects(disp_w, disp_h, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m, t, ow, oh, sg->sizing, &sr_rc, &dr_rc);
                                     RECT tg_rc = { 0, 0, (LONG)ow, (LONG)oh };
                                     D3D11_VIDEO_COLOR bcol; ZeroMemory(&bcol, sizeof(bcol)); bcol.RGBA.A = 1.0f;
+                                    if (mt) ID3D11Multithread_Enter(mt);
                                     ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(vctx, vp, FALSE, &bcol);
                                     D3D11_VIDEO_PROCESSOR_COLOR_SPACE cs; ZeroMemory(&cs, sizeof(cs));
                                     cs.YCbCr_Matrix = 1; cs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
@@ -2354,10 +2471,14 @@ int32_t bb_ed_export_gpu_try(
                                         }
                                     }
                                     D3D11_VIDEO_PROCESSOR_STREAM st; ZeroMemory(&st, sizeof(st)); st.Enable = TRUE; st.pInputSurface = iv;
-                                    if (SUCCEEDED(ID3D11VideoContext_VideoProcessorBlt(vctx, vp, ov, 0, 1, &st))) {
+                                    HRESULT blt_hr = ID3D11VideoContext_VideoProcessorBlt(vctx, vp, ov, 0, 1, &st);
+                                    if (SUCCEEDED(blt_hr) && si > 0u && last_out_v < 0) {
+                                        ID3D11DeviceContext_Flush(ctx);
+                                    }
+                                    if (mt) ID3D11Multithread_Leave(mt);
+                                    if (SUCCEEDED(blt_hr)) {
                                         /* Force NVENC to emit a clean IDR keyframe on every clip cut (si > 0). */
                                         if (si > 0u && last_out_v < 0) {
-                                            ID3D11DeviceContext_Flush(ctx);
                                             if (v_codec_api) {
                                                 VARIANT vk; VariantInit(&vk); vk.vt = VT_UI4; vk.ulVal = 1u;
                                                 (void)v_codec_api->lpVtbl->SetValue(v_codec_api, &G_CODECAPI_ForceKeyFrame, &vk);
@@ -2458,6 +2579,7 @@ gpu_exp_cleanup:
     if (vctx) ID3D11VideoContext_Release(vctx);
     if (vdev) ID3D11VideoDevice_Release(vdev);
     if (dm) IMFDXGIDeviceManager_Release(dm);
+    if (mt) ID3D11Multithread_Release(mt);
     if (ctx) ID3D11DeviceContext_Release(ctx);
     if (dev) ID3D11Device_Release(dev);
     return rc;

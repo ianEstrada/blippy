@@ -146,6 +146,11 @@ pub enum EditorMsg {
     DuplicateAudioCtx(u64)
     DeleteAudioCtx(u64)
     MuteAudioCtx(u64)
+    CtxSubToggle(u32)
+    SetClipSpeedCtx(u64, u32)
+    SetAudioSpeedCtx(u64, u32)
+    CropClipCtx(u64)
+    RelinkAudioCtx(u64)
     SetAudioVol(u64, f32)
     ToggleAudioMute(u64)
     ToggleTrackAudioMute(u32)
@@ -292,8 +297,9 @@ pub struct EditorUiState {
     pub help_tab: u32
     pub show_new_folder: bool
     pub new_folder_name: str
-    pub ctx_kind: u32      // 0=none, 1=timeline clip, 2=library item, 3=audio piece
+    pub ctx_kind: u32      // 0=none, 1=timeline clip, 2=library item, 3=audio piece, 4=multi-select
     pub ctx_target: u64
+    pub ctx_sub: u32       // 0=none, 1=Velocidad submenu, 2=Imagen submenu
     pub ctx_x: f32
     pub ctx_y: f32
     pub crop_mode: bool
@@ -345,6 +351,13 @@ pub struct EditorUiState {
     pub trim_audio_base_out_ms: u64
     pub trim_audio_base_start_ms: u64
     pub trim_base_x: f32
+    pub trim_win_dur_ms: u64
+    pub trim_undo_pushed: bool
+    pub ui_dragging_param: bool
+    pub last_trim_seek_ms: u64
+    pub last_scrub_req_ms: u64
+    pub last_scrub_t_ms: u64
+    pub scrub_seek_pending: bool
 }
 
 priv fn clamp_f(v: f32, lo: f32, hi: f32) -> f32 {
@@ -710,7 +723,13 @@ priv fn trunc_str(s: str, max_chars: u64) -> str {
 priv fn tl_visible_window(s: EditorUiState) -> (u64, u64) {
     let tot = tl_total_end(s)
     if tot == 0u64 { return (0u64, 1000u64) }
-    if s.zoom_factor <= 1.01 { return (0u64, tot) }
+    let tot_eff = if s.trim_win_dur_ms > tot { s.trim_win_dur_ms } else { tot }
+    if s.zoom_factor <= 1.01 { return (0u64, tot_eff) }
+    if s.trim_win_dur_ms > 0u64 {
+        let vis_ms = if s.trim_win_dur_ms < 100u64 { 100u64 } else { s.trim_win_dur_ms }
+        let start = if s.tl.scroll_ms + vis_ms > tot_eff { tot_eff - vis_ms } else { s.tl.scroll_ms }
+        return (start, vis_ms)
+    }
     let vis_raw = (tot.to_f32() / s.zoom_factor).to_u64()
     let vis_ms = if vis_raw < 100u64 { 100u64 } else if vis_raw >= tot { tot } else { vis_raw }
     let start = if s.tl.scroll_ms + vis_ms > tot { tot - vis_ms } else { s.tl.scroll_ms }
@@ -891,7 +910,13 @@ priv fn sync_gpu_rect(s: EditorUiState) needs { EditorHost } {
 
 priv fn sync_gpu_timeline(mut s: EditorUiState) needs { EditorHost } {
     if s.chrome_applied { mark_session_dirty(mut s) }
-    if !s.gpu_active { return }
+    if !s.gpu_active && s.tl.clips.len() > 0u64 && s.hwnd != 0u64 && s.chrome_applied {
+        let (x, y, w, h, _vis) = preview_rect_logical(s)
+        s.gpu_active = EditorHost.gpu_init(s.hwnd, x, y, w, h)
+    }
+    if !s.gpu_active {
+        return
+    }
     let spec = build_video_spec(s.tl, s.video_tracks_visible, true)
     EditorHost.gpu_set_timeline(spec, true)
     sync_gpu_audio(s)
@@ -941,7 +966,9 @@ priv fn refresh_preview(mut s: EditorUiState, force_seek: bool) needs { EditorHo
     let (idx, src_t) = match blippy_editor_core.playhead_to_source(s.tl.clips, s.tl.playhead_ms) {
         .Some(p) => p
         .None => {
-            if s.gpu_active && force_seek { EditorHost.gpu_seek_ms(s.tl.playhead_ms) }
+            if s.gpu_active && force_seek {
+                EditorHost.gpu_seek_ms(s.tl.playhead_ms)
+            }
             return
         }
     }
@@ -956,7 +983,9 @@ priv fn refresh_preview(mut s: EditorUiState, force_seek: bool) needs { EditorHo
     let c_ch = f32_to_milli(c.crop_h)
 
     if s.gpu_active && !s.crop_mode {
-        if force_seek { EditorHost.gpu_seek_ms(s.tl.playhead_ms) }
+        if force_seek {
+            EditorHost.gpu_seek_ms(s.tl.playhead_ms)
+        }
     } else {
         let target_max_w: u32 = if s.fullscreen { 3840u32 } else { 1920u32 }
         EditorHost.req_preview(ED_PREV_SLOT, c_path, src_t, force_seek, target_max_w, c_turns, c_flip, c_cx, c_cy, c_cw, c_ch)
@@ -1595,9 +1624,80 @@ priv fn open_ctx_at_cursor(mut s: EditorUiState, kind: u32, target: u64) needs {
     let (cx, cy) = if s.hwnd != 0u64 { EditorHost.cursor_client_pt(s.hwnd) } else { (s.win_w * 0.5, s.win_h * 0.5) }
     s.ctx_kind = kind
     s.ctx_target = target
+    s.ctx_sub = 0u32
     s.ctx_x = cx
     s.ctx_y = cy
     sync_gpu_rect(s)
+}
+
+priv fn multi_sel_total(s: EditorUiState) -> u64 {
+    s.sel_clip_ids.len() + s.sel_audio_ids.len()
+}
+
+priv fn has_next_clip_on_track(s: EditorUiState, id: u64) -> bool {
+    match blippy_editor_core.find_clip_index(s.tl.clips, id) {
+        .Some(idx) => {
+            let c = s.tl.clips[idx]
+            let ce = c.start_ms + blippy_editor_core.clip_trim_dur_ms(c)
+            let j: u64 = 0u64
+            while j < s.tl.clips.len() {
+                let o = s.tl.clips[j]
+                if o.id != c.id && o.track_idx == c.track_idx && o.start_ms + 40u64 >= ce { return true }
+                j += 1u64
+            }
+            false
+        }
+        .None => false
+    }
+}
+
+priv fn has_next_audio_on_track(s: EditorUiState, id: u64) -> bool {
+    match blippy_editor_core.find_audio_piece_index(s.tl.audio_pieces, id) {
+        .Some(idx) => {
+            let a = s.tl.audio_pieces[idx]
+            let ae = blippy_editor_core.ap_end_ms(a)
+            let j: u64 = 0u64
+            while j < s.tl.audio_pieces.len() {
+                let o = s.tl.audio_pieces[j]
+                if o.id != a.id && o.track_idx == a.track_idx && o.start_ms + 40u64 >= ae { return true }
+                j += 1u64
+            }
+            false
+        }
+        .None => false
+    }
+}
+
+priv fn clip_covers_playhead(c: blippy_editor_core.EditClip, t_ms: u64) -> bool {
+    let dur = blippy_editor_core.clip_trim_dur_ms(c)
+    t_ms > c.start_ms + 20u64 && t_ms + 20u64 < c.start_ms + dur
+}
+
+priv fn audio_covers_playhead(a: blippy_editor_core.AudioPiece, t_ms: u64) -> bool {
+    let dur = blippy_editor_core.ap_trim_dur_ms(a)
+    t_ms > a.start_ms + 20u64 && t_ms + 20u64 < a.start_ms + dur
+}
+
+priv fn track_row_bounds_y(s: EditorUiState, is_video: bool, tidx: u32) -> (f32, f32) {
+    let (v_track_h_raw, a1_h) = compute_audio_lane_heights(s)
+    let n_vid = if s.video_track_count < 1u32 { 1u32 } else { s.video_track_count }
+    let v_h = if n_vid > 1u32 { clamp_f(v_track_h_raw / n_vid.to_f32(), 34.0, 96.0) } else { v_track_h_raw }
+    let y0_tl = s.win_h - s.bot_h + 46.0 + 6.0 + 26.0 + 4.0
+    if is_video {
+        let rev_idx = (n_vid - 1u32) - tidx
+        let y0 = y0_tl + rev_idx.to_f32() * (v_h + 4.0)
+        (y0, y0 + v_h)
+    } else {
+        let y_aud = y0_tl + n_vid.to_f32() * (v_h + 4.0) + 14.0
+        let y0 = y_aud
+        let k: u32 = 0u32
+        while k < tidx {
+            y0 += (if k == 0u32 { a1_h } else { 40.0 }) + 4.0
+            k += 1u32
+        }
+        let h = if tidx == 0u32 { a1_h } else { 40.0 }
+        (y0, y0 + h)
+    }
 }
 
 // ---------- UI Building Blocks ----------
@@ -1610,14 +1710,14 @@ priv fn draw_tb_icon_btn_ex(
         bg: .Some(if active { c_seg_thumb() } else { c_control() })
         hover_bg: .Some(if enabled { c_control_hover() } else { c_control() })
         border: .Some(if active { c_crimson() } else { c_line() })
-        border_w: 1.0, radius: 7.0, squircle: true, opacity: if enabled { 1.0 } else { 0.35 }, transition: .Inherit
+        border_w: 1.0, radius: 8.0, squircle: true, opacity: if enabled { 1.0 } else { 0.35 }, transition: .Inherit
     })
-    v.row(key, ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: st }) { mut v =>
         if !tip_txt.is_empty() && v.hover_within(v.last_id()) {
             tip.text = tip_txt.clone()
             tip.zone = tip_zone
         }
-        v.canvas_static("${key}.i", ui.Size.new(16.0, 16.0), paint)
+        v.canvas_static("${key}.i", ui.Size.new(18.0, 18.0), paint)
     }
     if enabled { v.on_click(move msg) }
 }
@@ -1635,16 +1735,16 @@ priv fn draw_ico_text_btn_ex(
         bg: .Some(if active { c_seg_thumb() } else { c_control() })
         hover_bg: .Some(if enabled { c_control_hover() } else { c_control() })
         border: .Some(if active { c_crimson() } else { c_line() })
-        border_w: 1.0, radius: 7.0, squircle: true, pad: ui.Insets.xy(10.0, 6.5)
+        border_w: 1.0, radius: 8.0, squircle: true, pad: ui.Insets.xy(13.0, 8.0)
         opacity: if enabled { 1.0 } else { 0.35 }, transition: .Inherit
     })
-    let tx = v.style(ui.Style { color: .Some(c_text()), font: f_body(12.5) })
-    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 6.0, style: st }) { mut v =>
+    let tx = v.style(ui.Style { color: .Some(c_text()), font: f_body(13.5) })
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 7.0, style: st }) { mut v =>
         if !tip_txt.is_empty() && v.hover_within(v.last_id()) {
             tip.text = tip_txt.clone()
             tip.zone = tip_zone
         }
-        v.canvas_static("${key}.i", ui.Size.new(14.0, 14.0), paint)
+        v.canvas_static("${key}.i", ui.Size.new(16.0, 16.0), paint)
         v.text("${key}.t", label, tx)
     }
     if enabled { v.on_click(move msg) }
@@ -1678,11 +1778,48 @@ priv fn draw_ctx_row(mut v: ui.View<EditorMsg>, key: str, label: str, danger: bo
     let st = v.style(ui.Style {
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(if danger { c_crimson_tint() } else { c_control_hover() })
-        radius: 6.0, pad: ui.Insets.xy(10.0, 5.0), transition: .Inherit
+        radius: 7.0, pad: ui.Insets.xy(12.0, 8.0), transition: .Inherit
     })
-    let tx = v.style(ui.Style { color: .Some(if danger { c_crimson_hover() } else { c_text() }), font: f_body(12.0) })
+    let tx = v.style(ui.Style { color: .Some(if danger { c_crimson_hover() } else { c_text() }), font: f_body(13.5) })
     v.row(key, ui.Box { w: .Fill, align: .Center, style: st }) { mut v =>
         v.text("${key}.t", label, tx)
+    }
+    v.on_click(move msg)
+}
+
+priv fn draw_ctx_item(
+    mut v: ui.View<EditorMsg>, key: str, label: str, shortcut: str,
+    enabled: bool, danger: bool, move msg: EditorMsg
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(if !enabled { ui.Color.clear() } else if danger { c_crimson_tint() } else { c_control_hover() })
+        radius: 6.0, pad: ui.Insets.xy(12.0, 7.0), transition: .Inherit
+    })
+    let fg = if !enabled { ui.Color.from_rgb(0x666666u32, 1.0) } else if danger { c_crimson_hover() } else { c_text() }
+    let sc_fg = if !enabled { ui.Color.from_rgb(0x4E4E4Eu32, 1.0) } else { c_muted() }
+    let tx = v.style(ui.Style { color: .Some(fg), font: f_body(13.5) })
+    let sc_tx = v.style(ui.Style { color: .Some(sc_fg), font: f_num(12.0) })
+    v.row(key, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 18.0, style: st }) { mut v =>
+        v.text("${key}.t", label, tx)
+        if !shortcut.is_empty() {
+            v.text("${key}.s", shortcut, sc_tx)
+        }
+    }
+    if enabled { v.on_click(move msg) }
+}
+
+priv fn draw_ctx_sub_btn(mut v: ui.View<EditorMsg>, key: str, label: str, active: bool, move msg: EditorMsg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if active { c_control_hover() } else { ui.Color.clear() })
+        hover_bg: .Some(c_control_hover())
+        radius: 6.0, pad: ui.Insets.xy(12.0, 7.0), transition: .Inherit
+    })
+    let tx = v.style(ui.Style { color: .Some(c_text()), font: f_body(13.5) })
+    let ar = v.style(ui.Style { color: .Some(c_muted()), font: f_num(12.0) })
+    v.row(key, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 18.0, style: st }) { mut v =>
+        v.text("${key}.t", label, tx)
+        v.text("${key}.a", "▸", ar)
     }
     v.on_click(move msg)
 }
@@ -1936,7 +2073,6 @@ priv fn draw_ed_preview(mut v: ui.View<EditorMsg>, s: EditorUiState, avail_w: f3
     let prev_bg = v.style(ui.Style { bg: .Some(if use_gpu { ui.Color.clear() } else { ui.Color.from_rgb(if s.fullscreen { 0x000000u32 } else { 0x040404u32 }, 1.0) }) })
     let ft_bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x040404u32, 1.0)), pad: ui.Insets.xy(14.0, 6.0) })
     let mut_st = v.style(ui.Style { color: .Some(c_muted()), font: f_body(12.5) })
-    let fps_st = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x34D399u32, 1.0)), font: f_num(11.0) })
     let pw = if s.has_frame && s.prev_h > 0u32 {
         let by_h = max_ph * (s.prev_w.to_f32() / s.prev_h.to_f32())
         if by_h < avail_w { by_h } else { avail_w }
@@ -2002,16 +2138,7 @@ priv fn draw_ed_preview(mut v: ui.View<EditorMsg>, s: EditorUiState, avail_w: f3
                 .None => {}
             }
         }
-        v.row("ed.prev.ft", ui.Box { w: .Fill, h: .Fixed(50.0), align: .Center, justify: .SpaceBetween, gap: 8.0, style: ft_bg }) { mut v =>
-            if s.gpu_active && s.playing && s.gpu_fps_x10 > 0u32 {
-                let fi = s.gpu_fps_x10 / 10u32
-                let ff = s.gpu_fps_x10 % 10u32
-                v.text("ed.gpufps", "D3D11 GPU · ${fi}.${ff} fps", fps_st)
-            } else if s.gpu_active {
-                v.text("ed.gpufps", "D3D11 GPU", mut_st)
-            } else {
-                v.text("ed.gpufps", "", mut_st)
-            }
+        v.row("ed.prev.ft", ui.Box { w: .Fill, h: .Fixed(50.0), align: .Center, justify: .End, gap: 8.0, style: ft_bg }) { mut v =>
             v.row("ed.prev.ftr", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                 v.text("ed.pr.l", tr3(l, "Proporción", "Aspect", "Proporção"), mut_st)
                 draw_btn_ghost(mut v, "ed.pr.b", ratio_label(s.canvas_ratio), EditorMsg.CycleRatio)
@@ -2026,11 +2153,11 @@ priv fn draw_ico_text_btn(mut v: ui.View<EditorMsg>, key: str, paint: (mut ui.ca
         bg: .Some(if active { c_seg_thumb() } else { c_control() })
         hover_bg: .Some(c_control_hover())
         border: .Some(if active { c_crimson() } else { c_line() })
-        border_w: 1.0, radius: 7.0, squircle: true, pad: ui.Insets.xy(10.0, 6.5), transition: .Inherit
+        border_w: 1.0, radius: 7.0, squircle: true, pad: ui.Insets.xy(10.0, 8.5), transition: .Inherit
     })
-    let tx = v.style(ui.Style { color: .Some(c_text()), font: f_body(12.5) })
+    let tx = v.style(ui.Style { color: .Some(c_text()), font: f_body(13.5) })
     v.row(key, ui.Box { w: .Hug, align: .Center, gap: 6.0, style: st }) { mut v =>
-        v.canvas_static("${key}.i", ui.Size.new(14.0, 14.0), paint)
+        v.canvas_static("${key}.i", ui.Size.new(15.5, 15.5), paint)
         v.text("${key}.t", label, tx)
     }
     v.on_click(move msg)
@@ -2051,10 +2178,19 @@ priv fn draw_ed_inspector(mut v: ui.View<EditorMsg>, s: EditorUiState) {
     let meta_st = v.style(ui.Style { color: .Some(c_muted()), font: f_num(11.5) })
     let body_st = v.style(ui.Style { color: .Some(c_text()), font: f_body(13.0) })
     let inner_w = clamp_f(s.ins_w - 30.0, 180.0, 440.0)
-    let slider_w = clamp_f(inner_w - 78.0, 90.0, 340.0)
+    let slider_w = clamp_f(inner_w - 82.0, 90.0, 340.0)
 
     v.scroll("ed.ins", ui.Box { w: .Fixed(s.ins_w), h: .Fill, gap: 7.0, style: ins_st }) { mut v =>
-        match selected_clip_idx(s) {
+        if multi_sel_total(s) > 1u64 {
+            let n_sel = multi_sel_total(s)
+            v.text("ed.ins.ms.t", tr3(l, "${n_sel} clips elegidos", "${n_sel} clips selected", "${n_sel} clipes escolhidos"), h_st)
+            draw_hint(mut v, "ed.ins.ms.h", tr3(
+                l,
+                "Lo que hagas desde la barra de la línea de tiempo, el teclado o el clic derecho vale para todos. Para ajustar la imagen, la velocidad o el sonido, elegí uno solo.",
+                "Whatever you do from the timeline bar, the keyboard or the right-click menu applies to all of them. To adjust the picture, speed or sound, select just one.",
+                "O que você fizer pela barra da linha do tempo, pelo teclado ou pelo botão direito vale para todos. Para ajustar a imagem, a velocidade ou o som, escolha só um."
+            ))
+        } else { match selected_clip_idx(s) {
             .None => {
                 if s.tl.selected_audio_id != 0u64 {
                     match blippy_editor_core.find_audio_piece_index(s.tl.audio_pieces, s.tl.selected_audio_id) {
@@ -2172,40 +2308,8 @@ priv fn draw_ed_inspector(mut v: ui.View<EditorMsg>, s: EditorUiState) {
                     draw_blippy_slider(mut v, "ed.ins.vs", c.volume_pct.to_f32(), 0.0, 200.0, 5.0, slider_w, c.muted, |val| EditorMsg.SetClipVol(val))
                     draw_val_pill(mut v, "ed.ins.vv", "${c.volume_pct} %", !c.muted)
                 }
-
-                draw_divider(mut v, "ed.ins.fdv")
-                draw_caption(mut v, "ed.ins.cf", tr3(l, "FUNDIDOS Y TRANSICIÓN", "FADES & TRANSITION", "FADES E TRANSIÇÃO"))
-                let max_fade_f = clamp_f((dur / 2u64).to_f32(), 100.0, 5000.0)
-                v.row("ed.ins.fir", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("ed.ins.fil", tr3(l, "Entrada", "Fade in", "Entrada"), meta_st)
-                    draw_val_pill(mut v, "ed.ins.fiv", "${blippy_editor_core.fmt_duration_badge_ms(c.fade_in_ms.to_u64())}", c.fade_in_ms > 0u32)
-                }
-                draw_blippy_slider(mut v, "ed.ins.fis", c.fade_in_ms.to_f32(), 0.0, max_fade_f, 50.0, inner_w, false, |val| EditorMsg.SetFadeInSlider(c.id, val))
-                v.row("ed.ins.for", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("ed.ins.fol", tr3(l, "Salida", "Fade out", "Saída"), meta_st)
-                    draw_val_pill(mut v, "ed.ins.fov", "${blippy_editor_core.fmt_duration_badge_ms(c.fade_out_ms.to_u64())}", c.fade_out_ms > 0u32)
-                }
-                draw_blippy_slider(mut v, "ed.ins.fos", c.fade_out_ms.to_f32(), 0.0, max_fade_f, 50.0, inner_w, false, |val| EditorMsg.SetFadeOutSlider(c.id, val))
-                draw_seg_anim(mut v, "ed.ins.fcv", [
-                    tr3(l, "Lineal", "Linear", "Linear"),
-                    tr3(l, "Suave", "Smooth", "Suave"),
-                    tr3(l, "Parejo", "Even", "Uniforme"),
-                    tr3(l, "Lento", "Slow", "Lento")
-                ], c.fade_curve.to_u64(), inner_w, |i| EditorMsg.SetFadeCurve(c.id, i))
-                draw_btn_ghost(mut v, "ed.ins.xfb", tr3(l, "Fundir con siguiente (Ctrl+T)", "Crossfade next (Ctrl+T)", "Fundir próximo (Ctrl+T)"), EditorMsg.ToggleCrossfade)
-
-                draw_divider(mut v, "ed.ins.pdv")
-                draw_caption(mut v, "ed.ins.cp", tr3(l, "PROPIEDADES", "PROPERTIES", "PROPRIEDADES"))
-                let rot_deg = c.turns * 90u32
-                let flip_lbl = if c.flip_x { tr3(l, "Sí", "Yes", "Sim") } else { "No" }
-                v.text("ed.ins.p1", "${tr3(l, "Resolución", "Resolution", "Resolução")}: ${c.width}×${c.height} · ${c.fps} fps", meta_st)
-                v.text("ed.ins.p2", "${tr3(l, "Recorte", "Trim", "Corte")}: ${blippy_editor_core.fmt_time_short_ms(c.in_ms)} → ${blippy_editor_core.fmt_time_short_ms(c.out_ms)}", meta_st)
-                v.text("ed.ins.p3", "${tr3(l, "Rotación", "Rotation", "Rotação")}: ${rot_deg}° · ${tr3(l, "Espejo", "Mirror", "Espelhar")}: ${flip_lbl}", meta_st)
-                v.row("ed.ins.trm", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                    draw_btn_ghost(mut v, "ed.ins.ti", tr3(l, "Inicio aquí", "Trim in", "Início aqui"), EditorMsg.TrimInAtPlayhead(c.id))
-                    draw_btn_ghost(mut v, "ed.ins.to", tr3(l, "Fin aquí", "Trim out", "Fim aqui"), EditorMsg.TrimOutAtPlayhead(c.id))
-                }
             }
+        }
         }
     }
 }
@@ -2251,12 +2355,12 @@ priv fn draw_audio_piece(
     tidx: u32, lane_h: f32, pw: f32, win_s: u64, win_d: u64, ph_in_win: f32,
     is_pair_sel: bool
 ) {
-    let is_sel = ap.id == s.tl.selected_audio_id
+    let is_sel = is_audio_sel(s, ap.id)
     let hi = is_sel || is_pair_sel
     let eff_muted = ap.muted || is_audio_track_muted(s, tidx)
     let card_st = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0x161616u32, 1.0))
-        border: .Some(if hi { c_crimson() } else { ui.Color.from_rgb(0x323232u32, 1.0) })
+        border: .Some(if is_sel { c_white() } else if is_pair_sel { c_crimson() } else { ui.Color.from_rgb(0x323232u32, 1.0) })
         border_w: if hi { 2.0 } else { 1.0 }
         radius: 6.0, clip_children: true
     })
@@ -2269,6 +2373,8 @@ priv fn draw_audio_piece(
     let trim_h_st = v.style(ui.Style { bg: .Some(c_crimson()), hover_bg: .Some(c_white()) })
     let trim_g_st = v.style(ui.Style { bg: .Some(c_white()), corners: .Capsule })
     let max_bh = clamp_f(lane_h - 10.0, 14.0, 110.0)
+    let cw = if pw > 6.0 { pw - 6.0 } else { 2.0 }
+    let ch = if lane_h > 6.0 { lane_h - 6.0 } else { 2.0 }
     let safe_d = if win_d > 100u64 { win_d.to_f32() } else { 1000.0 }
     let w_opt = find_wave_idx(s.wave_cache, ap.path)
     let ap_dur = blippy_editor_core.ap_trim_dur_ms(ap)
@@ -2278,6 +2384,9 @@ priv fn draw_audio_piece(
     let src_dur_f = if ap.source_dur_ms > 0u64 { ap.source_dur_ms.to_f32() } else { 1.0 }
     let n_bars_raw = (pw / 4.2).to_u64()
     let n_bars = if n_bars_raw < 6u64 { 6u64 } else if n_bars_raw > 140u64 { 140u64 } else { n_bars_raw }
+    let bar_ink = ui.Color.from_rgb(0xC8C8C8u32, 0.90)
+    let bar_act_ink = c_crimson()
+    let bar_w = clamp_f((cw / n_bars.to_f32()) - 1.0, 1.4, 3.6)
 
     v.stack("ed.ap.${ap.id}", ui.Box { w: .Fixed(pw), h: .Fill, style: card_st }) { mut v =>
         if eff_muted {
@@ -2292,29 +2401,38 @@ priv fn draw_audio_piece(
                 }
             }
         } else {
-            v.row("ed.apw.${ap.id}", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, gap: 1.0, pad: ui.Insets.xy(3.0, 3.0) }) { mut v =>
+            v.row("ed.apw.${ap.id}", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(3.0, 3.0) }) { mut v =>
                 v.decorative()
-                let b: u64 = 0u64
-                while b < n_bars {
-                    let bf = (b.to_f32() + 0.5) / n_bars.to_f32()
-                    let t_tl = vis_s + ((vis_e - vis_s).to_f32() * bf).to_u64()
-                    let t_src = ap.in_ms + (if t_tl > ap.start_ms { t_tl - ap.start_ms } else { 0u64 })
-                    let src_r = ui.clamp01(t_src.to_f32() / src_dur_f)
-                    let p = match w_opt {
-                        .Some(wi) => {
-                            let pl = s.wave_cache[wi].peaks.len()
-                            if pl > 0u64 {
-                                let pk_i = (src_r * (pl - 1u64).to_f32()).to_u64()
-                                s.wave_cache[wi].peaks[pk_i].to_f32() / 255.0
-                            } else { 0.0 }
+                v.canvas("ed.apc.${ap.id}", ui.Size.new(cw, ch)) { mut c, _t =>
+                    let mid_y = ch * 0.5
+                    let half_max = clamp_f(max_bh * 0.5, 4.0, ch * 0.5 - 1.0)
+                    let step_x = cw / n_bars.to_f32()
+                    let st_idle = ui.canvas.StrokeStyle { width: bar_w, ink: bar_ink, caps: 1u32 }
+                    let st_act = ui.canvas.StrokeStyle { width: bar_w, ink: bar_act_ink, caps: 1u32 }
+                    let b: u64 = 0u64
+                    while b < n_bars {
+                        let bf = (b.to_f32() + 0.5) / n_bars.to_f32()
+                        let t_tl = vis_s + ((vis_e - vis_s).to_f32() * bf).to_u64()
+                        let t_src = ap.in_ms + (if t_tl > ap.start_ms { t_tl - ap.start_ms } else { 0u64 })
+                        let src_r = ui.clamp01(t_src.to_f32() / src_dur_f)
+                        let p = match w_opt {
+                            .Some(wi) => {
+                                let pl = s.wave_cache[wi].peaks.len()
+                                if pl > 0u64 {
+                                    let pk_i = (src_r * (pl - 1u64).to_f32()).to_u64()
+                                    s.wave_cache[wi].peaks[pk_i].to_f32() / 255.0
+                                } else { 0.0 }
+                            }
+                            .None => 0.0
                         }
-                        .None => 0.0
+                        let boost = if p < 0.12 { p * 2.5 } else { 0.30 + (p - 0.12) * 0.795 }
+                        let hh = 1.25 + ui.clamp01(boost) * half_max
+                        let bx = (b.to_f32() + 0.5) * step_x
+                        let r_win = (t_tl.to_f32() - win_s.to_f32()) / safe_d
+                        let st_b = if r_win <= ph_in_win { st_act } else { st_idle }
+                        c.line(ui.canvas.Pt.new(bx, mid_y - hh), ui.canvas.Pt.new(bx, mid_y + hh), st_b)
+                        b += 1u64
                     }
-                    let boost = if p < 0.12 { p * 2.5 } else { 0.30 + (p - 0.12) * 0.795 }
-                    let bh = 2.5 + ui.clamp01(boost) * max_bh
-                    let r_win = (t_tl.to_f32() - win_s.to_f32()) / safe_d
-                    v.rect("ed.apb.${ap.id}.${b}", ui.Box { w: .Fill, h: .Fixed(bh), style: if r_win <= ph_in_win { bar_act } else { bar_st } })
-                    b += 1u64
                 }
             }
         }
@@ -2396,14 +2514,11 @@ priv fn draw_audio_track_lane(
                         }
                     }
                 }
+                v.on_drag(|ev| .Some(EditorMsg.DragMarquee(ev)))
             } else {
-                // Clickable background behind gaps to scrub!
+                // Dragbox marquee on empty background behind gaps!
                 v.row("ed.ta.bg.${tidx}", ui.Box { w: .Fill, h: .Fill }) { mut v => }
-                v.on_drag(|ev: ui.DragEvent| -> Option<EditorMsg> {
-                    if ev.kind is .Cancel { return .None }
-                    let r = if ev.rect.w > 0.0 { ui.clamp01((ev.x - ev.rect.x) / ev.rect.w) } else { 0.0 }
-                    .Some(EditorMsg.ScrubTo(win_s.to_f32() + r * safe_d))
-                })
+                v.on_drag(|ev| .Some(EditorMsg.DragMarquee(ev)))
                 v.row("ed.ta.ps.${tidx}", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0 }) { mut v =>
                     let cursor_px: f32 = 0.0
                     let k: u64 = 0u64
@@ -2564,11 +2679,6 @@ priv fn draw_ed_timeline(mut v: ui.View<EditorMsg>, s: EditorUiState, mut tip: T
                                 ticks += 1u64
                             }
                         }
-                        v.on_drag(|ev: ui.DragEvent| -> Option<EditorMsg> {
-                            if ev.kind is .Cancel { return .None }
-                            let r = if ev.rect.w > 0.0 { ui.clamp01((ev.x - ev.rect.x) / ev.rect.w) } else { 0.0 }
-                            .Some(EditorMsg.ScrubTo(win_s.to_f32() + r * safe_d))
-                        })
                         v.on_right_click(EditorMsg.AddMarkerAt(s.tl.playhead_ms))
                         // Interactive ruler markers (below timestamp numbers so labels stay readable!)
                         let mk_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xF59E0Bu32, 1.0)), border: .Some(c_white()), border_w: 1.0, radius: 2.0 })
@@ -2589,6 +2699,11 @@ priv fn draw_ed_timeline(mut v: ui.View<EditorMsg>, s: EditorUiState, mut tip: T
                             mi += 1u64
                         }
                     }
+                    v.on_drag(|ev: ui.DragEvent| -> Option<EditorMsg> {
+                        if ev.kind is .Cancel { return .None }
+                        let r = if ev.rect.w > 0.0 { ui.clamp01((ev.x - ev.rect.x) / ev.rect.w) } else { 0.0 }
+                        .Some(EditorMsg.ScrubTo(win_s.to_f32() + r * safe_d))
+                    })
                 }
 
                 let track_hdr_v = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0C0C0Cu32, 1.0)), border: .Some(c_line()), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(5.0, 2.0) })
@@ -2651,7 +2766,7 @@ priv fn draw_ed_timeline(mut v: ui.View<EditorMsg>, s: EditorUiState, mut tip: T
                                             let hi = is_sel || pair_sel
                                             let cst = v.style(ui.Style {
                                                 bg: .Some(ui.Color.from_rgb(0x181818u32, 1.0))
-                                                border: .Some(if hi { c_crimson() } else { c_border() })
+                                                border: .Some(if is_sel { c_white() } else if pair_sel { c_crimson() } else { c_border() })
                                                 border_w: if hi { 2.0 } else { 1.0 }
                                                 radius: 5.0, clip_children: true
                                                 opacity: if v_vis { 1.0 } else { 0.35 }
@@ -2803,7 +2918,7 @@ priv fn draw_ed_timeline(mut v: ui.View<EditorMsg>, s: EditorUiState, mut tip: T
                 let mw = clamp_f(mx1 - mx0, 4.0, s.win_w - rel_l)
                 let mh = clamp_f(my1 - my0, 4.0, s.bot_h - 46.0 - rel_t)
                 let mpad = v.style(ui.Style { pad: ui.Insets { left: rel_l, top: rel_t, right: 0.0, bottom: 0.0 } })
-                let mbox = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xE11D48u32, 0.16)), border: .Some(c_crimson()), border_w: 1.0, radius: 3.0 })
+                let mbox = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFFFFu32, 0.12)), border: .Some(ui.Color.from_rgb(0xFFFFFFu32, 0.85)), border_w: 1.5, radius: 3.0 })
                 v.row("ed.mq.ov", ui.Box { w: .Fill, h: .Fill, style: mpad }) { mut v =>
                     v.decorative()
                     v.rect("ed.mq.rc", ui.Box { w: .Fixed(mw), h: .Fixed(mh), style: mbox })
@@ -2830,17 +2945,16 @@ priv fn draw_ed_timeline(mut v: ui.View<EditorMsg>, s: EditorUiState, mut tip: T
     }
 }
 
-// Compact cursor-relative floating right-click menu:
-// - Stays strictly outside the D3D11 GPU preview rect so video keeps playing uninterrupted!
-// - Clicking ANYWHERE outside the menu immediately closes it.
+// 1:1 Rust right-click context menu (normal video, frozen frame, audio piece, multi-select, library)
+// with right-aligned dynamic shortcuts and side-floating Velocidad / Imagen submenus.
+// Stays strictly outside the D3D11 GPU preview rect so video keeps playing uninterrupted!
 priv fn draw_ctx_menu_overlay(mut v: ui.View<EditorMsg>, s: EditorUiState) {
     let l = s.lang_id
-    let prev_bottom = s.win_h - s.bot_h - 6.0 - 50.0
-    let menu_w = if s.ctx_kind == 1u32 { 356.0 } else if s.ctx_kind == 3u32 { 226.0 } else { 216.0 }
-    let menu_h = if s.ctx_kind == 1u32 { 216.0 } else if s.ctx_kind == 3u32 { 172.0 } else { 184.0 }
+    let menu_w = if s.ctx_kind == 2u32 { 240.0 } else { 272.0 }
+    let menu_h = if s.ctx_kind == 1u32 { 290.0 } else if s.ctx_kind == 3u32 { 240.0 } else if s.ctx_kind == 4u32 { 215.0 } else { 230.0 }
     let max_x = if s.ctx_kind == 2u32 { clamp_f(s.lib_w - menu_w - 6.0, 8.0, s.win_w - menu_w - 10.0) } else { s.win_w - menu_w - 10.0 }
-    // Keep Video/Audio context menus BELOW the 46 px transport bar so Play/Pause & clock stay visible!
-    let min_y = if s.ctx_kind == 2u32 || s.fullscreen { 54.0 } else { clamp_f(s.win_h - s.bot_h + 46.0, 54.0, s.win_h - menu_h - 6.0) }
+    // Keep Video/Audio/Multi context menus strictly BELOW the 48 px transport bar so Play/Pause & D3D11 GPU stay clear!
+    let min_y = if s.ctx_kind == 2u32 || s.fullscreen { 54.0 } else { clamp_f(s.win_h - s.bot_h + 48.0, 54.0, s.win_h - menu_h - 6.0) }
     let max_y = clamp_f(s.win_h - menu_h - 6.0, min_y, s.win_h - 40.0)
     let mx = clamp_f(s.ctx_x, 8.0, if max_x > 8.0 { max_x } else { 8.0 })
     let my = clamp_f(s.ctx_y, min_y, max_y)
@@ -2851,80 +2965,260 @@ priv fn draw_ctx_menu_overlay(mut v: ui.View<EditorMsg>, s: EditorUiState) {
     })
     let menu_st = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0x161616u32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x363636u32, 1.0)), border_w: 1.0, radius: 10.0, squircle: true, pad: ui.Insets.all(5.0)
+        border: .Some(ui.Color.from_rgb(0x3A3A3Au32, 1.0)), border_w: 1.0, radius: 10.0, squircle: true, pad: ui.Insets.all(6.0)
     })
-    let hdr_st = v.style(ui.Style { color: .Some(c_muted()), font: f_num(10.5) })
+    let hdr_st = v.style(ui.Style { color: .Some(c_muted()), font: f_num(11.5) })
+    let k_spl = action_shortcut_str(s, blippy_editor_core.EditorAction.SplitAtPlayhead)
+    let k_dup = action_shortcut_str(s, blippy_editor_core.EditorAction.Duplicate)
+    let k_xfd = action_shortcut_str(s, blippy_editor_core.EditorAction.CrossfadeNext)
+    let k_frz = action_shortcut_str(s, blippy_editor_core.EditorAction.Freeze)
+    let k_mut = action_shortcut_str(s, blippy_editor_core.EditorAction.ToggleMute)
+    let k_lnk = action_shortcut_str(s, blippy_editor_core.EditorAction.LinkToggle)
+    let k_del = action_shortcut_str(s, blippy_editor_core.EditorAction.DeleteSelected)
+    let row_gap = 2.0
 
     v.col("ed.ctx.sc", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, style: scrim_st }) { mut v =>
         v.key(.Escape, ui.Mods {}, EditorMsg.CloseCtxMenu)
-        v.col("ed.ctx.bx", ui.Box { w: .Fixed(menu_w), gap: 2.0, style: menu_st }) { mut v =>
-            if s.ctx_kind == 1u32 {
-                match blippy_editor_core.find_clip_index(s.tl.clips, s.ctx_target) {
-                    .Some(idx) => {
-                        let c = s.tl.clips[idx]
-                        v.row("ed.ctx.hd", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
-                            v.text("ed.ctx.ht", "Clip ${idx + 1u64}/${s.tl.clips.len()} · ${c.title}", hdr_st)
-                        }
-                        draw_divider(mut v, "ed.ctx.d0")
-                        v.row("ed.ctx.cols", ui.Box { w: .Fill, align: .Start, gap: 4.0 }) { mut v =>
-                            v.col("ed.ctx.cl", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-                                draw_ctx_row(mut v, "ed.ctx.spl", tr3(l, "Dividir (S)", "Split (S)", "Dividir (S)"), false, EditorMsg.SplitClipCtx(c.id))
-                                draw_ctx_row(mut v, "ed.ctx.dup", tr3(l, "Duplicar", "Duplicate", "Duplicar"), false, EditorMsg.DuplicateClipCtx(c.id))
-                                if idx > 0u64 { draw_ctx_row(mut v, "ed.ctx.mvl", tr3(l, "Mover izquierda", "Move left", "Mover esquerda"), false, EditorMsg.MoveClipLeft(c.id)) }
-                                if idx + 1u64 < s.tl.clips.len() { draw_ctx_row(mut v, "ed.ctx.mvr", tr3(l, "Mover derecha", "Move right", "Mover direita"), false, EditorMsg.MoveClipRight(c.id)) }
-                                draw_ctx_row(mut v, "ed.ctx.tin", tr3(l, "Recortar inicio", "Trim start", "Cortar início"), false, EditorMsg.TrimInAtPlayhead(c.id))
-                                draw_ctx_row(mut v, "ed.ctx.tot", tr3(l, "Recortar fin", "Trim end", "Cortar fim"), false, EditorMsg.TrimOutAtPlayhead(c.id))
-                                draw_ctx_row(mut v, "ed.ctx.frz", tr3(l, "Congelar (F)", "Freeze (F)", "Congelar (F)"), false, EditorMsg.FreezeClipCtx(c.id))
-                                draw_ctx_row(mut v, "ed.ctx.xfd", tr3(l, "Fundir (Ctrl+T)", "Crossfade (Ctrl+T)", "Fundir (Ctrl+T)"), false, EditorMsg.ToggleCrossfade)
+        v.row("ed.ctx.wr", ui.Box { w: .Hug, align: .Start, gap: 0.0 }) { mut v =>
+            let wr_id = v.scope_id()
+            let bx_id = wr_id.child("ed.ctx.bx")
+            let spd_id = bx_id.child("ed.ctx.spd")
+            let img_id = bx_id.child("ed.ctx.img")
+            let aspd_id = bx_id.child("ed.ctx.aspd")
+            let hov_spd = v.is_hovered(spd_id) || v.hover_within(wr_id.child("ed.ctx.sub_spd"))
+            let hov_img = v.is_hovered(img_id) || v.hover_within(wr_id.child("ed.ctx.sub_img"))
+            let hov_aspd = v.is_hovered(aspd_id) || v.hover_within(wr_id.child("ed.ctx.sub_aspd"))
+            // If submenu won't fit on the right, place it cleanly on the left!
+            let sub_on_left = (mx + menu_w + 184.0) > s.win_w - 8.0
+            let show_sub_v_spd = s.ctx_kind == 1u32 && (hov_spd || (!hov_img && s.ctx_sub == 1u32))
+            let show_sub_v_img = s.ctx_kind == 1u32 && (hov_img || (!hov_spd && s.ctx_sub == 2u32))
+            let show_sub_a_spd = s.ctx_kind == 3u32 && (hov_aspd || s.ctx_sub == 1u32)
+            let any_sub = show_sub_v_spd || show_sub_v_img || show_sub_a_spd
+            let sub_key = if show_sub_v_spd { "ed.ctx.sub_spd" } else if show_sub_v_img { "ed.ctx.sub_img" } else { "ed.ctx.sub_aspd" }
+            let bridge_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                pad: ui.Insets {
+                    left: if sub_on_left { 0.0 } else { 4.0 }
+                    top: 0.0
+                    right: if sub_on_left { 4.0 } else { 0.0 }
+                    bottom: 0.0
+                }
+            })
+
+            if any_sub && sub_on_left {
+                v.col(sub_key, ui.Box { w: .Hug, style: bridge_st }) { mut v =>
+                    v.col("${sub_key}.in", ui.Box { w: .Fixed(176.0), gap: 2.0, style: menu_st }) { mut v =>
+                        if show_sub_v_spd {
+                            match blippy_editor_core.find_clip_index(s.tl.clips, s.ctx_target) {
+                                .Some(ci) => {
+                                    let cur_sp = s.tl.clips[ci].speed_pct
+                                    let sp_vals: [u32; 5] = [50u32, 100u32, 150u32, 200u32, 300u32]
+                                    let sp_lbls: [str; 5] = ["0.5×", "1×", "1.5×", "2×", "3×"]
+                                    let k: u64 = 0u64
+                                    while k < 5u64 {
+                                        let sv = sp_vals[k]
+                                        draw_ctx_item(mut v, "ed.csl.${sv}", sp_lbls[k], if cur_sp == sv { "✓" } else { "" }, true, cur_sp == sv, EditorMsg.SetClipSpeedCtx(s.ctx_target, sv))
+                                        k += 1u64
+                                    }
+                                }
+                                .None => {}
                             }
-                            v.col("ed.ctx.cr", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-                                draw_ctx_row(mut v, "ed.ctx.rot", tr3(l, "Girar 90°", "Rotate 90°", "Girar 90°"), false, EditorMsg.RotateClipCtx(c.id))
-                                draw_ctx_row(mut v, "ed.ctx.flp", tr3(l, "Espejo", "Mirror", "Espelhar"), false, EditorMsg.FlipClipCtx(c.id))
-                                draw_ctx_row(mut v, "ed.ctx.lnk", if c.link_id != 0u64 { tr3(l, "Desvincular (Ctrl+L)", "Unlink (Ctrl+L)", "Desvincular (Ctrl+L)") } else { tr3(l, "Vincular (Ctrl+L)", "Link (Ctrl+L)", "Vincular (Ctrl+L)") }, false, EditorMsg.UnlinkOrRelinkClip(c.id))
-                                draw_ctx_row(mut v, "ed.ctx.mu", if c.muted { tr3(l, "Activar sonido", "Unmute", "Ativar som") } else { tr3(l, "Silenciar", "Mute", "Silenciar") }, false, EditorMsg.MuteClipCtx(c.id))
-                                draw_ctx_row(mut v, "ed.ctx.rst", tr3(l, "Restablecer", "Reset image", "Restaurar"), false, EditorMsg.ResetFrameCtx(c.id))
-                                draw_ctx_row(mut v, "ed.ctx.del", tr3(l, "Quitar (Supr)", "Remove (Del)", "Remover (Del)"), true, EditorMsg.DeleteClipCtx(c.id))
+                        } else if show_sub_v_img {
+                            draw_ctx_item(mut v, "ed.cil.rot", tr3(l, "Girar a la derecha", "Rotate right", "Girar para a direita"), "", true, false, EditorMsg.RotateClipCtx(s.ctx_target))
+                            draw_ctx_item(mut v, "ed.cil.flp", tr3(l, "Espejo", "Mirror", "Espelhar"), "", true, false, EditorMsg.FlipClipCtx(s.ctx_target))
+                            draw_ctx_item(mut v, "ed.cil.crp", tr3(l, "Recortar…", "Crop…", "Recortar…"), "", true, false, EditorMsg.CropClipCtx(s.ctx_target))
+                        } else if show_sub_a_spd {
+                            match blippy_editor_core.find_audio_piece_index(s.tl.audio_pieces, s.ctx_target) {
+                                .Some(ai) => {
+                                    let cur_sp = s.tl.audio_pieces[ai].speed_pct
+                                    let sp_vals: [u32; 5] = [50u32, 100u32, 150u32, 200u32, 300u32]
+                                    let sp_lbls: [str; 5] = ["0.5×", "1×", "1.5×", "2×", "3×"]
+                                    let k: u64 = 0u64
+                                    while k < 5u64 {
+                                        let sv = sp_vals[k]
+                                        draw_ctx_item(mut v, "ed.casl.${sv}", sp_lbls[k], if cur_sp == sv { "✓" } else { "" }, true, cur_sp == sv, EditorMsg.SetAudioSpeedCtx(s.ctx_target, sv))
+                                        k += 1u64
+                                    }
+                                }
+                                .None => {}
                             }
                         }
                     }
-                    .None => draw_ctx_row(mut v, "ed.ctx.can", tr3(l, "Cerrar", "Close", "Fechar"), false, EditorMsg.CloseCtxMenu)
+                    v.on_click(EditorMsg.Noop)
                 }
-            } else if s.ctx_kind == 2u32 && s.ctx_target < s.library.len() {
-                let e = s.library[s.ctx_target]
-                let label = if e.is_dir { e.name.clone() } else { blippy_editor_core.pretty_clip_name(e.name) }
-                v.row("ed.ctx.hd", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
-                    v.text("ed.ctx.ht", label, hdr_st)
-                }
-                draw_divider(mut v, "ed.ctx.d0")
-                if e.is_dir {
-                    draw_ctx_row(mut v, "ed.ctx.opn", tr3(l, "Abrir carpeta", "Open folder", "Abrir pasta"), false, EditorMsg.SelectLibItem(s.ctx_target))
-                } else {
-                    draw_ctx_row(mut v, "ed.ctx.add", tr3(l, "Agregar a la línea", "Add to timeline", "Adicionar à linha"), false, EditorMsg.AddLibItem(s.ctx_target))
-                    draw_ctx_row(mut v, "ed.ctx.rep", tr3(l, "Reemplazar línea", "Replace timeline", "Substituir linha"), false, EditorMsg.ReplaceWithLibItem(s.ctx_target))
-                }
-                draw_ctx_row(mut v, "ed.ctx.exp", tr3(l, "Abrir en Explorador", "Open in Explorer", "Abrir no Explorador"), false, EditorMsg.OpenClipsDir)
-                draw_divider(mut v, "ed.ctx.d1")
-                draw_ctx_row(mut v, "ed.ctx.del", tr3(l, "Mover a papelera", "Move to Recycle Bin", "Mover para lixeira"), true, EditorMsg.TrashLibItem(s.ctx_target))
-            } else if s.ctx_kind == 3u32 {
-                match blippy_editor_core.find_audio_piece_index(s.tl.audio_pieces, s.ctx_target) {
-                    .Some(ai) => {
-                        let ap = s.tl.audio_pieces[ai]
-                        v.row("ed.ctx.hd", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 3.0) }) { mut v =>
-                            v.text("ed.ctx.ht", "Audio ${ap.track_idx + 1u32} · ${ap.title}", hdr_st)
+                v.on_click(EditorMsg.Noop)
+            }
+
+            v.col("ed.ctx.bx", ui.Box { w: .Fixed(menu_w), gap: row_gap, style: menu_st }) { mut v =>
+                if s.ctx_kind == 1u32 {
+                    match blippy_editor_core.find_clip_index(s.tl.clips, s.ctx_target) {
+                        .Some(idx) => {
+                            let c = s.tl.clips[idx]
+                            let at_cur = clip_covers_playhead(c, s.tl.playhead_ms)
+                            let has_next = has_next_clip_on_track(s, c.id)
+                            let can_lnk = c.link_id != 0u64 || blippy_editor_core.tl_can_link(s.tl, c.id, 0u64)
+                            draw_ctx_item(mut v, "ed.ctx.spl", tr3(l, "Dividir", "Split", "Dividir"), k_spl, at_cur, false, EditorMsg.SplitClipCtx(c.id))
+                            draw_ctx_item(mut v, "ed.ctx.dup", tr3(l, "Duplicar", "Duplicate", "Duplicar"), k_dup, true, false, EditorMsg.DuplicateClipCtx(c.id))
+                            if has_next {
+                                draw_ctx_item(mut v, "ed.ctx.xfd", tr3(l, "Fundir con el siguiente", "Crossfade into next", "Fundir com o próximo"), k_xfd, true, false, EditorMsg.ToggleCrossfade)
+                            }
+                            if !c.is_still {
+                                draw_ctx_item(mut v, "ed.ctx.frz", tr3(l, "Congelar cuadro", "Freeze frame", "Congelar quadro"), k_frz, at_cur, false, EditorMsg.FreezeClipCtx(c.id))
+                                draw_ctx_sub_btn(mut v, "ed.ctx.spd", tr3(l, "Velocidad", "Speed", "Velocidade"), show_sub_v_spd, EditorMsg.CtxSubToggle(1u32))
+                            }
+                            draw_ctx_sub_btn(mut v, "ed.ctx.img", tr3(l, "Imagen", "Picture", "Imagem"), show_sub_v_img, EditorMsg.CtxSubToggle(2u32))
+                            if !c.is_still {
+                                draw_ctx_item(mut v, "ed.ctx.mu", if c.muted { tr3(l, "Activar el sonido", "Unmute", "Ativar o som") } else { tr3(l, "Silenciar", "Mute", "Silenciar") }, k_mut, true, false, EditorMsg.MuteClipCtx(c.id))
+                                if can_lnk {
+                                    draw_ctx_item(mut v, "ed.ctx.lnk", if c.link_id != 0u64 { tr3(l, "Separar audio y video", "Unlink audio and video", "Separar áudio e vídeo") } else { tr3(l, "Volver a unir audio y video", "Relink audio and video", "Unir áudio e vídeo de novo") }, k_lnk, true, false, EditorMsg.UnlinkOrRelinkClip(c.id))
+                                }
+                            }
+                            draw_divider(mut v, "ed.ctx.d1")
+                            draw_ctx_item(mut v, "ed.ctx.del", tr3(l, "Eliminar", "Delete", "Excluir"), k_del, true, true, EditorMsg.DeleteClipCtx(c.id))
                         }
-                        draw_divider(mut v, "ed.ctx.d0")
-                        draw_ctx_row(mut v, "ed.ctx.aspl", tr3(l, "Dividir audio aquí", "Split audio here", "Dividir áudio aqui"), false, EditorMsg.SplitAudioCtx(ap.id))
-                        draw_ctx_row(mut v, "ed.ctx.adup", tr3(l, "Duplicar audio", "Duplicate audio", "Duplicar áudio"), false, EditorMsg.DuplicateAudioCtx(ap.id))
-                        draw_ctx_row(mut v, "ed.ctx.amu", if ap.muted { tr3(l, "Activar sonido", "Unmute", "Ativar som") } else { tr3(l, "Silenciar audio", "Mute audio", "Silenciar áudio") }, false, EditorMsg.MuteAudioCtx(ap.id))
-                        if ap.link_id != 0u64 {
-                            let k_lnk = action_shortcut_str(s, blippy_editor_core.EditorAction.LinkToggle)
-                            draw_ctx_row(mut v, "ed.ctx.aul", tr3(l, "Desvincular (${k_lnk})", "Unlink (${k_lnk})", "Desvincular (${k_lnk})"), false, EditorMsg.UnlinkAudioPiece(ap.id))
-                        }
-                        draw_divider(mut v, "ed.ctx.d1")
-                        draw_ctx_row(mut v, "ed.ctx.adel", tr3(l, "Eliminar pieza", "Delete piece", "Excluir peça"), true, EditorMsg.DeleteAudioCtx(ap.id))
+                        .None => draw_ctx_row(mut v, "ed.ctx.can", tr3(l, "Cerrar", "Close", "Fechar"), false, EditorMsg.CloseCtxMenu)
                     }
-                    .None => draw_ctx_row(mut v, "ed.ctx.can", tr3(l, "Cerrar", "Close", "Fechar"), false, EditorMsg.CloseCtxMenu)
+                } else if s.ctx_kind == 2u32 && s.ctx_target < s.library.len() {
+                    let e = s.library[s.ctx_target]
+                    let label = if e.is_dir { e.name.clone() } else { blippy_editor_core.pretty_clip_name(e.name) }
+                    v.row("ed.ctx.hd", ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 5.0) }) { mut v =>
+                        v.text("ed.ctx.ht", label, hdr_st)
+                    }
+                    draw_divider(mut v, "ed.ctx.d0")
+                    if e.is_dir {
+                        draw_ctx_row(mut v, "ed.ctx.opn", tr3(l, "Abrir carpeta", "Open folder", "Abrir pasta"), false, EditorMsg.SelectLibItem(s.ctx_target))
+                    } else {
+                        draw_ctx_row(mut v, "ed.ctx.add", tr3(l, "Agregar a la línea", "Add to timeline", "Adicionar à linha"), false, EditorMsg.AddLibItem(s.ctx_target))
+                        draw_ctx_row(mut v, "ed.ctx.rep", tr3(l, "Reemplazar línea", "Replace timeline", "Substituir linha"), false, EditorMsg.ReplaceWithLibItem(s.ctx_target))
+                    }
+                    draw_ctx_row(mut v, "ed.ctx.exp", tr3(l, "Abrir en Explorador", "Open in Explorer", "Abrir no Explorador"), false, EditorMsg.OpenClipsDir)
+                    draw_divider(mut v, "ed.ctx.d1")
+                    draw_ctx_row(mut v, "ed.ctx.del", tr3(l, "Mover a papelera", "Move to Recycle Bin", "Mover para lixeira"), true, EditorMsg.TrashLibItem(s.ctx_target))
+                } else if s.ctx_kind == 3u32 {
+                    match blippy_editor_core.find_audio_piece_index(s.tl.audio_pieces, s.ctx_target) {
+                        .Some(ai) => {
+                            let ap = s.tl.audio_pieces[ai]
+                            let at_cur = audio_covers_playhead(ap, s.tl.playhead_ms)
+                            let has_next = has_next_audio_on_track(s, ap.id)
+                            let can_relink = blippy_editor_core.tl_can_link(s.tl, 0u64, ap.id)
+                            draw_ctx_item(mut v, "ed.ctx.aspl", tr3(l, "Dividir", "Split", "Dividir"), k_spl, at_cur, false, EditorMsg.SplitAudioCtx(ap.id))
+                            draw_ctx_item(mut v, "ed.ctx.adup", tr3(l, "Duplicar", "Duplicate", "Duplicar"), k_dup, true, false, EditorMsg.DuplicateAudioCtx(ap.id))
+                            if has_next {
+                                draw_ctx_item(mut v, "ed.ctx.axfd", tr3(l, "Fundir con el siguiente", "Crossfade into next", "Fundir com o próximo"), k_xfd, true, false, EditorMsg.ToggleCrossfade)
+                            }
+                            draw_ctx_sub_btn(mut v, "ed.ctx.aspd", tr3(l, "Velocidad", "Speed", "Velocidade"), show_sub_a_spd, EditorMsg.CtxSubToggle(1u32))
+                            draw_ctx_item(mut v, "ed.ctx.amu", if ap.muted { tr3(l, "Activar el sonido", "Unmute", "Ativar o som") } else { tr3(l, "Silenciar", "Mute", "Silenciar") }, k_mut, true, false, EditorMsg.MuteAudioCtx(ap.id))
+                            if ap.link_id != 0u64 {
+                                draw_ctx_item(mut v, "ed.ctx.aul", tr3(l, "Separar audio y video", "Unlink audio and video", "Separar áudio e vídeo"), k_lnk, true, false, EditorMsg.UnlinkAudioPiece(ap.id))
+                            } else if can_relink {
+                                draw_ctx_item(mut v, "ed.ctx.alk", tr3(l, "Volver a unir audio y video", "Relink audio and video", "Unir áudio e vídeo de novo"), k_lnk, true, false, EditorMsg.RelinkAudioCtx(ap.id))
+                            }
+                            draw_divider(mut v, "ed.ctx.d1")
+                            draw_ctx_item(mut v, "ed.ctx.adel", tr3(l, "Eliminar", "Delete", "Excluir"), k_del, true, true, EditorMsg.DeleteAudioCtx(ap.id))
+                        }
+                        .None => draw_ctx_row(mut v, "ed.ctx.can", tr3(l, "Cerrar", "Close", "Fechar"), false, EditorMsg.CloseCtxMenu)
+                    }
+                } else if s.ctx_kind == 4u32 {
+                    let any_at_cur = false
+                    let any_vid_non_still = false
+                    let any_vid_here = false
+                    let any_linked = false
+                    let can_lnk = false
+                    let all_muted = true
+                    let any_audio = false
+                    let i: u64 = 0u64
+                    while i < s.sel_clip_ids.len() {
+                        match blippy_editor_core.find_clip_index(s.tl.clips, s.sel_clip_ids[i]) {
+                            .Some(ci) => {
+                                let cc = s.tl.clips[ci]
+                                if clip_covers_playhead(cc, s.tl.playhead_ms) { any_at_cur = true }
+                                if !cc.is_still {
+                                    any_vid_non_still = true
+                                    any_audio = true
+                                    if !cc.muted { all_muted = false }
+                                    if clip_covers_playhead(cc, s.tl.playhead_ms) { any_vid_here = true }
+                                }
+                                if cc.link_id != 0u64 { any_linked = true; can_lnk = true }
+                                else if blippy_editor_core.tl_can_link(s.tl, cc.id, 0u64) { can_lnk = true }
+                            }
+                            .None => {}
+                        }
+                        i += 1u64
+                    }
+                    let j: u64 = 0u64
+                    while j < s.sel_audio_ids.len() {
+                        match blippy_editor_core.find_audio_piece_index(s.tl.audio_pieces, s.sel_audio_ids[j]) {
+                            .Some(ai) => {
+                                let aa = s.tl.audio_pieces[ai]
+                                if audio_covers_playhead(aa, s.tl.playhead_ms) { any_at_cur = true }
+                                any_audio = true
+                                if !aa.muted { all_muted = false }
+                                if aa.link_id != 0u64 { any_linked = true; can_lnk = true }
+                                else if blippy_editor_core.tl_can_link(s.tl, 0u64, aa.id) { can_lnk = true }
+                            }
+                            .None => {}
+                        }
+                        j += 1u64
+                    }
+                    draw_ctx_item(mut v, "ed.ctx.mspl", tr3(l, "Dividir", "Split", "Dividir"), k_spl, any_at_cur, false, EditorMsg.SplitAtPlayhead)
+                    draw_ctx_item(mut v, "ed.ctx.mdup", tr3(l, "Duplicar", "Duplicate", "Duplicar"), k_dup, true, false, EditorMsg.DuplicateSelected)
+                    if any_vid_non_still {
+                        draw_ctx_item(mut v, "ed.ctx.mfrz", tr3(l, "Congelar cuadro", "Freeze frame", "Congelar quadro"), k_frz, any_vid_here, false, EditorMsg.FreezeAtPlayhead)
+                    }
+                    if any_audio {
+                        draw_ctx_item(mut v, "ed.ctx.mmu", if all_muted { tr3(l, "Activar el sonido", "Unmute", "Ativar o som") } else { tr3(l, "Silenciar", "Mute", "Silenciar") }, k_mut, true, false, EditorMsg.ToggleClipMute)
+                    }
+                    if can_lnk {
+                        draw_ctx_item(mut v, "ed.ctx.mlnk", if any_linked { tr3(l, "Separar audio y video", "Unlink audio and video", "Separar áudio e vídeo") } else { tr3(l, "Volver a unir audio y video", "Relink audio and video", "Unir áudio e vídeo de novo") }, k_lnk, true, false, EditorMsg.ToggleLink)
+                    }
+                    draw_divider(mut v, "ed.ctx.d1")
+                    draw_ctx_item(mut v, "ed.ctx.mdel", tr3(l, "Eliminar", "Delete", "Excluir"), k_del, true, true, EditorMsg.DeleteSelected)
                 }
+            }
+            v.on_click(EditorMsg.Noop)
+
+            if any_sub && !sub_on_left {
+                v.col(sub_key, ui.Box { w: .Hug, style: bridge_st }) { mut v =>
+                    v.col("${sub_key}.in", ui.Box { w: .Fixed(176.0), gap: 2.0, style: menu_st }) { mut v =>
+                        if show_sub_v_spd {
+                            match blippy_editor_core.find_clip_index(s.tl.clips, s.ctx_target) {
+                                .Some(ci) => {
+                                    let cur_sp = s.tl.clips[ci].speed_pct
+                                    let sp_vals: [u32; 5] = [50u32, 100u32, 150u32, 200u32, 300u32]
+                                    let sp_lbls: [str; 5] = ["0.5×", "1×", "1.5×", "2×", "3×"]
+                                    let k: u64 = 0u64
+                                    while k < 5u64 {
+                                        let sv = sp_vals[k]
+                                        draw_ctx_item(mut v, "ed.csr.${sv}", sp_lbls[k], if cur_sp == sv { "✓" } else { "" }, true, cur_sp == sv, EditorMsg.SetClipSpeedCtx(s.ctx_target, sv))
+                                        k += 1u64
+                                    }
+                                }
+                                .None => {}
+                            }
+                        } else if show_sub_v_img {
+                            draw_ctx_item(mut v, "ed.cir.rot", tr3(l, "Girar a la derecha", "Rotate right", "Girar para a direita"), "", true, false, EditorMsg.RotateClipCtx(s.ctx_target))
+                            draw_ctx_item(mut v, "ed.cir.flp", tr3(l, "Espejo", "Mirror", "Espelhar"), "", true, false, EditorMsg.FlipClipCtx(s.ctx_target))
+                            draw_ctx_item(mut v, "ed.cir.crp", tr3(l, "Recortar…", "Crop…", "Recortar…"), "", true, false, EditorMsg.CropClipCtx(s.ctx_target))
+                        } else if show_sub_a_spd {
+                            match blippy_editor_core.find_audio_piece_index(s.tl.audio_pieces, s.ctx_target) {
+                                .Some(ai) => {
+                                    let cur_sp = s.tl.audio_pieces[ai].speed_pct
+                                    let sp_vals: [u32; 5] = [50u32, 100u32, 150u32, 200u32, 300u32]
+                                    let sp_lbls: [str; 5] = ["0.5×", "1×", "1.5×", "2×", "3×"]
+                                    let k: u64 = 0u64
+                                    while k < 5u64 {
+                                        let sv = sp_vals[k]
+                                        draw_ctx_item(mut v, "ed.casr.${sv}", sp_lbls[k], if cur_sp == sv { "✓" } else { "" }, true, cur_sp == sv, EditorMsg.SetAudioSpeedCtx(s.ctx_target, sv))
+                                        k += 1u64
+                                    }
+                                }
+                                .None => {}
+                            }
+                        }
+                    }
+                    v.on_click(EditorMsg.Noop)
+                }
+                v.on_click(EditorMsg.Noop)
             }
         }
     }
@@ -3033,7 +3327,7 @@ priv fn draw_track_menu_overlay(mut v: ui.View<EditorMsg>, s: EditorUiState) {
     v.on_right_click(EditorMsg.ToggleTrackMenu)
 }
 
-priv fn draw_editor(s: EditorUiState, mut v: ui.View<EditorMsg>) {
+priv fn draw_editor(s: EditorUiState, mut v: ui.View<EditorMsg>) needs { EditorHost } {
     // Keep ed.root transparent when GPU child HWND is visible so video shows straight through!
     let root_bg = if s.gpu_active && !s.crop_mode && s.tl.clips.len() > 0u64 { ui.Color.clear() } else { c_bg() }
     let root_st = v.style(ui.Style { bg: .Some(root_bg) })
@@ -3197,7 +3491,16 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             // Poll native Ctrl+Numpad/=/−/0 zoom & Ctrl+Wheel / Wheel / Shift+Wheel on timeline
             let wheel_on = !s.fullscreen && !s.show_export && !s.show_settings && !s.show_new_folder
             EditorHost.set_wheel_zone(s.win_h - s.bot_h, wheel_on)
-            if s.session_dirty && s.dragging_clip_id == 0u64 && s.dragging_audio_id == 0u64 && s.dragging_lib_idx < 0i32 {
+            if s.scrub_seek_pending {
+                let now_sc = EditorHost.mono_now_ms()
+                if now_sc >= s.last_scrub_req_ms + 8u64 {
+                    s.scrub_seek_pending = false
+                    s.last_scrub_req_ms = now_sc
+                    s.last_scrub_t_ms = s.tl.playhead_ms
+                    refresh_preview(mut s, true)
+                }
+            }
+            if s.session_dirty && s.dragging_clip_id == 0u64 && s.dragging_audio_id == 0u64 && s.dragging_lib_idx < 0i32 && !s.ui_dragging_param {
                 let now_sv = EditorHost.mono_now_ms()
                 if now_sv >= s.session_save_at_ms { save_session_now(mut s) }
             }
@@ -3483,16 +3786,13 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                                 bi += 1u64
                             }
                             s.snap_guide_ms = -1i64
-                            sync_gpu_timeline(mut s)
                         } else {
                             let raw = s.drag_clip_base_ms.to_i64() + delta_ms
                             let clamped = if raw < 0i64 { 0u64 } else { raw.to_u64() }
                             let (final_ms, guide) = snap_time_if_enabled(s, clamped)
                             s.snap_guide_ms = guide
                             s.drag_drop_ms = final_ms
-                            if blippy_editor_core.tl_set_clip_start(mut s.tl, id, final_ms) {
-                                sync_gpu_timeline(mut s)
-                            }
+                            let _ = blippy_editor_core.tl_set_clip_start(mut s.tl, id, final_ms)
                         }
                     }
                 }
@@ -3579,8 +3879,39 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
         EditorMsg.OpenClipsDir => { s.ctx_kind = 0u32; sync_gpu_rect(s); EditorHost.open_folder(s.cur_dir) }
         EditorMsg.RefreshLibrary => { load_library_dir(mut s, s.cur_dir.clone(), false) }
         EditorMsg.OpenLibCtx(idx) => { if idx < s.library.len() { s.lib_sel = idx.to_i32(); open_ctx_at_cursor(mut s, 2u32, idx) } }
-        EditorMsg.OpenClipCtx(id) => { s.tl.selected_id = id; s.tl.selected_audio_id = 0u64; open_ctx_at_cursor(mut s, 1u32, id) }
-        EditorMsg.CloseCtxMenu => { s.ctx_kind = 0u32; sync_gpu_rect(s) }
+        EditorMsg.OpenClipCtx(id) => {
+            if multi_sel_total(s) > 1u64 && is_clip_sel(s, id) {
+                open_ctx_at_cursor(mut s, 4u32, id)
+            } else {
+                clear_multi_sel(mut s)
+                s.tl.selected_id = id; s.tl.selected_audio_id = 0u64
+                open_ctx_at_cursor(mut s, 1u32, id)
+            }
+        }
+        EditorMsg.CloseCtxMenu => { s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s) }
+        EditorMsg.CtxSubToggle(sub) => { s.ctx_sub = if s.ctx_sub == sub { 0u32 } else { sub } }
+        EditorMsg.SetClipSpeedCtx(id, sp) => {
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s)
+            if blippy_editor_core.tl_set_clip_speed(mut s.tl, id, sp) {
+                fit_zoom_all(mut s); sync_gpu_timeline(mut s); refresh_preview(mut s, true)
+            }
+        }
+        EditorMsg.SetAudioSpeedCtx(id, sp) => {
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s)
+            if blippy_editor_core.tl_set_audio_speed(mut s.tl, id, sp) {
+                fit_zoom_all(mut s); sync_gpu_audio(s)
+            }
+        }
+        EditorMsg.CropClipCtx(id) => {
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32
+            s.tl.selected_id = id; s.tl.selected_audio_id = 0u64
+            s.crop_mode = true
+            sync_gpu_rect(s); refresh_preview(mut s, true)
+        }
+        EditorMsg.RelinkAudioCtx(id) => {
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s)
+            let _ = blippy_editor_core.tl_relink_audio(mut s.tl, id)
+        }
         EditorMsg.ToggleTrackMenu => { s.show_track_menu = !s.show_track_menu; sync_gpu_rect(s) }
         EditorMsg.AddVideoTrack => {
             s.show_track_menu = false; sync_gpu_rect(s)
@@ -3649,30 +3980,44 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             match blippy_editor_core.find_clip_index(s.tl.clips, id) {
                 .Some(idx) => {
                     let c = s.tl.clips[idx]
-                    if ev.kind == ui.DragKind.Start { s.fade_base_ms = c.fade_in_ms; s.trim_base_x = ev.x }
+                    if ev.kind == ui.DragKind.Start { s.ui_dragging_param = true; s.fade_base_ms = c.fade_in_ms; s.trim_base_x = ev.x }
                     else if ev.kind == ui.DragKind.Move {
                         let (_, win_d) = tl_visible_window(s)
                         let raw = s.fade_base_ms.to_i64() + ((ev.x - s.trim_base_x) * (win_d.to_f32() / lane_width_px(s))).to_i64()
                         let v_ms = if raw < 0i64 { 0u32 } else { raw.to_u32() }
-                        if blippy_editor_core.tl_set_fade(mut s.tl, id, v_ms, c.fade_out_ms) { sync_gpu_timeline(mut s) }
+                        let _ = blippy_editor_core.tl_set_fade(mut s.tl, id, v_ms, c.fade_out_ms)
+                    } else if ev.kind == ui.DragKind.End {
+                        s.ui_dragging_param = false
+                        sync_gpu_timeline(mut s)
+                    } else if ev.kind == ui.DragKind.Cancel {
+                        s.ui_dragging_param = false
                     }
                 }
-                .None => {}
+                .None => {
+                    if ev.kind == ui.DragKind.End || ev.kind == ui.DragKind.Cancel { s.ui_dragging_param = false }
+                }
             }
         }
         EditorMsg.DragFadeOut(id, ev) => {
             match blippy_editor_core.find_clip_index(s.tl.clips, id) {
                 .Some(idx) => {
                     let c = s.tl.clips[idx]
-                    if ev.kind == ui.DragKind.Start { s.fade_base_ms = c.fade_out_ms; s.trim_base_x = ev.x }
+                    if ev.kind == ui.DragKind.Start { s.ui_dragging_param = true; s.fade_base_ms = c.fade_out_ms; s.trim_base_x = ev.x }
                     else if ev.kind == ui.DragKind.Move {
                         let (_, win_d) = tl_visible_window(s)
                         let raw = s.fade_base_ms.to_i64() - ((ev.x - s.trim_base_x) * (win_d.to_f32() / lane_width_px(s))).to_i64()
                         let v_ms = if raw < 0i64 { 0u32 } else { raw.to_u32() }
-                        if blippy_editor_core.tl_set_fade(mut s.tl, id, c.fade_in_ms, v_ms) { sync_gpu_timeline(mut s) }
+                        let _ = blippy_editor_core.tl_set_fade(mut s.tl, id, c.fade_in_ms, v_ms)
+                    } else if ev.kind == ui.DragKind.End {
+                        s.ui_dragging_param = false
+                        sync_gpu_timeline(mut s)
+                    } else if ev.kind == ui.DragKind.Cancel {
+                        s.ui_dragging_param = false
                     }
                 }
-                .None => {}
+                .None => {
+                    if ev.kind == ui.DragKind.End || ev.kind == ui.DragKind.Cancel { s.ui_dragging_param = false }
+                }
             }
         }
         EditorMsg.SetFadeCurve(id, curve_i) => {
@@ -3749,9 +4094,7 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                     let new_t = if hit_t >= 0i32 { hit_t.to_u32() } else { s.drag_audio_track }
                     s.drag_x = ev.x; s.drag_y = ev.y; s.drag_over_tl = true
                     s.drag_drop_ms = final_ms; s.drag_audio_track = new_t; s.snap_guide_ms = guide
-                    if blippy_editor_core.tl_move_audio_piece(mut s.tl, id, final_ms, new_t) {
-                        sync_gpu_timeline(mut s)
-                    }
+                    let _ = blippy_editor_core.tl_move_audio_piece(mut s.tl, id, final_ms, new_t)
                 }
             } else if ev.kind == ui.DragKind.End {
                 if !s.drag_moved {
@@ -3775,6 +4118,7 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 .Some(ai) => {
                     let ap = s.tl.audio_pieces[ai]
                     if ev.kind == ui.DragKind.Start {
+                        s.ui_dragging_param = true
                         blippy_editor_core.tl_push_undo_snap(mut s.tl)
                         s.trim_audio_base_in_ms = ap.in_ms
                         s.trim_audio_base_out_ms = ap.out_ms
@@ -3789,12 +4133,17 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                         let applied_d = new_in.to_i64() - s.trim_audio_base_in_ms.to_i64()
                         let new_st_r = s.trim_audio_base_start_ms.to_i64() + applied_d
                         let new_st = if new_st_r < 0i64 { 0u64 } else { new_st_r.to_u64() }
-                        if blippy_editor_core.tl_trim_audio_piece(mut s.tl, id, new_in, ap.out_ms, new_st) {
-                            sync_gpu_audio(s)
-                        }
+                        let _ = blippy_editor_core.tl_trim_audio_piece(mut s.tl, id, new_in, ap.out_ms, new_st)
+                    } else if ev.kind == ui.DragKind.End {
+                        s.ui_dragging_param = false
+                        sync_gpu_audio(s)
+                    } else if ev.kind == ui.DragKind.Cancel {
+                        s.ui_dragging_param = false
                     }
                 }
-                .None => {}
+                .None => {
+                    if ev.kind == ui.DragKind.End || ev.kind == ui.DragKind.Cancel { s.ui_dragging_param = false }
+                }
             }
         }
         EditorMsg.TrimAudioOut(id, ev) => {
@@ -3802,6 +4151,7 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 .Some(ai) => {
                     let ap = s.tl.audio_pieces[ai]
                     if ev.kind == ui.DragKind.Start {
+                        s.ui_dragging_param = true
                         blippy_editor_core.tl_push_undo_snap(mut s.tl)
                         s.trim_audio_base_out_ms = ap.out_ms
                         s.trim_base_x = ev.x
@@ -3810,17 +4160,27 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                         let delta = ((ev.x - s.trim_base_x) * (win_d.to_f32() / lane_width_px(s))).to_i64()
                         let raw = s.trim_audio_base_out_ms.to_i64() + delta
                         let new_out = if raw < 0i64 { 0u64 } else { raw.to_u64() }
-                        if blippy_editor_core.tl_trim_audio_piece(mut s.tl, id, ap.in_ms, new_out, ap.start_ms) {
-                            sync_gpu_audio(s)
-                        }
+                        let _ = blippy_editor_core.tl_trim_audio_piece(mut s.tl, id, ap.in_ms, new_out, ap.start_ms)
+                    } else if ev.kind == ui.DragKind.End {
+                        s.ui_dragging_param = false
+                        sync_gpu_audio(s)
+                    } else if ev.kind == ui.DragKind.Cancel {
+                        s.ui_dragging_param = false
                     }
                 }
-                .None => {}
+                .None => {
+                    if ev.kind == ui.DragKind.End || ev.kind == ui.DragKind.Cancel { s.ui_dragging_param = false }
+                }
             }
         }
         EditorMsg.OpenAudioCtx(id) => {
-            s.tl.selected_audio_id = id; s.tl.selected_id = 0u64
-            open_ctx_at_cursor(mut s, 3u32, id)
+            if multi_sel_total(s) > 1u64 && is_audio_sel(s, id) {
+                open_ctx_at_cursor(mut s, 4u32, id)
+            } else {
+                clear_multi_sel(mut s)
+                s.tl.selected_audio_id = id; s.tl.selected_id = 0u64
+                open_ctx_at_cursor(mut s, 3u32, id)
+            }
         }
         EditorMsg.SplitAudioCtx(id) => {
             s.ctx_kind = 0u32; sync_gpu_rect(s)
@@ -3942,28 +4302,106 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             match blippy_editor_core.find_clip_index(s.tl.clips, id) {
                 .Some(idx) => {
                     let c = s.tl.clips[idx]
-                    if ev.kind == ui.DragKind.Start { s.trim_base_ms = c.in_ms; s.trim_base_x = ev.x }
-                    else if ev.kind == ui.DragKind.Move {
+                    if ev.kind == ui.DragKind.Start {
+                        let (_, wd) = tl_visible_window(s)
+                        s.ui_dragging_param = true
+                        s.trim_base_ms = c.in_ms
+                        s.trim_base_x = ev.x
+                        s.last_trim_seek_ms = 0u64
+                        s.trim_win_dur_ms = wd
+                        s.trim_undo_pushed = false
+                    } else if ev.kind == ui.DragKind.Move {
                         let (_, win_d) = tl_visible_window(s)
                         let raw = s.trim_base_ms.to_i64() + ((ev.x - s.trim_base_x) * (win_d.to_f32() / lane_width_px(s))).to_i64()
-                        if blippy_editor_core.tl_trim_clip(mut s.tl, id, if raw < 0i64 { 0u64 } else { raw.to_u64() }, c.out_ms) { sync_gpu_timeline(mut s); refresh_preview(mut s, true) }
+                        let n_in = if raw < 0i64 { 0u64 } else { raw.to_u64() }
+                        let cl_in = if n_in > c.source_dur_ms { c.source_dur_ms } else { n_in }
+                        if !s.trim_undo_pushed && cl_in != c.in_ms {
+                            blippy_editor_core.tl_push_undo_snap(mut s.tl)
+                            s.trim_undo_pushed = true
+                        }
+                        let did_tr = blippy_editor_core.tl_trim_clip_no_undo(mut s.tl, id, n_in, c.out_ms)
+                        if did_tr {
+                            let now_tr = EditorHost.mono_now_ms()
+                            if now_tr >= s.last_trim_seek_ms + 33u64 {
+                                s.last_trim_seek_ms = now_tr
+                                if s.gpu_active {
+                                    EditorHost.gpu_seek_ms(s.tl.playhead_ms)
+                                } else {
+                                    refresh_preview(mut s, true)
+                                }
+                            }
+                        }
+                    } else if ev.kind == ui.DragKind.End {
+                        s.ui_dragging_param = false
+                        s.trim_win_dur_ms = 0u64
+                        s.trim_undo_pushed = false
+                        sync_gpu_timeline(mut s)
+                        refresh_preview(mut s, true)
+                    } else if ev.kind == ui.DragKind.Cancel {
+                        s.ui_dragging_param = false
+                        s.trim_win_dur_ms = 0u64
+                        s.trim_undo_pushed = false
                     }
                 }
-                .None => {}
+                .None => {
+                    if ev.kind == ui.DragKind.End || ev.kind == ui.DragKind.Cancel {
+                        s.ui_dragging_param = false
+                        s.trim_win_dur_ms = 0u64
+                        s.trim_undo_pushed = false
+                    }
+                }
             }
         }
         EditorMsg.TrimDragOut(id, ev) => {
             match blippy_editor_core.find_clip_index(s.tl.clips, id) {
                 .Some(idx) => {
                     let c = s.tl.clips[idx]
-                    if ev.kind == ui.DragKind.Start { s.trim_base_ms = c.out_ms; s.trim_base_x = ev.x }
-                    else if ev.kind == ui.DragKind.Move {
+                    if ev.kind == ui.DragKind.Start {
+                        let (_, wd) = tl_visible_window(s)
+                        s.ui_dragging_param = true
+                        s.trim_base_ms = c.out_ms
+                        s.trim_base_x = ev.x
+                        s.last_trim_seek_ms = 0u64
+                        s.trim_win_dur_ms = wd
+                        s.trim_undo_pushed = false
+                    } else if ev.kind == ui.DragKind.Move {
                         let (_, win_d) = tl_visible_window(s)
                         let raw = s.trim_base_ms.to_i64() + ((ev.x - s.trim_base_x) * (win_d.to_f32() / lane_width_px(s))).to_i64()
-                        if blippy_editor_core.tl_trim_clip(mut s.tl, id, c.in_ms, if raw < 0i64 { 0u64 } else { raw.to_u64() }) { sync_gpu_timeline(mut s); refresh_preview(mut s, true) }
+                        let n_out = if raw < 0i64 { 0u64 } else { raw.to_u64() }
+                        let cl_out = if n_out > c.source_dur_ms { c.source_dur_ms } else { n_out }
+                        if !s.trim_undo_pushed && cl_out != c.out_ms {
+                            blippy_editor_core.tl_push_undo_snap(mut s.tl)
+                            s.trim_undo_pushed = true
+                        }
+                        let did_tr = blippy_editor_core.tl_trim_clip_no_undo(mut s.tl, id, c.in_ms, n_out)
+                        if did_tr {
+                            if !s.gpu_active {
+                                let now_tr = EditorHost.mono_now_ms()
+                                if now_tr >= s.last_trim_seek_ms + 33u64 {
+                                    s.last_trim_seek_ms = now_tr
+                                    refresh_preview(mut s, true)
+                                }
+                            }
+                        }
+                    } else if ev.kind == ui.DragKind.End {
+                        s.ui_dragging_param = false
+                        s.trim_win_dur_ms = 0u64
+                        s.trim_undo_pushed = false
+                        sync_gpu_timeline(mut s)
+                        refresh_preview(mut s, true)
+                    } else if ev.kind == ui.DragKind.Cancel {
+                        s.ui_dragging_param = false
+                        s.trim_win_dur_ms = 0u64
+                        s.trim_undo_pushed = false
                     }
                 }
-                .None => {}
+                .None => {
+                    if ev.kind == ui.DragKind.End || ev.kind == ui.DragKind.Cancel {
+                        s.ui_dragging_param = false
+                        s.trim_win_dur_ms = 0u64
+                        s.trim_undo_pushed = false
+                    }
+                }
             }
         }
         EditorMsg.SplitClipCtx(id) => { s.ctx_kind = 0u32; sync_gpu_rect(s); s.tl.selected_id = id; if blippy_editor_core.tl_split_at(mut s.tl, s.tl.playhead_ms) { sync_gpu_timeline(mut s) } }
@@ -4043,14 +4481,26 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             let tot = tl_total_end(s)
             let raw = if val < 0.0 { 0u64 } else { val.to_u64() }
             let clamped = if raw > tot { tot } else { raw }
-            s.tl.playhead_ms = if s.snap_enabled { blippy_editor_core.tl_snap_time_all(s.tl.clips, s.tl.audio_pieces, clamped, s.tl.playhead_ms, 140u64) } else { clamped }
+            let next_ph = if s.snap_enabled { blippy_editor_core.tl_snap_time_all(s.tl.clips, s.tl.audio_pieces, clamped, std.u64.MAX, 140u64) } else { clamped }
+            s.tl.playhead_ms = next_ph
             match blippy_editor_core.playhead_to_source(s.tl.clips, s.tl.playhead_ms) {
                 .Some((ci, _)) => { s.tl.selected_id = s.tl.clips[ci].id; s.tl.selected_audio_id = 0u64 }
                 .None => {}
             }
-            refresh_preview(mut s, true)
+            if next_ph != s.last_scrub_t_ms {
+                let now_sc = EditorHost.mono_now_ms()
+                if now_sc >= s.last_scrub_req_ms + 8u64 {
+                    s.last_scrub_req_ms = now_sc
+                    s.last_scrub_t_ms = next_ph
+                    s.scrub_seek_pending = false
+                    refresh_preview(mut s, true)
+                } else {
+                    s.scrub_seek_pending = true
+                }
+            }
         }
         EditorMsg.SplitAtPlayhead => {
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s)
             if s.tl.selected_audio_id != 0u64 && s.tl.selected_id == 0u64 {
                 if blippy_editor_core.tl_split_audio_at(mut s.tl, s.tl.selected_audio_id, s.tl.playhead_ms) { sync_gpu_audio(s) }
             } else if blippy_editor_core.tl_split_at(mut s.tl, s.tl.playhead_ms) {
@@ -4058,7 +4508,8 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             }
         }
         EditorMsg.DeleteSelected => {
-            if s.sel_clip_ids.len() > 1u64 {
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s)
+            if multi_sel_total(s) > 1u64 {
                 blippy_editor_core.tl_push_undo_snap(mut s.tl)
                 let rem_clips: Vec<blippy_editor_core.EditClip> = Vec.new()
                 let drop_lids: Vec<u64> = Vec.new()
@@ -4141,8 +4592,12 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                     let (win_s, win_d) = tl_visible_window(s)
                     let lx = if s.marquee_x0 < s.marquee_x1 { s.marquee_x0 } else { s.marquee_x1 }
                     let rx = if s.marquee_x0 < s.marquee_x1 { s.marquee_x1 } else { s.marquee_x0 }
-                    let l0 = if ev.rect.w > 0.0 { ui.clamp01((lx - ev.rect.x) / ev.rect.w) } else { 0.0 }
-                    let r0 = if ev.rect.w > 0.0 { ui.clamp01((rx - ev.rect.x) / ev.rect.w) } else { 0.0 }
+                    let my0 = if s.marquee_y0 < s.marquee_y1 { s.marquee_y0 } else { s.marquee_y1 }
+                    let my1 = if s.marquee_y0 < s.marquee_y1 { s.marquee_y1 } else { s.marquee_y0 }
+                    let lane_left = 10.0 + 78.0 + 8.0
+                    let lane_w = lane_width_px(s)
+                    let l0 = if lane_w > 0.0 { ui.clamp01((lx - lane_left) / lane_w) } else { 0.0 }
+                    let r0 = if lane_w > 0.0 { ui.clamp01((rx - lane_left) / lane_w) } else { 0.0 }
                     let t0 = win_s + (l0 * win_d.to_f32()).to_u64()
                     let t1 = win_s + (r0 * win_d.to_f32()).to_u64()
                     clear_multi_sel(mut s)
@@ -4150,14 +4605,16 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                     while i < s.tl.clips.len() {
                         let c = s.tl.clips[i]
                         let ce = c.start_ms + blippy_editor_core.clip_trim_dur_ms(c)
-                        if c.start_ms <= t1 && ce >= t0 { s.sel_clip_ids.push(c.id) }
+                        let (ry0, ry1) = track_row_bounds_y(s, true, c.track_idx)
+                        if c.start_ms <= t1 && ce >= t0 && ry0 <= my1 && ry1 >= my0 { s.sel_clip_ids.push(c.id) }
                         i += 1u64
                     }
                     let j: u64 = 0u64
                     while j < s.tl.audio_pieces.len() {
                         let a = s.tl.audio_pieces[j]
                         let ae = blippy_editor_core.ap_end_ms(a)
-                        if a.start_ms <= t1 && ae >= t0 { s.sel_audio_ids.push(a.id) }
+                        let (ry0, ry1) = track_row_bounds_y(s, false, a.track_idx)
+                        if a.start_ms <= t1 && ae >= t0 && ry0 <= my1 && ry1 >= my0 { s.sel_audio_ids.push(a.id) }
                         j += 1u64
                     }
                     if s.sel_clip_ids.len() > 0u64 { s.tl.selected_id = s.sel_clip_ids[0u64]; s.tl.selected_audio_id = 0u64 }
@@ -4169,6 +4626,7 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             }
         }
         EditorMsg.DuplicateSelected => {
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s)
             if s.sel_clip_ids.len() > 1u64 {
                 blippy_editor_core.tl_push_undo_snap(mut s.tl)
                 let new_ids: Vec<u64> = Vec.new()
@@ -4188,14 +4646,15 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             }
         }
         EditorMsg.ToggleCrossfade => {
-            s.ctx_kind = 0u32; sync_gpu_rect(s)
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s)
             if s.tl.selected_id != 0u64 && blippy_editor_core.tl_crossfade_next(mut s.tl, s.tl.selected_id) {
                 sync_gpu_timeline(mut s); refresh_preview(mut s, true)
             }
         }
-        EditorMsg.FreezeAtPlayhead => { if blippy_editor_core.tl_freeze_at(mut s.tl, s.tl.playhead_ms) { fit_zoom_all(mut s); sync_gpu_timeline(mut s) } }
+        EditorMsg.FreezeAtPlayhead => { s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s); if blippy_editor_core.tl_freeze_at(mut s.tl, s.tl.playhead_ms) { fit_zoom_all(mut s); sync_gpu_timeline(mut s) } }
         EditorMsg.ToggleMarker => { blippy_editor_core.tl_toggle_marker(mut s.tl, s.tl.playhead_ms) }
         EditorMsg.ToggleLink => {
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s)
             if s.tl.selected_id != 0u64 {
                 let _ = blippy_editor_core.tl_relink_clip(mut s.tl, s.tl.selected_id)
             } else if s.tl.selected_audio_id != 0u64 {
@@ -4311,12 +4770,22 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             if s.tl.selected_id != 0u64 && blippy_editor_core.tl_set_clip_speed(mut s.tl, s.tl.selected_id, sp) { fit_zoom_all(mut s); sync_gpu_timeline(mut s); refresh_preview(mut s, true) }
         }
         EditorMsg.ToggleClipMute => {
-            if s.sel_clip_ids.len() > 1u64 {
+            s.ctx_kind = 0u32; s.ctx_sub = 0u32; sync_gpu_rect(s)
+            if multi_sel_total(s) > 1u64 {
                 blippy_editor_core.tl_push_undo_snap(mut s.tl)
                 let want_mute = true
-                match blippy_editor_core.find_clip_index(s.tl.clips, s.sel_clip_ids[0u64]) {
-                    .Some(ci0) => { want_mute = !s.tl.clips[ci0].muted }
-                    .None => {}
+                let found_ref = false
+                if s.sel_clip_ids.len() > 0u64 {
+                    match blippy_editor_core.find_clip_index(s.tl.clips, s.sel_clip_ids[0u64]) {
+                        .Some(ci0) => { want_mute = !s.tl.clips[ci0].muted; found_ref = true }
+                        .None => {}
+                    }
+                }
+                if !found_ref && s.sel_audio_ids.len() > 0u64 {
+                    match blippy_editor_core.find_audio_piece_index(s.tl.audio_pieces, s.sel_audio_ids[0u64]) {
+                        .Some(ai0) => { want_mute = !s.tl.audio_pieces[ai0].muted }
+                        .None => {}
+                    }
                 }
                 let k: u64 = 0u64
                 while k < s.sel_clip_ids.len() {
@@ -4335,6 +4804,14 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                         .None => {}
                     }
                     k += 1u64
+                }
+                let m: u64 = 0u64
+                while m < s.sel_audio_ids.len() {
+                    match blippy_editor_core.find_audio_piece_index(s.tl.audio_pieces, s.sel_audio_ids[m]) {
+                        .Some(ai) => { s.tl.audio_pieces[ai].muted = want_mute }
+                        .None => {}
+                    }
+                    m += 1u64
                 }
                 sync_gpu_audio(s)
             } else if s.tl.selected_id != 0u64 && blippy_editor_core.tl_toggle_clip_mute(mut s.tl, s.tl.selected_id) {
@@ -4489,6 +4966,7 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
         new_folder_name: ""
         ctx_kind: 0u32
         ctx_target: 0u64
+        ctx_sub: 0u32
         ctx_x: 0.0
         ctx_y: 0.0
         crop_mode: false
@@ -4529,7 +5007,7 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
         win_w: 1480.0
         win_h: 900.0
         lib_w: 280.0
-        ins_w: 300.0
+        ins_w: 320.0
         bot_h: 250.0
         lane_split: 0.60
         zoom_factor: 1.0
@@ -4540,20 +5018,30 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
         trim_audio_base_out_ms: 0u64
         trim_audio_base_start_ms: 0u64
         trim_base_x: 0.0
+        trim_win_dur_ms: 0u64
+        trim_undo_pushed: false
+        ui_dragging_param: false
+        last_trim_seek_ms: 0u64
+        last_scrub_req_ms: 0u64
+        last_scrub_t_ms: 0u64
+        scrub_seek_pending: false
     }
 
     restore_session_from_disk(mut st, initial_path.is_empty())
     load_library_dir(mut st, dir, true)
 
-    let hz = EditorHost.display_refresh_hz()
-    let tick_ms = if hz >= 200u32 { 4u64 } else if hz >= 140u32 { 7u64 } else if hz >= 100u32 { 8u64 } else { 16u64 }
+    let hz0 = EditorHost.display_refresh_hz()
+    let tick_ms0: u64 = if hz0 >= 30u32 && hz0 <= 500u32 {
+        let v = 1000u32 / hz0
+        if v < 1u32 { 1u64 } else { v.to_u64() }
+    } else { 16u64 }
     let font_path = EditorHost.ensure_font_path()
     let r: ui.app.Runner<u32, EditorMsg> = ui.app.Runner.open()
     defer r.close()
     if !font_path.is_empty() {
         r.font(ui.FACE_USER, font_path, 0u8)
     }
-    r.set_idle_wait_ms(20u64)
+    r.set_idle_wait_ms(tick_ms0)
 
     while r.next(
         mut st,
@@ -4570,10 +5058,15 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
             sh.on_change(|info| EditorMsg.WinResized(info.w, info.h))
             sh.on_close(EditorMsg.WinClose)
             sh.on_quit(EditorMsg.WinClose)
-            let media_active = cur.playing || !cur.bg_media_queued || cur.probes_pending > 0u32 || cur.thumbs_pending > 0u32 || (!cur.gpu_active && cur.tl.clips.len() > 0u64)
-            let media_ms: i64 = if media_active { 20i64 } else { 250i64 }
+            let media_active = cur.playing || !cur.bg_media_queued || cur.probes_pending > 0u32 || cur.thumbs_pending > 0u32 || cur.scrub_seek_pending || (!cur.gpu_active && cur.tl.clips.len() > 0u64)
+            let cur_hz = EditorHost.display_refresh_hz()
+            let cur_tick_ms: i64 = if cur_hz >= 30u32 && cur_hz <= 500u32 {
+                let tv = 1000u32 / cur_hz
+                if tv < 1u32 { 1i64 } else { tv.to_i64() }
+            } else { 16i64 }
+            let media_ms: i64 = if media_active { cur_tick_ms } else { 250i64 }
             sh.every("media", std.time.millis(media_ms), EditorMsg.MediaTick)
-            if cur.playing { sh.every("play", std.time.millis(tick_ms.to_i64()), EditorMsg.PlayTick) }
+            if cur.playing { sh.every("play", std.time.millis(cur_tick_ms), EditorMsg.PlayTick) }
             if cur.exporting { sh.every("exp", std.time.millis(100i64), EditorMsg.ExportTick) }
             if cur.capturing_idx >= 0i32 { sh.every("bind", std.time.millis(40i64), EditorMsg.BindTick) }
         },
@@ -4587,8 +5080,11 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
                 st.chrome_applied = true
                 st.first_gate_ms = EditorHost.mono_now_ms()
                 EditorHost.win_set_frameless(h)
-                let (x, y, w, hh, _vis) = preview_rect_logical(st)
-                st.gpu_active = EditorHost.gpu_init(h, x, y, w, hh)
+                // Lazy D3D11 Video device: skip ~103 MB / 37 NV threads when editor opens with 0 clips.
+                if st.tl.clips.len() > 0u64 {
+                    let (x, y, w, hh, _vis) = preview_rect_logical(st)
+                    st.gpu_active = EditorHost.gpu_init(h, x, y, w, hh)
+                }
                 if st.session_loaded {
                     ensure_all_waves(mut st)
                     sync_gpu_timeline(mut st)
@@ -4601,8 +5097,14 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
                 r.wake_now()
             }
         }
-        let target_wait: u64 = if st.playing { tick_ms }
-            else if !st.bg_media_queued || st.probes_pending > 0u32 || st.thumbs_pending > 0u32 || st.exporting || st.capturing_idx >= 0i32 { 33u64 }
+        let active_hz = EditorHost.display_refresh_hz()
+        let active_wait: u64 = if active_hz >= 30u32 && active_hz <= 500u32 {
+            let av = 1000u32 / active_hz
+            if av < 1u32 { 1u64 } else { av.to_u64() }
+        } else { 16u64 }
+        let dragging_any = st.dragging_clip_id != 0u64 || st.dragging_audio_id != 0u64 || st.dragging_lib_idx >= 0i32 || st.marquee_active || st.ui_dragging_param
+        let busy_bg = !st.bg_media_queued || st.probes_pending > 0u32 || st.thumbs_pending > 0u32 || st.exporting || st.capturing_idx >= 0i32 || st.scrub_seek_pending
+        let target_wait: u64 = if st.playing || dragging_any || busy_bg { active_wait }
             else { 250u64 }
         r.set_idle_wait_ms(target_wait)
     }

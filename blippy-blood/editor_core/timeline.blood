@@ -201,22 +201,22 @@ pub fn tl_move_audio_piece(mut tl: TimelineState, id: u64, new_start_ms: u64, ne
         .None => return false
     }
     let tidx = if new_track_idx > 3u32 { 3u32 } else { new_track_idx }
-    let old_s = tl.audio_pieces[idx].start_ms
-    let lid = tl.audio_pieces[idx].link_id
-    if old_s == new_start_ms && tl.audio_pieces[idx].track_idx == tidx { return false }
+    if tl.audio_pieces[idx].start_ms == new_start_ms && tl.audio_pieces[idx].track_idx == tidx { return false }
+    // Audio tracks are independent: moving an audio piece never forces the video clip to move.
     tl.audio_pieces[idx].start_ms = new_start_ms
     tl.audio_pieces[idx].track_idx = tidx
-    if lid != 0u64 && old_s != new_start_ms {
-        let j: u64 = 0u64
-        while j < tl.clips.len() {
-            if tl.clips[j].link_id == lid {
-                let rel = tl.clips[j].start_ms.to_i64() + (new_start_ms.to_i64() - old_s.to_i64())
-                tl.clips[j].start_ms = if rel < 0i64 { 0u64 } else { rel.to_u64() }
-            }
-            j += 1u64
-        }
-        tl_sort_clips_by_start(mut tl)
+    true
+}
+
+pub fn tl_set_audio_speed(mut tl: TimelineState, id: u64, speed_pct: u32) -> bool {
+    let idx = match find_audio_piece_index(tl.audio_pieces, id) {
+        .Some(i) => i
+        .None => return false
     }
+    let sp = if speed_pct < 50u32 { 50u32 } else if speed_pct > 300u32 { 300u32 } else { speed_pct }
+    if tl.audio_pieces[idx].speed_pct == sp { return false }
+    push_undo(mut tl)
+    tl.audio_pieces[idx].speed_pct = sp
     true
 }
 
@@ -463,7 +463,7 @@ pub fn tl_split_at(mut tl: TimelineState, t_ms: u64) -> bool {
     true
 }
 
-pub fn tl_trim_clip(mut tl: TimelineState, id: u64, new_in_ms: u64, new_out_ms: u64) -> bool {
+pub fn tl_trim_clip_no_undo(mut tl: TimelineState, id: u64, new_in_ms: u64, new_out_ms: u64) -> bool {
     let idx = match find_clip_index(tl.clips, id) {
         .Some(i) => i
         .None => return false
@@ -477,7 +477,6 @@ pub fn tl_trim_clip(mut tl: TimelineState, id: u64, new_in_ms: u64, new_out_ms: 
     if c_in == tl.clips[idx].in_ms && c_out == tl.clips[idx].out_ms {
         return false
     }
-    push_undo(mut tl)
     let lid = tl.clips[idx].link_id
     tl.clips[idx].in_ms = c_in
     tl.clips[idx].out_ms = c_out
@@ -493,6 +492,24 @@ pub fn tl_trim_clip(mut tl: TimelineState, id: u64, new_in_ms: u64, new_out_ms: 
     }
     clamp_playhead(mut tl)
     true
+}
+
+pub fn tl_trim_clip(mut tl: TimelineState, id: u64, new_in_ms: u64, new_out_ms: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let src_dur = tl.clips[idx].source_dur_ms
+    let c_in = if new_in_ms > src_dur { src_dur } else { new_in_ms }
+    let c_out = if new_out_ms > src_dur { src_dur } else { new_out_ms }
+    if c_out < c_in + MIN_CLIP_DUR_MS {
+        return false
+    }
+    if c_in == tl.clips[idx].in_ms && c_out == tl.clips[idx].out_ms {
+        return false
+    }
+    push_undo(mut tl)
+    tl_trim_clip_no_undo(mut tl, id, c_in, c_out)
 }
 
 pub fn tl_delete_clip_ex(mut tl: TimelineState, id: u64, magnet: bool) -> bool {

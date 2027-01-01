@@ -5,6 +5,7 @@ namespace blippy_engine
 
 extern service UiBridge {
     fn user_lang_id() -> i32 = "bb_user_lang_id"
+    fn ui_prepare_env() = "bb_ui_prepare_env"
     fn app_dir(mut dst: [u8], mut out_len: u32) -> i32 = "bb_app_dir"
     fn default_videos_dir(mut dst: [u8], mut out_len: u32) -> i32 = "bb_default_videos_dir"
     fn save_config_async(path: [u8], data: [u8]) -> i32 = "bb_save_config_async"

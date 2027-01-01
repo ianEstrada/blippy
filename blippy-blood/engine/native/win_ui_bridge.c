@@ -1207,6 +1207,24 @@ int32_t bb_save_config_async(const uint8_t *path, size_t path_len, const uint8_t
 
 /* Returns primary monitor refresh rate in Hz (e.g. 60, 120, 144, 240). */
 uint32_t bb_display_refresh_hz(void) {
+    /* Query the active window's monitor (fallback: primary display) so multi-monitor setups match its real Hz. */
+    HWND hw = GetForegroundWindow();
+    if (hw) {
+        HMONITOR hm = MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST);
+        if (hm) {
+            MONITORINFOEXW mi;
+            ZeroMemory(&mi, sizeof(mi));
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(hm, (MONITORINFO *)&mi)) {
+                DEVMODEW dm;
+                ZeroMemory(&dm, sizeof(dm));
+                dm.dmSize = sizeof(dm);
+                if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency >= 30u && dm.dmDisplayFrequency <= 500u) {
+                    return (uint32_t)dm.dmDisplayFrequency;
+                }
+            }
+        }
+    }
     DEVMODEW dm;
     ZeroMemory(&dm, sizeof(dm));
     dm.dmSize = sizeof(dm);
@@ -1304,4 +1322,13 @@ uint32_t bb_key_mods(void) {
     if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) m |= 2u;
     if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) m |= 4u;
     return m;
+}
+
+/* Disable pkg/ui's optional 48 MB ClearType 2048x2048x4 companion atlas unless the user
+   explicitly opted in via BLOOD_UI_CLEARTYPE. Grayscale R8 subpixel atlas remains active. */
+void bb_ui_prepare_env(void) {
+    char buf[16];
+    if (GetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", buf, (DWORD)sizeof(buf)) == 0u) {
+        SetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", "0");
+    }
 }
