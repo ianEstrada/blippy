@@ -716,11 +716,6 @@ static int nvenc_find_or_register(NvencSession *s, void *d3d11_tex,
     return 0;
 }
 
-int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t fps,
-                 uint32_t bitrate_bps, int use_bgra, NvencSession **out) {
-    return nvenc_create_ex(d3d11_device, width, height, fps, bitrate_bps, use_bgra, 0, out);
-}
-
 int nvenc_create_ex(void *d3d11_device, uint32_t width, uint32_t height, uint32_t fps,
                     uint32_t bitrate_bps, int use_bgra, int codec_hevc, NvencSession **out) {
     if (out != NULL) {
@@ -1019,15 +1014,6 @@ int nvenc_get_seq_header(NvencSession *s, uint8_t *buf, uint32_t cap, uint32_t *
     payload.outSPSPPSPayloadSize = out_len;
 
     return (int)s->fn.nvEncGetSequenceParams(s->encoder, &payload);
-}
-
-const char *nvenc_last_error(void *session) {
-    NvencSession *s = (NvencSession *)session;
-    if (s == NULL || s->encoder == NULL || s->fn.nvEncGetLastErrorString == NULL) {
-        return "";
-    }
-    const char *msg = s->fn.nvEncGetLastErrorString(s->encoder);
-    return (msg != NULL) ? msg : "";
 }
 
 void nvenc_destroy(NvencSession *s) {

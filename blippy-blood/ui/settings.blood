@@ -11,7 +11,7 @@ priv const PAGE_PAD_Y: f32 = 18.0
 priv const TWO_COL_GAP: f32 = 24.0
 priv const TWO_COL_BREAK: f32 = 960.0
 priv const SUBPAGE_MAX_W: f32 = 1080.0
-priv const LABEL_W_WIDE: f32 = 186.0
+priv const LABEL_W_WIDE: f32 = 196.0
 priv const LABEL_W_NARROW: f32 = 122.0
 
 priv fn fmt_hotkey(mods: u32, vk: u32, lang_id: i32) -> str needs { SettingsHost } {
@@ -247,7 +247,7 @@ priv fn draw_audio_and_editor(
         )
         if s.cfg.mic_audio {
             v.row("a.mic.row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                v.button_box("a.mic.btn", mic_display(s), .Fill, .Hug, drop_st, SettingsMsg.ToggleMicDropdown)
+                v.button_box("a.mic.btn", "${mic_display(s)}  ▾", .Fill, .Hug, drop_st, SettingsMsg.ToggleMicDropdown)
                 draw_btn_secondary(mut v, "a.mic.ref", tr3(l, "Actualizar", "Refresh", "Atualizar"), false, SettingsMsg.RefreshMics)
             }
             if s.mic_open {
@@ -378,7 +378,7 @@ priv fn draw_settings(s: SettingsState, mut v: ui.View<SettingsMsg>) needs { Set
 
     v.stack("root.stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
-            // ---------- Sidebar (260px, #0D0D0D, exact match to clippy/src/settings/mod.rs) ----------
+            // ---------- Sidebar (296px, #0D0D0D, scaled 1:1 from clippy/src/settings/mod.rs) ----------
             v.col("side", ui.Box { w: .Fixed(SIDEBAR_W), h: .Fill, justify: .SpaceBetween, gap: 14.0, style: side_st }) { mut v =>
                 v.col("side.top", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
                     // Real Blippy emblem (exact blippy-sidebar-logo.png) + large Electrolize wordmark (draggable!)
@@ -481,81 +481,86 @@ priv fn draw_settings(s: SettingsState, mut v: ui.View<SettingsMsg>) needs { Set
                         }
                     }
                 } else if s.page == PAGE_KEYS {
-                    v.col("main.keys", ui.Box { w: .Fixed(sub_w), gap: 14.0 }) { mut v =>
+                    v.col("main.keys.wrap", ui.Box { w: .Fill, gap: 14.0, align: .Start }) { mut v =>
                         draw_title_bar(mut v, tr3(l, "Atajos", "Shortcuts", "Atalhos"), tr3(l, "Teclas globales activas incluso dentro de un juego.", "Global keys active even inside a game.", "Teclas globais ativas mesmo dentro de um jogo."))
-                        draw_card(mut v, "card.keys") { mut v =>
-                            let actions: [u32; 4] = [ACTION_SAVE_CLIP, ACTION_TOGGLE_REC, ACTION_OPEN_EDITOR, ACTION_OPEN_FOLDER]
-                            let k: u64 = 0u64
-                            while k < 4u64 {
-                                let act = actions[k]
-                                let optional = act != ACTION_SAVE_CLIP
-                                if k > 0u64 { draw_divider(mut v, "k.div.${k}") }
-                                let (vk, mods) = hotkey_pair(s.cfg, act)
-                                let cap = s.capturing == act
-                                draw_row(mut v, "k.r.${k}", action_label(l, act), 190.0) { mut v =>
-                                    let btxt = if cap {
-                                        tr3(l, "Apretá una tecla…", "Press a key…", "Aperte uma tecla…")
-                                    } else {
-                                        fmt_hotkey(mods, vk, l)
+                        v.col("main.keys", ui.Box { w: .Fixed(sub_w), gap: 14.0 }) { mut v =>
+                            draw_card(mut v, "card.keys") { mut v =>
+                                let actions: [u32; 4] = [ACTION_SAVE_CLIP, ACTION_TOGGLE_REC, ACTION_OPEN_EDITOR, ACTION_OPEN_FOLDER]
+                                let k: u64 = 0u64
+                                while k < 4u64 {
+                                    let act = actions[k]
+                                    let optional = act != ACTION_SAVE_CLIP
+                                    if k > 0u64 { draw_divider(mut v, "k.div.${k}") }
+                                    let (vk, mods) = hotkey_pair(s.cfg, act)
+                                    let cap = s.capturing == act
+                                    draw_row(mut v, "k.r.${k}", action_label(l, act), 190.0) { mut v =>
+                                        let btxt = if cap {
+                                            tr3(l, "Apretá una tecla…", "Press a key…", "Aperte uma tecla…")
+                                        } else {
+                                            fmt_hotkey(mods, vk, l)
+                                        }
+                                        if cap {
+                                            draw_btn_primary(mut v, "k.b.${k}", btxt, true, SettingsMsg.StartCapture(act))
+                                        } else {
+                                            draw_btn_secondary(mut v, "k.b.${k}", btxt, true, SettingsMsg.StartCapture(act))
+                                        }
+                                        if optional && vk != 0u32 && !cap {
+                                            draw_btn_ghost(mut v, "k.cl.${k}", tr3(l, "Quitar", "Remove", "Remover"), SettingsMsg.ClearHotkey(act))
+                                        }
                                     }
-                                    if cap {
-                                        draw_btn_primary(mut v, "k.b.${k}", btxt, true, SettingsMsg.StartCapture(act))
-                                    } else {
-                                        draw_btn_secondary(mut v, "k.b.${k}", btxt, true, SettingsMsg.StartCapture(act))
-                                    }
-                                    if optional && vk != 0u32 && !cap {
-                                        draw_btn_ghost(mut v, "k.cl.${k}", tr3(l, "Quitar", "Remove", "Remover"), SettingsMsg.ClearHotkey(act))
-                                    }
+                                    k += 1u64
                                 }
-                                k += 1u64
+                                let note = if s.capturing != ACTION_NONE {
+                                    tr3(l, "Esc cancela. Podés combinarla con Ctrl, Shift o Alt.", "Esc cancels. You can combine it with Ctrl, Shift or Alt.", "Esc cancela. Você pode combiná-la com Ctrl, Shift ou Alt.")
+                                } else if !s.global_note.is_empty() {
+                                    s.global_note.clone()
+                                } else {
+                                    tr3(l, "Los atajos del editor se cambian desde F1 o el ícono de tuerca dentro del editor.", "Editor shortcuts are changed via F1 or the gear icon inside the editor.", "Os atalhos do editor são alterados em F1 ou na engrenagem dentro do editor.")
+                                }
+                                draw_hint(mut v, "k.note", note)
                             }
-                            let note = if s.capturing != ACTION_NONE {
-                                tr3(l, "Esc cancela. Podés combinarla con Ctrl, Shift o Alt.", "Esc cancels. You can combine it with Ctrl, Shift or Alt.", "Esc cancela. Você pode combiná-la com Ctrl, Shift ou Alt.")
-                            } else if !s.global_note.is_empty() {
-                                s.global_note.clone()
-                            } else {
-                                tr3(l, "Los atajos del editor se cambian desde el propio editor.", "Editor shortcuts are changed inside the editor.", "Os atalhos do editor são alterados no próprio editor.")
-                            }
-                            draw_hint(mut v, "k.note", note)
                         }
                     }
                 } else {
-                    v.col("main.gen", ui.Box { w: .Fixed(sub_w), gap: 14.0 }) { mut v =>
+                    v.col("main.gen.wrap", ui.Box { w: .Fill, gap: 14.0, align: .Start }) { mut v =>
                         draw_title_bar(mut v, tr3(l, "General", "General", "Geral"), tr3(l, "Idioma, inicio con Windows y actualizaciones.", "Language, startup and updates.", "Idioma, inicialização e atualizações."))
-                        draw_section(mut v, "sec.pref", tr3(l, "PREFERENCIAS", "PREFERENCES", "PREFERÊNCIAS")) { mut v =>
-                            let g_seg_w = if sub_w - 52.0 - LABEL_W_WIDE - 12.0 > 240.0 { sub_w - 52.0 - LABEL_W_WIDE - 12.0 } else { 240.0 }
-                            draw_row(mut v, "g.lang", tr3(l, "Idioma", "Language", "Idioma"), LABEL_W_WIDE) { mut v =>
-                                draw_seg_anim(mut v, "g.lang.s", [tr3(l, "Automático", "Auto", "Auto"), "Español", "English", "Português"], lang_choice(s.cfg.language), g_seg_w, |i| SettingsMsg.PickLang(i))
-                            }
-                            draw_divider(mut v, "g.d1")
-                            draw_row(mut v, "g.snd", tr3(l, "Sonido al guardar", "Sound on save", "Som ao salvar"), LABEL_W_WIDE) { mut v =>
-                                v.row("g.snd.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-                                    draw_btn_secondary(mut v, "g.snd.t", tr3(l, "Probar sonido", "Test sound", "Testar som"), false, SettingsMsg.TestSound)
-                                    draw_toggle(mut v, "g.snd.tg", s.cfg.sound_on_save, SettingsMsg.ToggleSoundOnSave)
+                        v.col("main.gen", ui.Box { w: .Fixed(sub_w), gap: 14.0 }) { mut v =>
+                            draw_section(mut v, "sec.pref", tr3(l, "PREFERENCIAS", "PREFERENCES", "PREFERÊNCIAS")) { mut v =>
+                                let g_seg_w = if sub_w - 52.0 - LABEL_W_WIDE - 12.0 > 240.0 { sub_w - 52.0 - LABEL_W_WIDE - 12.0 } else { 240.0 }
+                                draw_row(mut v, "g.lang", tr3(l, "Idioma", "Language", "Idioma"), LABEL_W_WIDE) { mut v =>
+                                    draw_seg_anim(mut v, "g.lang.s", [tr3(l, "Automático", "Auto", "Auto"), "Español", "English", "Português"], lang_choice(s.cfg.language), g_seg_w, |i| SettingsMsg.PickLang(i))
+                                }
+                                draw_hint(mut v, "g.lang.h", tr3(l, "Automático usa el idioma de Windows.", "Auto follows your Windows display language.", "Automático usa o idioma do Windows."))
+                                draw_divider(mut v, "g.d1")
+                                draw_row(mut v, "g.snd", tr3(l, "Sonido al guardar", "Sound on save", "Som ao salvar"), LABEL_W_WIDE) { mut v =>
+                                    v.row("g.snd.r", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 10.0 }) { mut v =>
+                                        draw_btn_secondary(mut v, "g.snd.t", tr3(l, "Probar sonido", "Test sound", "Testar som"), false, SettingsMsg.TestSound)
+                                        draw_toggle(mut v, "g.snd.tg", s.cfg.sound_on_save, SettingsMsg.ToggleSoundOnSave)
+                                    }
+                                }
+                                draw_divider(mut v, "g.d2")
+                                draw_row(mut v, "g.auto", tr3(l, "Iniciar con Windows", "Start with Windows", "Iniciar com o Windows"), LABEL_W_WIDE) { mut v =>
+                                    v.row("g.auto.r", ui.Box { w: .Fill, align: .Center, justify: .End }) { mut v =>
+                                        draw_toggle(mut v, "g.auto.tg", s.autostart, SettingsMsg.ToggleAutostart)
+                                    }
                                 }
                             }
-                            draw_divider(mut v, "g.d2")
-                            draw_row(mut v, "g.auto", tr3(l, "Iniciar con Windows", "Start with Windows", "Iniciar com o Windows"), LABEL_W_WIDE) { mut v =>
-                                v.row("g.auto.r", ui.Box { w: .Fill, align: .Center, justify: .End }) { mut v =>
-                                    draw_toggle(mut v, "g.auto.tg", s.autostart, SettingsMsg.ToggleAutostart)
+                            draw_section(mut v, "sec.about", tr3(l, "ACERCA DE", "ABOUT", "SOBRE")) { mut v =>
+                                draw_row(mut v, "ab.v", tr3(l, "Versión", "Version", "Versão"), LABEL_W_WIDE) { mut v =>
+                                    v.row("ab.v.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                        v.text("ab.v.t", "Blippy 1.2.0", val_num)
+                                        draw_btn_secondary(mut v, "ab.v.chk", tr3(l, "Buscar actualizaciones", "Check for updates", "Buscar atualizações"), false, SettingsMsg.CheckUpdates)
+                                    }
                                 }
-                            }
-                        }
-                        draw_section(mut v, "sec.about", tr3(l, "ACERCA DE", "ABOUT", "SOBRE")) { mut v =>
-                            draw_row(mut v, "ab.v", tr3(l, "Versión", "Version", "Versão"), LABEL_W_WIDE) { mut v =>
-                                v.row("ab.v.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-                                    v.text("ab.v.t", "Blippy 1.2.0", val_num)
-                                    draw_btn_secondary(mut v, "ab.v.chk", tr3(l, "Buscar actualizaciones", "Check for updates", "Buscar atualizações"), false, SettingsMsg.CheckUpdates)
+                                if !s.check_note.is_empty() {
+                                    draw_hint(mut v, "ab.v.n", s.check_note)
                                 }
-                            }
-                            if !s.check_note.is_empty() {
-                                draw_hint(mut v, "ab.v.n", s.check_note)
-                            }
-                            draw_divider(mut v, "ab.d")
-                            draw_row(mut v, "ab.dir", tr3(l, "Datos y registro", "Data and log", "Dados e registro"), LABEL_W_WIDE) { mut v =>
-                                v.row("ab.dir.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-                                    v.text("ab.dir.p", s.app_dir, muted_txt)
-                                    draw_btn_secondary(mut v, "ab.dir.b", tr3(l, "Abrir carpeta", "Open folder", "Abrir pasta"), false, SettingsMsg.OpenAppDir)
+                                draw_divider(mut v, "ab.d")
+                                draw_row(mut v, "ab.dir", tr3(l, "Datos y registro", "Data and log", "Dados e registro"), LABEL_W_WIDE) { mut v =>
+                                    v.row("ab.dir.r", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                                        v.text("ab.dir.p", s.app_dir, muted_txt)
+                                        draw_btn_secondary(mut v, "ab.dir.b", tr3(l, "Abrir carpeta", "Open folder", "Abrir pasta"), false, SettingsMsg.OpenAppDir)
+                                    }
                                 }
                             }
                         }
@@ -581,7 +586,7 @@ priv fn draw_settings(s: SettingsState, mut v: ui.View<SettingsMsg>) needs { Set
                     draw_hint(mut v, "quit.s", tr3(l, "Deja de grabar y cierra la bandeja.", "Stops recording and closes the tray icon.", "Para de gravar e fecha o ícone da bandeja."))
                     v.row("quit.btns", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
                         draw_btn_secondary(mut v, "quit.no", tr3(l, "Cancelar", "Cancel", "Cancelar"), false, SettingsMsg.CancelQuit)
-                        draw_btn_danger(mut v, "quit.yes", tr3(l, "Salir de Blippy", "Quit Blippy", "Sair do Blippy"), SettingsMsg.ConfirmQuit)
+                        draw_btn_danger_hug(mut v, "quit.yes", tr3(l, "Salir de Blippy", "Quit Blippy", "Sair do Blippy"), SettingsMsg.ConfirmQuit)
                     }
                 }
             }

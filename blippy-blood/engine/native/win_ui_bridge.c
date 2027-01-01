@@ -122,26 +122,6 @@ int32_t bb_default_videos_dir(uint8_t *dst, size_t cap, uint32_t *out_len) {
     return wide_to_utf8_buf(full, dst, cap, out_len);
 }
 
-int32_t bb_file_mtime_unix(const uint8_t *path, size_t len, int64_t *out_sec, uint32_t *out_nsec) {
-    if (out_sec) *out_sec = 0;
-    if (out_nsec) *out_nsec = 0;
-    wchar_t *wp = NULL;
-    if (utf8_to_wide_alloc(path, len, &wp) <= 0) return -1;
-    WIN32_FILE_ATTRIBUTE_DATA fad;
-    BOOL ok = GetFileAttributesExW(wp, GetFileExInfoStandard, &fad);
-    free(wp);
-    if (!ok) return -1;
-    ULARGE_INTEGER u;
-    u.LowPart = fad.ftLastWriteTime.dwLowDateTime;
-    u.HighPart = fad.ftLastWriteTime.dwHighDateTime;
-    const uint64_t kEpoch = 116444736000000000ULL;
-    if (u.QuadPart < kEpoch) return -1;
-    uint64_t diff = u.QuadPart - kEpoch;
-    if (out_sec) *out_sec = (int64_t)(diff / 10000000ULL);
-    if (out_nsec) *out_nsec = (uint32_t)((diff % 10000000ULL) * 100ULL);
-    return 0;
-}
-
 static void ensure_parent_dir_w(const wchar_t *path) {
     size_t len = wcslen(path);
     wchar_t *tmp = (wchar_t *)malloc((len + 1u) * sizeof(wchar_t));
@@ -156,101 +136,6 @@ static void ensure_parent_dir_w(const wchar_t *path) {
 }
 
 static volatile LONG g_bb_tmp_seq = 0;
-
-int32_t bb_atomic_write_file(const uint8_t *path, size_t path_len, const uint8_t *data, size_t data_len) {
-    if (data_len > 0 && !data) return -1;
-    wchar_t *wp = NULL;
-    if (utf8_to_wide_alloc(path, path_len, &wp) <= 0) return -1;
-    size_t wlen = wcslen(wp);
-    wchar_t suffix[40];
-    LONG seq = InterlockedIncrement(&g_bb_tmp_seq);
-    int slen = swprintf(suffix, 40, L".%lu.%ld.tmp", (unsigned long)GetCurrentProcessId(), (long)seq);
-    if (slen <= 0) { free(wp); return -1; }
-    wchar_t *tmp = (wchar_t *)malloc((wlen + (size_t)slen + 1u) * sizeof(wchar_t));
-    if (!tmp) { free(wp); return -1; }
-    memcpy(tmp, wp, wlen * sizeof(wchar_t));
-    memcpy(tmp + wlen, suffix, ((size_t)slen + 1u) * sizeof(wchar_t));
-
-    ensure_parent_dir_w(wp);
-
-    HANDLE hf = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hf == INVALID_HANDLE_VALUE) {
-        free(tmp);
-        free(wp);
-        return -2;
-    }
-    size_t off = 0;
-    int32_t rc = 0;
-    while (off < data_len) {
-        size_t chunk = data_len - off;
-        if (chunk > (1u << 24)) chunk = (1u << 24);
-        DWORD wr = 0;
-        if (!WriteFile(hf, data + off, (DWORD)chunk, &wr, NULL) || wr != (DWORD)chunk) {
-            rc = -3;
-            break;
-        }
-        off += chunk;
-    }
-    if (rc == 0 && !FlushFileBuffers(hf)) rc = -3;
-    if (!CloseHandle(hf) && rc == 0) rc = -3;
-    if (rc != 0) {
-        DeleteFileW(tmp);
-        free(tmp);
-        free(wp);
-        return rc;
-    }
-    BOOL moved = MoveFileExW(tmp, wp, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    if (!moved) DeleteFileW(tmp);
-    free(tmp);
-    free(wp);
-    return moved ? 0 : -4;
-}
-
-int32_t bb_log_append(const uint8_t *msg, size_t len) {
-    if (!msg || len == 0 || len > (size_t)UINT32_MAX) return 0;
-    uint8_t dir_utf8[MAX_PATH * 4];
-    uint32_t dlen = 0;
-    if (bb_app_dir(dir_utf8, sizeof(dir_utf8), &dlen) != 0 || dlen == 0) return -1;
-    wchar_t *wdir = NULL;
-    if (utf8_to_wide_alloc(dir_utf8, dlen, &wdir) <= 0) return -1;
-    SHCreateDirectoryExW(NULL, wdir, NULL);
-
-    size_t wlen = wcslen(wdir);
-    wchar_t *logp = (wchar_t *)malloc((wlen + 16u) * sizeof(wchar_t));
-    if (!logp) { free(wdir); return -1; }
-    memcpy(logp, wdir, wlen * sizeof(wchar_t));
-    lstrcpyW(logp + wlen, L"\\blippy.log");
-    free(wdir);
-
-    HANDLE hf = CreateFileW(logp, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    free(logp);
-    if (hf == INVALID_HANDLE_VALUE) return -2;
-
-    LARGE_INTEGER fsz;
-    if (GetFileSizeEx(hf, &fsz) && fsz.QuadPart > BB_LOG_MAX) {
-        LARGE_INTEGER zero;
-        zero.QuadPart = 0;
-        if (SetFilePointerEx(hf, zero, NULL, FILE_BEGIN)) {
-            (void)SetEndOfFile(hf);
-        }
-    } else {
-        LARGE_INTEGER zero;
-        zero.QuadPart = 0;
-        (void)SetFilePointerEx(hf, zero, NULL, FILE_END);
-    }
-
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    char hdr[32];
-    int hlen = snprintf(hdr, sizeof(hdr), "[%04u-%02u-%02u %02u:%02u:%02u] ",
-                        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    DWORD wr = 0;
-    if (hlen > 0) (void)WriteFile(hf, hdr, (DWORD)hlen, &wr, NULL);
-    (void)WriteFile(hf, msg, (DWORD)len, &wr, NULL);
-    (void)WriteFile(hf, "\r\n", 2, &wr, NULL);
-    CloseHandle(hf);
-    return 0;
-}
 
 int32_t bb_autostart_enabled(void) {
     wchar_t val[1024];
@@ -276,11 +161,6 @@ int32_t bb_autostart_set(int32_t on) {
     return (r == ERROR_SUCCESS) ? 0 : -1;
 }
 
-int32_t bb_key_down(uint32_t vk) {
-    if (vk == 0 || vk > 255u) return 0;
-    return (GetAsyncKeyState((int)vk) < 0) ? 1 : 0;
-}
-
 int32_t bb_vk_name(uint32_t vk, uint8_t *dst, size_t cap, uint32_t *out_len) {
     if (out_len) *out_len = 0;
     UINT sc = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
@@ -303,14 +183,6 @@ int32_t bb_tray_running(void) {
     if (!h) return 0;
     CloseHandle(h);
     return 1;
-}
-
-uint32_t bb_tray_pid(void) {
-    HWND hw = FindWindowW(BB_HOST_CLASS, NULL);
-    if (!hw) return 0u;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hw, &pid);
-    return (uint32_t)pid;
 }
 
 int32_t bb_post_tray(uint32_t msg, uint64_t wparam) {
@@ -692,6 +564,52 @@ void bb_release_settings_mutex(void) {
 }
 
 static WNDPROC g_orig_wndproc = NULL;
+static CRITICAL_SECTION g_ed_input_cs;
+static volatile LONG g_ed_input_init = 0;
+static volatile LONG g_ed_wheel_enabled = 0;
+static float g_ed_tl_top_y = 640.0f;
+static float g_ed_wheel_dy = 0.0f;
+static float g_ed_wheel_dx = 0.0f;
+static int32_t g_ed_wheel_ctrl = 0;
+static int32_t g_ed_wheel_shift = 0;
+static float g_ed_wheel_x = 0.0f;
+static float g_ed_wheel_y = 0.0f;
+static volatile LONG g_ed_wheel_dirty = 0;
+static volatile LONG g_ed_ctrl_zoom_mask = 0;
+
+static void ed_input_ensure_cs(void) {
+    if (InterlockedCompareExchange(&g_ed_input_init, 1, 0) == 0) {
+        InitializeCriticalSection(&g_ed_input_cs);
+        InterlockedExchange(&g_ed_input_init, 2);
+    }
+    while (InterlockedCompareExchange(&g_ed_input_init, 2, 2) != 2) Sleep(0);
+}
+
+void bb_ed_set_wheel_zone(float tl_top_y, int32_t enabled) {
+    ed_input_ensure_cs();
+    g_ed_tl_top_y = tl_top_y;
+    InterlockedExchange(&g_ed_wheel_enabled, enabled ? 1 : 0);
+}
+
+int32_t bb_ed_poll_wheel(float *out_dy, float *out_dx, int32_t *out_ctrl, int32_t *out_shift, float *out_x, float *out_y) {
+    if (InterlockedCompareExchange(&g_ed_input_init, 2, 2) != 2) return 0;
+    if (InterlockedExchange(&g_ed_wheel_dirty, 0) == 0) return 0;
+    EnterCriticalSection(&g_ed_input_cs);
+    if (out_dy) *out_dy = g_ed_wheel_dy;
+    if (out_dx) *out_dx = g_ed_wheel_dx;
+    if (out_ctrl) *out_ctrl = g_ed_wheel_ctrl;
+    if (out_shift) *out_shift = g_ed_wheel_shift;
+    if (out_x) *out_x = g_ed_wheel_x;
+    if (out_y) *out_y = g_ed_wheel_y;
+    g_ed_wheel_dy = 0.0f;
+    g_ed_wheel_dx = 0.0f;
+    LeaveCriticalSection(&g_ed_input_cs);
+    return 1;
+}
+
+int32_t bb_ed_poll_ctrl_zoom(void) {
+    return (int32_t)InterlockedExchange(&g_ed_ctrl_zoom_mask, 0);
+}
 static HWND g_blippy_hwnd = NULL;
 
 static BOOL CALLBACK bb_find_own_hwnd_cb(HWND hwnd, LPARAM lp) {
@@ -773,6 +691,47 @@ static LRESULT CALLBACK bb_frameless_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPA
         LONG next = InterlockedCompareExchange(&g_bb_fs_active, 0, 0) ? 0 : 1;
         InterlockedExchange(&g_bb_fs_active, next);
         /* Let shell_win.c handle the actual toggle cleanly. */
+    }
+    if (msg == WM_KEYDOWN && InterlockedCompareExchange(&g_ed_wheel_enabled, 0, 0) != 0) {
+        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+            if (wp == VK_ADD || wp == VK_OEM_PLUS) {
+                InterlockedOr(&g_ed_ctrl_zoom_mask, 1);
+                return 0;
+            }
+            if (wp == VK_SUBTRACT || wp == VK_OEM_MINUS) {
+                InterlockedOr(&g_ed_ctrl_zoom_mask, 2);
+                return 0;
+            }
+            if (wp == '0' && (lp & (1LL << 30)) == 0) {
+                InterlockedOr(&g_ed_ctrl_zoom_mask, 4);
+                return 0;
+            }
+        }
+    }
+    if ((msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) && InterlockedCompareExchange(&g_ed_wheel_enabled, 0, 0) != 0) {
+        POINT pt = { (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
+        ScreenToClient(hwnd, &pt);
+        UINT dpi = GetDpiForWindow(hwnd);
+        float sc = dpi ? ((float)dpi / 96.0f) : 1.0f;
+        if (sc <= 0.1f) sc = 1.0f;
+        float lx = (float)pt.x / sc;
+        float ly = (float)pt.y / sc;
+        if (ly >= g_ed_tl_top_y) {
+            ed_input_ensure_cs();
+            float delta = (float)(short)HIWORD(wp) / 120.0f;
+            int32_t ctrl = (LOWORD(wp) & MK_CONTROL) ? 1 : 0;
+            int32_t shift = (LOWORD(wp) & MK_SHIFT) ? 1 : 0;
+            EnterCriticalSection(&g_ed_input_cs);
+            if (msg == WM_MOUSEWHEEL) g_ed_wheel_dy += delta;
+            else g_ed_wheel_dx += delta;
+            g_ed_wheel_ctrl = ctrl;
+            g_ed_wheel_shift = shift;
+            g_ed_wheel_x = lx;
+            g_ed_wheel_y = ly;
+            InterlockedExchange(&g_ed_wheel_dirty, 1);
+            LeaveCriticalSection(&g_ed_input_cs);
+            return 0;
+        }
     }
     if (msg == WM_NCCALCSIZE && wp != 0) {
         NCCALCSIZE_PARAMS *nc = (NCCALCSIZE_PARAMS *)lp;
@@ -868,11 +827,6 @@ void bb_win_minimize(uint64_t hwnd_u64) {
 void bb_win_toggle_maximize(uint64_t hwnd_u64) {
     HWND hwnd = bb_resolve_hwnd(hwnd_u64);
     if (hwnd) ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
-}
-
-int32_t bb_win_is_maximized(uint64_t hwnd_u64) {
-    HWND hwnd = bb_resolve_hwnd(hwnd_u64);
-    return (hwnd && IsZoomed(hwnd)) ? 1 : 0;
 }
 
 void bb_win_close(uint64_t hwnd_u64) {
@@ -1286,4 +1240,68 @@ void bb_win_set_fullscreen(uint64_t hwnd_in, int32_t on) {
         InterlockedExchange(&g_bb_fs_active, want);
         (void)blood_ui_toggle_fullscreen(hwnd_in);
     }
+}
+
+int32_t bb_file_exists_utf8(const uint8_t *path, size_t path_len) {
+    if (!path || path_len == 0) return 0;
+    wchar_t *wp = NULL;
+    if (utf8_to_wide_alloc(path, path_len, &wp) <= 0 || !wp) return 0;
+    DWORD attr = GetFileAttributesW(wp);
+    free(wp);
+    return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0u) ? 1 : 0;
+}
+
+int32_t bb_read_file_utf8(const uint8_t *path, size_t path_len, uint8_t *dst, size_t cap, uint32_t *out_len) {
+    if (out_len) *out_len = 0u;
+    if (!path || path_len == 0 || !dst || cap == 0) return -1;
+    wchar_t *wp = NULL;
+    if (utf8_to_wide_alloc(path, path_len, &wp) <= 0 || !wp) return -1;
+    HANDLE h = CreateFileW(wp, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(wp);
+    if (h == INVALID_HANDLE_VALUE) return -2;
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart < 0 || (uint64_t)sz.QuadPart > cap) {
+        CloseHandle(h);
+        return -3;
+    }
+    DWORD want = (DWORD)sz.QuadPart;
+    DWORD got = 0;
+    BOOL ok = (want == 0) ? TRUE : ReadFile(h, dst, want, &got, NULL);
+    CloseHandle(h);
+    if (!ok) return -4;
+    if (out_len) *out_len = (uint32_t)got;
+    return 0;
+}
+
+int32_t bb_write_file_atomic(const uint8_t *path, size_t path_len, const uint8_t *data, size_t data_len) {
+    if (!path || path_len == 0 || !data) return -1;
+    wchar_t *wp = NULL;
+    if (utf8_to_wide_alloc(path, path_len, &wp) <= 0 || !wp) return -1;
+    wchar_t dir[MAX_PATH], tmp[MAX_PATH];
+    wcsncpy(dir, wp, MAX_PATH - 1); dir[MAX_PATH - 1] = 0;
+    wchar_t *sl = wcsrchr(dir, L'\\');
+    if (sl) { *sl = 0; CreateDirectoryW(dir, NULL); }
+    swprintf(tmp, MAX_PATH, L"%ls.tmp", wp);
+    HANDLE h = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) { free(wp); return -2; }
+    DWORD wr = 0;
+    BOOL ok = (data_len == 0) ? TRUE : WriteFile(h, data, (DWORD)data_len, &wr, NULL);
+    if (ok) (void)FlushFileBuffers(h);
+    CloseHandle(h);
+    int32_t rc = -3;
+    if (ok && wr == (DWORD)data_len && MoveFileExW(tmp, wp, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        rc = 0;
+    } else {
+        DeleteFileW(tmp);
+    }
+    free(wp);
+    return rc;
+}
+
+uint32_t bb_key_mods(void) {
+    uint32_t m = 0u;
+    if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0) m |= 1u;
+    if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) m |= 2u;
+    if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) m |= 4u;
+    return m;
 }

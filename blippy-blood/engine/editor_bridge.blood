@@ -246,6 +246,22 @@ priv layer LiveEditorHost: blippy_ui_native.EditorHost needs { EditorMedia, UiBr
         UiBridge.cursor_client_pt(host, mut x, mut y)
         (x, y)
     }
+    fn set_wheel_zone(tl_top_y: f32, enabled: bool) {
+        UiBridge.ed_set_wheel_zone(tl_top_y, if enabled { 1i32 } else { 0i32 })
+    }
+    fn poll_wheel() -> (bool, f32, f32, bool, bool, f32, f32) {
+        let dy: f32 = 0.0
+        let dx: f32 = 0.0
+        let ctrl: i32 = 0i32
+        let shift: i32 = 0i32
+        let x: f32 = 0.0
+        let y: f32 = 0.0
+        let ok = UiBridge.ed_poll_wheel(mut dy, mut dx, mut ctrl, mut shift, mut x, mut y) != 0i32
+        (ok, dy, dx, ctrl != 0i32, shift != 0i32, x, y)
+    }
+    fn poll_ctrl_zoom() -> i32 {
+        UiBridge.ed_poll_ctrl_zoom()
+    }
     fn gpu_init(host: u64, x: i32, y: i32, w: i32, h: i32) -> bool {
         EditorMedia.gpu_init(host, x, y, w, h) != 0i32
     }
@@ -274,6 +290,28 @@ priv layer LiveEditorHost: blippy_ui_native.EditorHost needs { EditorMedia, UiBr
     }
     fn gpu_first_presented() -> bool { EditorMedia.gpu_first_presented() != 0i32 }
     fn gpu_close() { EditorMedia.gpu_close() }
+    fn file_exists(path: str) -> bool {
+        if path.is_empty() { return false }
+        UiBridge.file_exists_utf8(std.bytes.of_str(path)) != 0i32
+    }
+    fn read_session() -> str {
+        let dir_b: Vec<u8> = Vec.filled(2048u64, 0u8)
+        let dn: u32 = 0u32
+        if UiBridge.app_dir(mut dir_b, mut dn) != 0i32 || dn == 0u32 || dn.to_u64() > dir_b.len() { return "" }
+        let sp = "${std.text.from_utf8_lossy(dir_b[0u64..dn.to_u64()])}\\session.json"
+        let buf: Vec<u8> = Vec.filled(262144u64, 0u8)
+        let n: u32 = 0u32
+        if UiBridge.read_file_utf8(std.bytes.of_str(sp), mut buf, mut n) != 0i32 || n == 0u32 || n.to_u64() > buf.len() { return "" }
+        std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    }
+    fn write_session(text: str, _sync: bool) -> bool {
+        let dir_b: Vec<u8> = Vec.filled(2048u64, 0u8)
+        let dn: u32 = 0u32
+        if UiBridge.app_dir(mut dir_b, mut dn) != 0i32 || dn == 0u32 || dn.to_u64() > dir_b.len() { return false }
+        let sp = "${std.text.from_utf8_lossy(dir_b[0u64..dn.to_u64()])}\\session.json"
+        UiBridge.write_file_atomic(std.bytes.of_str(sp), std.bytes.of_str(text)) == 0i32
+    }
+    fn key_mods() -> u32 { UiBridge.key_mods() }
     fn open_folder(path: str) {
         if !path.is_empty() { UiBridge.open_folder_utf8(std.bytes.of_str(path)) }
     }

@@ -10,48 +10,112 @@ pub const MAX_ZOOM_PX_PER_SEC: f32 = 400.0
 
 pub struct TimelineState {
     pub clips: Vec<EditClip>
+    pub audio_pieces: Vec<AudioPiece>
     pub next_id: u64
+    pub next_link_id: u64
     pub selected_id: u64
+    pub selected_audio_id: u64
     pub playhead_ms: u64
     pub zoom_px_per_sec: f32
     pub scroll_ms: u64
     pub undo_stack: Vec<Vec<EditClip>>
     pub redo_stack: Vec<Vec<EditClip>>
+    pub audio_undo_stack: Vec<Vec<AudioPiece>>
+    pub audio_redo_stack: Vec<Vec<AudioPiece>>
+    pub markers_undo_stack: Vec<Vec<u64>>
+    pub markers_redo_stack: Vec<Vec<u64>>
     pub markers: Vec<u64>
     pub track_v_visible: bool = true
     pub track_a_visible: bool = true
 }
 
+priv fn clone_u64s(src: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    let i: u64 = 0u64
+    while i < src.len() { out.push(src[i]); i += 1u64 }
+    out
+}
+
 pub fn new_timeline() -> TimelineState {
     TimelineState {
         clips: Vec.new()
+        audio_pieces: Vec.new()
         next_id: 1u64
+        next_link_id: 1u64
         selected_id: 0u64
+        selected_audio_id: 0u64
         playhead_ms: 0u64
         zoom_px_per_sec: 48.0
         scroll_ms: 0u64
         undo_stack: Vec.new()
         redo_stack: Vec.new()
+        audio_undo_stack: Vec.new()
+        audio_redo_stack: Vec.new()
+        markers_undo_stack: Vec.new()
+        markers_redo_stack: Vec.new()
         markers: Vec.new()
         track_v_visible: true
         track_a_visible: true
     }
 }
 
+pub fn tl_repack_starts(mut tl: TimelineState) {
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < tl.clips.len() {
+        let old_s = tl.clips[i].start_ms
+        tl.clips[i].start_ms = acc
+        let lid = tl.clips[i].link_id
+        if lid != 0u64 && old_s != acc {
+            let j: u64 = 0u64
+            while j < tl.audio_pieces.len() {
+                if tl.audio_pieces[j].link_id == lid {
+                    tl.audio_pieces[j].start_ms = acc
+                }
+                j += 1u64
+            }
+        }
+        acc += clip_trim_dur_ms(tl.clips[i])
+        i += 1u64
+    }
+}
+
+pub fn tl_sort_clips_by_start(mut tl: TimelineState) {
+    let n = tl.clips.len()
+    let i: u64 = 1u64
+    while i < n {
+        let cur_s = tl.clips[i].start_ms
+        let j = i
+        while j > 0u64 && tl.clips[j - 1u64].start_ms > cur_s {
+            let tmp = clone_clip(tl.clips[j - 1u64])
+            tl.clips[j - 1u64] = clone_clip(tl.clips[j])
+            tl.clips[j] = move tmp
+            j -= 1u64
+        }
+        i += 1u64
+    }
+}
+
 priv fn push_undo(mut tl: TimelineState) {
     tl.undo_stack.push(clone_clips(tl.clips))
+    tl.audio_undo_stack.push(clone_audio_pieces(tl.audio_pieces))
+    tl.markers_undo_stack.push(clone_u64s(tl.markers))
     if tl.undo_stack.len() > MAX_UNDO_STEPS {
         try {
             let _ = tl.undo_stack.remove(0u64)?
+            let _ = tl.audio_undo_stack.remove(0u64)?
+            let _ = tl.markers_undo_stack.remove(0u64)?
         } catch {
             std.NotFound { .. } => {}
         }
     }
     tl.redo_stack.clear()
+    tl.audio_redo_stack.clear()
+    tl.markers_redo_stack.clear()
 }
 
 pub fn clamp_playhead(mut tl: TimelineState) {
-    let tot = timeline_total_ms(tl.clips)
+    let tot = timeline_end_ms(tl.clips, tl.audio_pieces)
     if tl.playhead_ms > tot { tl.playhead_ms = tot }
 }
 
@@ -62,9 +126,292 @@ pub fn tl_append_clip(
     push_undo(mut tl)
     let id = tl.next_id
     tl.next_id += 1u64
-    tl.clips.push(make_clip(id, path, title, dur_ms, w, h, fps, codec_hevc))
+    let start = timeline_total_ms(tl.clips)
+    let c = make_clip(id, path, title, dur_ms, w, h, fps, codec_hevc)
+    c.start_ms = start
+    tl.clips.push(move c)
     tl.selected_id = id
     id
+}
+
+pub fn tl_append_clip_with_audio(
+    mut tl: TimelineState, path: str, title: str, dur_ms: u64,
+    w: u32, h: u32, fps: u32, codec_hevc: bool, start_ms: u64, audio_track_idx: u32
+) -> u64 {
+    push_undo(mut tl)
+    let vid = tl.next_id; tl.next_id += 1u64
+    let aid = tl.next_id; tl.next_id += 1u64
+    let lid = tl.next_link_id; tl.next_link_id += 1u64
+    let c = make_clip(vid, path.clone(), title.clone(), dur_ms, w, h, fps, codec_hevc)
+    c.start_ms = start_ms
+    c.link_id = lid
+    c.linked = true
+    tl.clips.push(move c)
+    tl_sort_clips_by_start(mut tl)
+    let a = make_audio_piece(aid, audio_track_idx, path, title, dur_ms, start_ms, 0u64, dur_ms, lid)
+    tl.audio_pieces.push(move a)
+    tl.selected_id = vid
+    tl.selected_audio_id = 0u64
+    vid
+}
+
+pub fn tl_set_clip_start(mut tl: TimelineState, id: u64, new_start_ms: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    if tl.clips[idx].start_ms == new_start_ms { return false }
+    let old_s = tl.clips[idx].start_ms
+    let lid = tl.clips[idx].link_id
+    tl.clips[idx].start_ms = new_start_ms
+    if lid != 0u64 {
+        let j: u64 = 0u64
+        while j < tl.audio_pieces.len() {
+            if tl.audio_pieces[j].link_id == lid {
+                let rel = tl.audio_pieces[j].start_ms.to_i64() + (new_start_ms.to_i64() - old_s.to_i64())
+                tl.audio_pieces[j].start_ms = if rel < 0i64 { 0u64 } else { rel.to_u64() }
+            }
+            j += 1u64
+        }
+    }
+    tl_sort_clips_by_start(mut tl)
+    true
+}
+
+pub fn tl_push_undo_snap(mut tl: TimelineState) {
+    push_undo(mut tl)
+}
+
+pub fn tl_add_audio_piece(
+    mut tl: TimelineState, track_idx: u32, path: str, title: str,
+    source_dur_ms: u64, start_ms: u64
+) -> u64 {
+    push_undo(mut tl)
+    let aid = tl.next_id; tl.next_id += 1u64
+    let a = make_audio_piece(aid, track_idx, path, title, source_dur_ms, start_ms, 0u64, source_dur_ms, 0u64)
+    tl.audio_pieces.push(move a)
+    tl.selected_audio_id = aid
+    tl.selected_id = 0u64
+    aid
+}
+
+pub fn tl_move_audio_piece(mut tl: TimelineState, id: u64, new_start_ms: u64, new_track_idx: u32) -> bool {
+    let idx = match find_audio_piece_index(tl.audio_pieces, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let tidx = if new_track_idx > 3u32 { 3u32 } else { new_track_idx }
+    let old_s = tl.audio_pieces[idx].start_ms
+    let lid = tl.audio_pieces[idx].link_id
+    if old_s == new_start_ms && tl.audio_pieces[idx].track_idx == tidx { return false }
+    tl.audio_pieces[idx].start_ms = new_start_ms
+    tl.audio_pieces[idx].track_idx = tidx
+    if lid != 0u64 && old_s != new_start_ms {
+        let j: u64 = 0u64
+        while j < tl.clips.len() {
+            if tl.clips[j].link_id == lid {
+                let rel = tl.clips[j].start_ms.to_i64() + (new_start_ms.to_i64() - old_s.to_i64())
+                tl.clips[j].start_ms = if rel < 0i64 { 0u64 } else { rel.to_u64() }
+            }
+            j += 1u64
+        }
+        tl_sort_clips_by_start(mut tl)
+    }
+    true
+}
+
+pub fn tl_trim_audio_piece(mut tl: TimelineState, id: u64, new_in_ms: u64, new_out_ms: u64, new_start_ms: u64) -> bool {
+    let idx = match find_audio_piece_index(tl.audio_pieces, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let sd = tl.audio_pieces[idx].source_dur_ms
+    let ci = if new_in_ms > sd { sd } else { new_in_ms }
+    let co = if new_out_ms > sd { sd } else { new_out_ms }
+    if co < ci + MIN_CLIP_DUR_MS { return false }
+    tl.audio_pieces[idx].in_ms = ci
+    tl.audio_pieces[idx].out_ms = co
+    tl.audio_pieces[idx].start_ms = new_start_ms
+    true
+}
+
+pub fn tl_split_audio_at(mut tl: TimelineState, id: u64, t_ms: u64) -> bool {
+    let idx = match find_audio_piece_index(tl.audio_pieces, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let a = clone_audio_piece(tl.audio_pieces[idx])
+    let dur = ap_trim_dur_ms(a)
+    if t_ms <= a.start_ms + MIN_CLIP_DUR_MS || t_ms + MIN_CLIP_DUR_MS >= a.start_ms + dur {
+        return false
+    }
+    push_undo(mut tl)
+    let cut_src = a.in_ms + (t_ms - a.start_ms)
+    let nid = tl.next_id; tl.next_id += 1u64
+    let right = clone_audio_piece(a)
+    right.id = nid
+    right.start_ms = t_ms
+    right.in_ms = cut_src
+    right.link_id = 0u64
+    tl.audio_pieces[idx].out_ms = cut_src
+    tl.audio_pieces[idx].link_id = 0u64
+    tl.audio_pieces.push(move right)
+    tl.selected_audio_id = nid
+    tl.selected_id = 0u64
+    true
+}
+
+pub fn tl_delete_audio_piece(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_audio_piece_index(tl.audio_pieces, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    let lid = tl.audio_pieces[idx].link_id
+    if lid != 0u64 {
+        let j: u64 = 0u64
+        while j < tl.clips.len() {
+            if tl.clips[j].link_id == lid { tl.clips[j].link_id = 0u64; tl.clips[j].linked = false }
+            j += 1u64
+        }
+    }
+    try { let _ = tl.audio_pieces.remove(idx)? } catch { std.NotFound { .. } => return false }
+    if tl.selected_audio_id == id { tl.selected_audio_id = 0u64 }
+    clamp_playhead(mut tl)
+    true
+}
+
+pub fn tl_duplicate_audio_piece(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_audio_piece_index(tl.audio_pieces, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    let c = clone_audio_piece(tl.audio_pieces[idx])
+    let nid = tl.next_id; tl.next_id += 1u64
+    c.id = nid
+    c.start_ms = ap_end_ms(tl.audio_pieces[idx])
+    c.link_id = 0u64
+    tl.audio_pieces.push(move c)
+    tl.selected_audio_id = nid
+    tl.selected_id = 0u64
+    true
+}
+
+pub fn tl_unlink_by_link_id(mut tl: TimelineState, lid: u64) -> bool {
+    if lid == 0u64 { return false }
+    push_undo(mut tl)
+    let i: u64 = 0u64
+    while i < tl.clips.len() {
+        if tl.clips[i].link_id == lid { tl.clips[i].link_id = 0u64; tl.clips[i].linked = false }
+        i += 1u64
+    }
+    let j: u64 = 0u64
+    while j < tl.audio_pieces.len() {
+        if tl.audio_pieces[j].link_id == lid { tl.audio_pieces[j].link_id = 0u64 }
+        j += 1u64
+    }
+    true
+}
+
+pub fn tl_link_partner_for_clip(tl: TimelineState, ci: u64) -> Option<u64> {
+    if ci >= tl.clips.len() { return .None }
+    let c = tl.clips[ci]
+    if c.link_id != 0u64 || c.is_still { return .None }
+    let sp = if c.speed_pct < 25u32 { 100u64 } else { c.speed_pct.to_u64() }
+    let c_origin = c.start_ms.to_i64() - ((c.in_ms * 100u64) / sp).to_i64()
+    let best: i32 = -1i32
+    let best_d: i64 = 9223372036854775807i64
+    let j: u64 = 0u64
+    while j < tl.audio_pieces.len() {
+        let a = tl.audio_pieces[j]
+        if a.link_id == 0u64 && a.path == c.path && a.in_ms < c.out_ms && c.in_ms < a.out_ms {
+            let a_origin = a.start_ms.to_i64() - a.in_ms.to_i64()
+            let d = if c_origin > a_origin { c_origin - a_origin } else { a_origin - c_origin }
+            if d < best_d { best_d = d; best = j.to_i32() }
+        }
+        j += 1u64
+    }
+    if best >= 0i32 { .Some(best.to_u64()) } else { .None }
+}
+
+pub fn tl_link_partner_for_audio(tl: TimelineState, ai: u64) -> Option<u64> {
+    if ai >= tl.audio_pieces.len() { return .None }
+    let a = tl.audio_pieces[ai]
+    if a.link_id != 0u64 { return .None }
+    let a_origin = a.start_ms.to_i64() - a.in_ms.to_i64()
+    let best: i32 = -1i32
+    let best_d: i64 = 9223372036854775807i64
+    let i: u64 = 0u64
+    while i < tl.clips.len() {
+        let c = tl.clips[i]
+        if c.link_id == 0u64 && !c.is_still && c.path == a.path && c.in_ms < a.out_ms && a.in_ms < c.out_ms {
+            let sp = if c.speed_pct < 25u32 { 100u64 } else { c.speed_pct.to_u64() }
+            let c_origin = c.start_ms.to_i64() - ((c.in_ms * 100u64) / sp).to_i64()
+            let d = if c_origin > a_origin { c_origin - a_origin } else { a_origin - c_origin }
+            if d < best_d { best_d = d; best = i.to_i32() }
+        }
+        i += 1u64
+    }
+    if best >= 0i32 { .Some(best.to_u64()) } else { .None }
+}
+
+pub fn tl_can_link(tl: TimelineState, clip_id: u64, audio_id: u64) -> bool {
+    if clip_id != 0u64 {
+        match find_clip_index(tl.clips, clip_id) {
+            .Some(ci) => {
+                if tl.clips[ci].link_id != 0u64 { return true }
+                return tl_link_partner_for_clip(tl, ci) is .Some(_)
+            }
+            .None => {}
+        }
+    }
+    if audio_id != 0u64 {
+        match find_audio_piece_index(tl.audio_pieces, audio_id) {
+            .Some(ai) => {
+                if tl.audio_pieces[ai].link_id != 0u64 { return true }
+                return tl_link_partner_for_audio(tl, ai) is .Some(_)
+            }
+            .None => {}
+        }
+    }
+    false
+}
+
+pub fn tl_relink_clip(mut tl: TimelineState, clip_id: u64) -> bool {
+    let ci = match find_clip_index(tl.clips, clip_id) {
+        .Some(i) => i
+        .None => return false
+    }
+    if tl.clips[ci].link_id != 0u64 { return tl_unlink_by_link_id(mut tl, tl.clips[ci].link_id) }
+    let ai = match tl_link_partner_for_clip(tl, ci) {
+        .Some(j) => j
+        .None => return false
+    }
+    push_undo(mut tl)
+    let lid = tl.next_link_id; tl.next_link_id += 1u64
+    // Re-align audio start_ms directly to video timeline origin (1:1 with Rust!)
+    let sp = if tl.clips[ci].speed_pct < 25u32 { 100u64 } else { tl.clips[ci].speed_pct.to_u64() }
+    let delta_src = tl.audio_pieces[ai].in_ms.to_i64() - tl.clips[ci].in_ms.to_i64()
+    let aligned_i = tl.clips[ci].start_ms.to_i64() + (delta_src * 100i64) / sp.to_i64()
+    tl.audio_pieces[ai].start_ms = if aligned_i < 0i64 { 0u64 } else { aligned_i.to_u64() }
+    tl.clips[ci].link_id = lid
+    tl.clips[ci].linked = true
+    tl.audio_pieces[ai].link_id = lid
+    true
+}
+
+pub fn tl_relink_audio(mut tl: TimelineState, audio_id: u64) -> bool {
+    let ai = match find_audio_piece_index(tl.audio_pieces, audio_id) {
+        .Some(i) => i
+        .None => return false
+    }
+    if tl.audio_pieces[ai].link_id != 0u64 { return tl_unlink_by_link_id(mut tl, tl.audio_pieces[ai].link_id) }
+    let ci = match tl_link_partner_for_audio(tl, ai) {
+        .Some(j) => j
+        .None => return false
+    }
+    tl_relink_clip(mut tl, tl.clips[ci].id)
 }
 
 pub fn tl_split_at(mut tl: TimelineState, t_ms: u64) -> bool {
@@ -82,8 +429,31 @@ pub fn tl_split_at(mut tl: TimelineState, t_ms: u64) -> bool {
     let right = clone_clip(c)
     right.id = right_id
     right.in_ms = src_t
+    right.start_ms = t_ms
     right.crossfade_ms = 0u32
+    let old_lid = tl.clips[idx].link_id
     tl.clips[idx].out_ms = src_t
+    if old_lid != 0u64 {
+        // Split paired linked audio piece at the exact same source timestamp!
+        let aj: u64 = 0u64
+        while aj < tl.audio_pieces.len() {
+            if tl.audio_pieces[aj].link_id == old_lid {
+                let ap = clone_audio_piece(tl.audio_pieces[aj])
+                let right_aid = tl.next_id; tl.next_id += 1u64
+                let right_lid = tl.next_link_id; tl.next_link_id += 1u64
+                right.link_id = right_lid
+                let ra = clone_audio_piece(ap)
+                ra.id = right_aid
+                ra.start_ms = t_ms
+                ra.in_ms = src_t
+                ra.link_id = right_lid
+                tl.audio_pieces[aj].out_ms = src_t
+                tl.audio_pieces.push(move ra)
+                break
+            }
+            aj += 1u64
+        }
+    }
     try {
         tl.clips.insert(idx + 1u64, move right)?
     } catch {
@@ -108,23 +478,46 @@ pub fn tl_trim_clip(mut tl: TimelineState, id: u64, new_in_ms: u64, new_out_ms: 
         return false
     }
     push_undo(mut tl)
+    let lid = tl.clips[idx].link_id
     tl.clips[idx].in_ms = c_in
     tl.clips[idx].out_ms = c_out
+    if lid != 0u64 {
+        let j: u64 = 0u64
+        while j < tl.audio_pieces.len() {
+            if tl.audio_pieces[j].link_id == lid {
+                tl.audio_pieces[j].in_ms = c_in
+                tl.audio_pieces[j].out_ms = c_out
+            }
+            j += 1u64
+        }
+    }
     clamp_playhead(mut tl)
     true
 }
 
-pub fn tl_delete_clip(mut tl: TimelineState, id: u64) -> bool {
+pub fn tl_delete_clip_ex(mut tl: TimelineState, id: u64, magnet: bool) -> bool {
     let idx = match find_clip_index(tl.clips, id) {
         .Some(i) => i
         .None => return false
     }
     push_undo(mut tl)
+    let lid = tl.clips[idx].link_id
+    if lid != 0u64 {
+        let j: u64 = 0u64
+        while j < tl.audio_pieces.len() {
+            if tl.audio_pieces[j].link_id == lid {
+                try { let _ = tl.audio_pieces.remove(j)? } catch { std.NotFound { .. } => {} }
+                continue
+            }
+            j += 1u64
+        }
+    }
     try {
         let _ = tl.clips.remove(idx)?
     } catch {
         std.NotFound { .. } => return false
     }
+    if magnet { tl_repack_starts(mut tl) }
     if tl.selected_id == id {
         tl.selected_id = if tl.clips.len() == 0u64 {
             0u64
@@ -136,6 +529,10 @@ pub fn tl_delete_clip(mut tl: TimelineState, id: u64) -> bool {
     }
     clamp_playhead(mut tl)
     true
+}
+
+pub fn tl_delete_clip(mut tl: TimelineState, id: u64) -> bool {
+    tl_delete_clip_ex(mut tl, id, true)
 }
 
 pub fn tl_move_clip(mut tl: TimelineState, id: u64, new_idx: u64) -> bool {
@@ -154,6 +551,7 @@ pub fn tl_move_clip(mut tl: TimelineState, id: u64, new_idx: u64) -> bool {
         } else {
             tl.clips.insert(dst, move item)?
         }
+        tl_repack_starts(mut tl)
         true
     } catch {
         std.NotFound { .. } => false
@@ -190,28 +588,50 @@ pub fn tl_set_clip_speed(mut tl: TimelineState, id: u64, speed_pct: u32) -> bool
     let sp = clamp_speed_pct(speed_pct)
     if tl.clips[idx].speed_pct == sp { return false }
     push_undo(mut tl)
+    let lid = tl.clips[idx].link_id
     tl.clips[idx].speed_pct = sp
+    if lid != 0u64 {
+        let j: u64 = 0u64
+        while j < tl.audio_pieces.len() {
+            if tl.audio_pieces[j].link_id == lid {
+                tl.audio_pieces[j].speed_pct = sp
+            }
+            j += 1u64
+        }
+    }
+    tl_repack_starts(mut tl)
     clamp_playhead(mut tl)
     true
 }
 
-pub fn tl_duplicate_clip(mut tl: TimelineState, id: u64) -> bool {
+pub fn tl_duplicate_clip_no_undo(mut tl: TimelineState, id: u64, repack: bool) -> bool {
     let idx = match find_clip_index(tl.clips, id) {
         .Some(i) => i
         .None => return false
     }
-    push_undo(mut tl)
     let copy = clone_clip(tl.clips[idx])
     let nid = tl.next_id
     tl.next_id += 1u64
     copy.id = nid
+    copy.link_id = 0u64
+    copy.linked = false
+    if !repack {
+        copy.start_ms = tl.clips[idx].start_ms + clip_trim_dur_ms(tl.clips[idx])
+    }
     try {
         tl.clips.insert(idx + 1u64, move copy)?
     } catch {
         std.NotFound { .. } => return false
     }
+    if repack { tl_repack_starts(mut tl) }
     tl.selected_id = nid
     true
+}
+
+pub fn tl_duplicate_clip(mut tl: TimelineState, id: u64) -> bool {
+    if !find_clip_index(tl.clips, id).is_some() { return false }
+    push_undo(mut tl)
+    tl_duplicate_clip_no_undo(mut tl, id, true)
 }
 
 pub fn tl_freeze_at(mut tl: TimelineState, t_ms: u64) -> bool {
@@ -219,19 +639,101 @@ pub fn tl_freeze_at(mut tl: TimelineState, t_ms: u64) -> bool {
         .Some(p) => p
         .None => return false
     }
+    if tl.clips[idx].is_still { return false }
     push_undo(mut tl)
-    let base = clone_clip(tl.clips[idx])
-    let nid = tl.next_id
-    tl.next_id += 1u64
-    base.id = nid
-    base.in_ms = src_t
-    base.out_ms = src_t + 2000u64
-    base.speed_pct = 100u32
-    base.muted = true
-    base.is_still = true
-    base.crossfade_ms = 0u32
+    let orig = clone_clip(tl.clips[idx])
+    let at_ms = orig.start_ms + clip_trim_dur_ms(orig)
+    if t_ms > orig.start_ms + MIN_CLIP_DUR_MS && t_ms + MIN_CLIP_DUR_MS < at_ms {
+        // Split clip cleanly at t_ms so freeze inserts right between the halves!
+        let right_id = tl.next_id; tl.next_id += 1u64
+        let right_lid: u64 = if orig.link_id != 0u64 { let x = tl.next_link_id; tl.next_link_id += 1u64; x } else { 0u64 }
+        let right = clone_clip(orig)
+        right.id = right_id
+        right.in_ms = src_t
+        right.start_ms = t_ms + FREEZE_LEN_MS
+        right.fade_in_ms = 0u32
+        right.link_id = right_lid
+        tl.clips[idx].out_ms = src_t
+        tl.clips[idx].fade_out_ms = 0u32
+        // Shift following clips forward by FREEZE_LEN_MS
+        let k: u64 = idx + 1u64
+        while k < tl.clips.len() {
+            if tl.clips[k].track_idx == orig.track_idx { tl.clips[k].start_ms += FREEZE_LEN_MS }
+            k += 1u64
+        }
+        // Split linked audio piece at src_t and shift right half + subsequent audio pieces by +FREEZE_LEN_MS!
+        let j: u64 = 0u64
+        let n_orig_ap = tl.audio_pieces.len()
+        while j < n_orig_ap {
+            if orig.link_id != 0u64 && tl.audio_pieces[j].link_id == orig.link_id {
+                let ap_orig = clone_audio_piece(tl.audio_pieces[j])
+                if src_t > ap_orig.in_ms && src_t < ap_orig.out_ms {
+                    tl.audio_pieces[j].out_ms = src_t
+                    tl.audio_pieces[j].fade_out_ms = 0u32
+                    let ap_r_id = tl.next_id; tl.next_id += 1u64
+                    let ap_r = clone_audio_piece(ap_orig)
+                    ap_r.id = ap_r_id
+                    ap_r.in_ms = src_t
+                    ap_r.start_ms = t_ms + FREEZE_LEN_MS
+                    ap_r.fade_in_ms = 0u32
+                    ap_r.link_id = right_lid
+                    tl.audio_pieces.push(move ap_r)
+                } else if ap_orig.start_ms >= t_ms {
+                    tl.audio_pieces[j].start_ms += FREEZE_LEN_MS
+                }
+            } else if tl.audio_pieces[j].start_ms >= t_ms {
+                tl.audio_pieces[j].start_ms += FREEZE_LEN_MS
+            }
+            j += 1u64
+        }
+        let still = clone_clip(orig)
+        let nid = tl.next_id; tl.next_id += 1u64
+        let lid = tl.next_link_id; tl.next_link_id += 1u64
+        still.id = nid
+        still.start_ms = t_ms
+        still.in_ms = src_t
+        still.out_ms = src_t + FREEZE_LEN_MS
+        still.speed_pct = 100u32
+        still.muted = true
+        still.is_still = true
+        still.crossfade_ms = 0u32
+        still.fade_in_ms = 0u32
+        still.fade_out_ms = 0u32
+        still.link_id = lid
+        // Paired silent audio piece for the frozen 3.0s segment
+        let sa_id = tl.next_id; tl.next_id += 1u64
+        let sa = make_audio_piece(sa_id, 0u32, orig.path.clone(), orig.title.clone(), orig.source_dur_ms, t_ms, src_t, src_t + FREEZE_LEN_MS, lid)
+        sa.muted = true
+        tl.audio_pieces.push(move sa)
+        try {
+            tl.clips.insert(idx + 1u64, move still)?
+            tl.clips.insert(idx + 2u64, move right)?
+        } catch {
+            std.NotFound { .. } => return false
+        }
+        tl.selected_id = nid
+        return true
+    }
+    let still = clone_clip(orig)
+    let nid = tl.next_id; tl.next_id += 1u64
+    let lid = tl.next_link_id; tl.next_link_id += 1u64
+    still.id = nid
+    still.start_ms = at_ms
+    still.in_ms = src_t
+    still.out_ms = src_t + FREEZE_LEN_MS
+    still.speed_pct = 100u32
+    still.muted = true
+    still.is_still = true
+    still.crossfade_ms = 0u32
+    still.fade_in_ms = 0u32
+    still.fade_out_ms = 0u32
+    still.link_id = lid
+    let sa_id = tl.next_id; tl.next_id += 1u64
+    let sa = make_audio_piece(sa_id, 0u32, orig.path.clone(), orig.title.clone(), orig.source_dur_ms, at_ms, src_t, src_t + FREEZE_LEN_MS, lid)
+    sa.muted = true
+    tl.audio_pieces.push(move sa)
     try {
-        tl.clips.insert(idx + 1u64, move base)?
+        tl.clips.insert(idx + 1u64, move still)?
     } catch {
         std.NotFound { .. } => return false
     }
@@ -324,7 +826,22 @@ pub fn tl_toggle_link(mut tl: TimelineState, id: u64) -> bool {
     true
 }
 
+priv fn sort_markers(mut ms: Vec<u64>) {
+    let i: u64 = 1u64
+    while i < ms.len() {
+        let cur = ms[i]
+        let j = i
+        while j > 0u64 && ms[j - 1u64] > cur {
+            ms[j] = ms[j - 1u64]
+            j -= 1u64
+        }
+        ms[j] = cur
+        i += 1u64
+    }
+}
+
 pub fn tl_toggle_marker(mut tl: TimelineState, t_ms: u64) {
+    push_undo(mut tl)
     let i: u64 = 0u64
     while i < tl.markers.len() {
         let d = if tl.markers[i] > t_ms { tl.markers[i] - t_ms } else { t_ms - tl.markers[i] }
@@ -339,6 +856,29 @@ pub fn tl_toggle_marker(mut tl: TimelineState, t_ms: u64) {
         i += 1u64
     }
     tl.markers.push(t_ms)
+    sort_markers(mut tl.markers)
+}
+
+pub fn tl_add_marker_at(mut tl: TimelineState, t_ms: u64) {
+    push_undo(mut tl)
+    tl.markers.push(t_ms)
+    sort_markers(mut tl.markers)
+}
+
+pub fn tl_move_marker(mut tl: TimelineState, idx: u64, new_ms: u64) {
+    if idx < tl.markers.len() {
+        tl.markers[idx] = new_ms
+    }
+}
+
+pub fn tl_sort_markers(mut tl: TimelineState) {
+    sort_markers(mut tl.markers)
+}
+
+pub fn tl_remove_marker(mut tl: TimelineState, idx: u64) -> bool {
+    if idx >= tl.markers.len() { return false }
+    push_undo(mut tl)
+    try { let _ = tl.markers.remove(idx)?; true } catch { std.NotFound { .. } => false }
 }
 
 pub fn tl_clear(mut tl: TimelineState) {
@@ -346,8 +886,10 @@ pub fn tl_clear(mut tl: TimelineState) {
         push_undo(mut tl)
     }
     tl.clips.clear()
+    tl.audio_pieces.clear()
     tl.markers.clear()
     tl.selected_id = 0u64
+    tl.selected_audio_id = 0u64
     tl.playhead_ms = 0u64
 }
 
@@ -357,11 +899,25 @@ pub fn tl_undo(mut tl: TimelineState) -> bool {
         let snap = tl.undo_stack.pop()?
         tl.redo_stack.push(clone_clips(tl.clips))
         tl.clips = move snap
+        if tl.audio_undo_stack.len() > 0u64 {
+            let asnap = tl.audio_undo_stack.pop()?
+            tl.audio_redo_stack.push(clone_audio_pieces(tl.audio_pieces))
+            tl.audio_pieces = move asnap
+        }
+        if tl.markers_undo_stack.len() > 0u64 {
+            let msnap = tl.markers_undo_stack.pop()?
+            tl.markers_redo_stack.push(clone_u64s(tl.markers))
+            tl.markers = move msnap
+        }
         match find_clip_index(tl.clips, tl.selected_id) {
             .Some(_) => {}
             .None => {
                 tl.selected_id = if tl.clips.len() > 0u64 { tl.clips[0u64].id } else { 0u64 }
             }
+        }
+        match find_audio_piece_index(tl.audio_pieces, tl.selected_audio_id) {
+            .Some(_) => {}
+            .None => { tl.selected_audio_id = 0u64 }
         }
         clamp_playhead(mut tl)
         true
@@ -376,11 +932,25 @@ pub fn tl_redo(mut tl: TimelineState) -> bool {
         let snap = tl.redo_stack.pop()?
         tl.undo_stack.push(clone_clips(tl.clips))
         tl.clips = move snap
+        if tl.audio_redo_stack.len() > 0u64 {
+            let asnap = tl.audio_redo_stack.pop()?
+            tl.audio_undo_stack.push(clone_audio_pieces(tl.audio_pieces))
+            tl.audio_pieces = move asnap
+        }
+        if tl.markers_redo_stack.len() > 0u64 {
+            let msnap = tl.markers_redo_stack.pop()?
+            tl.markers_undo_stack.push(clone_u64s(tl.markers))
+            tl.markers = move msnap
+        }
         match find_clip_index(tl.clips, tl.selected_id) {
             .Some(_) => {}
             .None => {
                 tl.selected_id = if tl.clips.len() > 0u64 { tl.clips[0u64].id } else { 0u64 }
             }
+        }
+        match find_audio_piece_index(tl.audio_pieces, tl.selected_audio_id) {
+            .Some(_) => {}
+            .None => { tl.selected_audio_id = 0u64 }
         }
         clamp_playhead(mut tl)
         true
@@ -407,18 +977,112 @@ pub fn tl_snap_time(clips: [EditClip], t_ms: u64, threshold_ms: u64) -> u64 {
         best = 0u64
         best_d = t_ms
     }
-    let acc: u64 = 0u64
     let i: u64 = 0u64
     while i < clips.len() {
-        acc += clip_trim_dur_ms(clips[i])
-        let d = if t_ms > acc { t_ms - acc } else { acc - t_ms }
-        if d <= threshold_ms && d < best_d {
-            best = acc
-            best_d = d
-        }
+        let cs = clips[i].start_ms
+        let d0 = if t_ms > cs { t_ms - cs } else { cs - t_ms }
+        if d0 <= threshold_ms && d0 < best_d { best = cs; best_d = d0 }
+        let ce = cs + clip_trim_dur_ms(clips[i])
+        let d1 = if t_ms > ce { t_ms - ce } else { ce - t_ms }
+        if d1 <= threshold_ms && d1 < best_d { best = ce; best_d = d1 }
         i += 1u64
     }
     best
+}
+
+pub fn tl_snap_time_all(clips: [EditClip], audio: [AudioPiece], t_ms: u64, playhead_ms: u64, threshold_ms: u64) -> u64 {
+    let best = tl_snap_time(clips, t_ms, threshold_ms)
+    let best_d = if t_ms > best { t_ms - best } else { best - t_ms }
+    if best == t_ms { best_d = threshold_ms + 1u64 }
+    let dp = if t_ms > playhead_ms { t_ms - playhead_ms } else { playhead_ms - t_ms }
+    if dp <= threshold_ms && dp < best_d { best = playhead_ms; best_d = dp }
+    let j: u64 = 0u64
+    while j < audio.len() {
+        let a_s = audio[j].start_ms
+        let d0 = if t_ms > a_s { t_ms - a_s } else { a_s - t_ms }
+        if d0 <= threshold_ms && d0 < best_d { best = a_s; best_d = d0 }
+        let a_e = ap_end_ms(audio[j])
+        let d1 = if t_ms > a_e { t_ms - a_e } else { a_e - t_ms }
+        if d1 <= threshold_ms && d1 < best_d { best = a_e; best_d = d1 }
+        j += 1u64
+    }
+    best
+}
+
+pub fn tl_set_fade(mut tl: TimelineState, id: u64, fade_in_ms: u32, fade_out_ms: u32) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let dur = clip_trim_dur_ms(tl.clips[idx]).to_u32()
+    let fi = if fade_in_ms > dur { dur } else { fade_in_ms }
+    let fo = if fi + fade_out_ms > dur { dur - fi } else { fade_out_ms }
+    tl.clips[idx].fade_in_ms = fi
+    tl.clips[idx].fade_out_ms = fo
+    true
+}
+
+pub fn tl_set_fade_curve(mut tl: TimelineState, id: u64, curve: u32) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    push_undo(mut tl)
+    tl.clips[idx].fade_curve = curve % 4u32
+    true
+}
+
+pub fn tl_crossfade_next(mut tl: TimelineState, id: u64) -> bool {
+    let idx = match find_clip_index(tl.clips, id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let trk = tl.clips[idx].track_idx
+    // Find next clip on same video track
+    let next_i: i32 = -1i32
+    let best_s: u64 = 18446744073709551615u64
+    let cs = tl.clips[idx].start_ms
+    let k: u64 = 0u64
+    while k < tl.clips.len() {
+        if k != idx && tl.clips[k].track_idx == trk && tl.clips[k].start_ms >= cs && tl.clips[k].start_ms < best_s {
+            best_s = tl.clips[k].start_ms
+            next_i = k.to_i32()
+        }
+        k += 1u64
+    }
+    if next_i < 0i32 { return false }
+    let ni = next_i.to_u64()
+    push_undo(mut tl)
+    let xlen = XFADE_LEN_MS
+    let a_dur = clip_trim_dur_ms(tl.clips[idx])
+    let b_dur = clip_trim_dur_ms(tl.clips[ni])
+    let max_x = if a_dur < b_dur { a_dur / 2u64 } else { b_dur / 2u64 }
+    let eff_x = if xlen < max_x { xlen } else { max_x }
+    if eff_x < 100u64 { return false }
+    let a_end = cs + a_dur
+    let want_b = a_end - eff_x
+    tl.clips[idx].fade_out_ms = eff_x.to_u32()
+    tl.clips[idx].crossfade_ms = eff_x.to_u32()
+    tl.clips[ni].fade_in_ms = eff_x.to_u32()
+    tl.clips[ni].start_ms = want_b
+    // Propagate audio crossfade ramps to linked audio of A (fade-out) and B (fade-in + shift).
+    let a_lid = tl.clips[idx].link_id
+    let b_lid = tl.clips[ni].link_id
+    let j: u64 = 0u64
+    while j < tl.audio_pieces.len() {
+        if a_lid != 0u64 && tl.audio_pieces[j].link_id == a_lid {
+            tl.audio_pieces[j].fade_out_ms = eff_x.to_u32()
+            tl.audio_pieces[j].fade_curve = tl.clips[idx].fade_curve
+        }
+        if b_lid != 0u64 && tl.audio_pieces[j].link_id == b_lid {
+            tl.audio_pieces[j].start_ms = want_b
+            tl.audio_pieces[j].fade_in_ms = eff_x.to_u32()
+            tl.audio_pieces[j].fade_curve = tl.clips[ni].fade_curve
+        }
+        j += 1u64
+    }
+    tl_sort_clips_by_start(mut tl)
+    true
 }
 
 pub fn log_editor_event(msg: str) needs { std.Log } {
@@ -470,4 +1134,32 @@ test "timeline split, trim, reorder, delete, snap, and undo/redo" {
         i += 1u64
     }
     assert tl.undo_stack.len() == MAX_UNDO_STEPS
+}
+
+test "independent audio pieces, free video gap, unlink, split, and undo" {
+    let tl = new_timeline()
+    let vid = tl_append_clip_with_audio(mut tl, "v.mp4", "Clip", 10000u64, 1920u32, 1080u32, 60u32, false, 2000u64, 0u32)
+    assert tl.clips.len() == 1u64
+    assert tl.audio_pieces.len() == 1u64
+    // Gap from 0..2000 returns None!
+    assert playhead_to_source(tl.clips, 500u64) is .None
+    assert tl_set_clip_start(mut tl, vid, 3000u64)
+    assert tl.clips[0u64].start_ms == 3000u64
+    assert tl.audio_pieces[0u64].start_ms == 3000u64
+    // Unlink and move audio independently to 500 ms on Audio 2
+    assert tl_unlink_by_link_id(mut tl, tl.clips[0u64].link_id)
+    assert tl.clips[0u64].link_id == 0u64
+    let aid = tl.audio_pieces[0u64].id
+    assert tl_move_audio_piece(mut tl, aid, 500u64, 1u32)
+    assert tl.clips[0u64].start_ms == 3000u64
+    assert tl.audio_pieces[0u64].start_ms == 500u64
+    assert tl.audio_pieces[0u64].track_idx == 1u32
+    // Split audio piece independently
+    assert tl_split_audio_at(mut tl, aid, 4000u64)
+    assert tl.audio_pieces.len() == 2u64
+    assert ap_trim_dur_ms(tl.audio_pieces[0u64]) == 3500u64
+    assert tl.audio_pieces[1u64].start_ms == 4000u64
+    // Undo restores before split
+    assert tl_undo(mut tl)
+    assert tl.audio_pieces.len() == 1u64
 }

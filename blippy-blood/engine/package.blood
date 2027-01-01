@@ -23,7 +23,7 @@ Package {
         windows: Link {
             c_sources: ["native/win_tray.c", "native/win_dxgi.c", "native/win_wasapi.c", "native/win_mf.c", "native/win_io.c", "native/nvenc_host.c", "native/win_ui_bridge.c", "native/blippy_font_data.c", "native/win_editor_mf.c", "native/win_editor_gpu.c"]
             include_dirs: ["native"]
-            c_flags: ["-std=c11", "-O3", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
+            c_flags: ["-std=c11", "-Oz", "-ffunction-sections", "-fdata-sections", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
             libs: [
                 "d3d11", "dxgi", "dxguid", "ole32", "user32", "gdi32", "shell32", "advapi32",
                 "mfuuid", "mfplat", "mfreadwrite",
@@ -32,9 +32,7 @@ Package {
             ld_flags: [
                 "-Wl,/SUBSYSTEM:WINDOWS",
                 "-Wl,/DELAYLOAD:mfplat.dll",
-                "-Wl,/DELAYLOAD:mfreadwrite.dll",
-                "-Wl,/DELAYLOAD:winmm.dll",
-                "-Wl,/DELAYLOAD:winhttp.dll"
+                "-Wl,/DELAYLOAD:mfreadwrite.dll"
             ]
         }
     }

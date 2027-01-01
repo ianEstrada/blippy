@@ -1740,12 +1740,6 @@ int32_t win_mf_video_open(
     return -4;
 }
 
-int32_t win_mf_h264_open(
-    uint64_t d3d11_dev_ptr, uint32_t width, uint32_t height,
-    uint32_t fps, uint32_t bitrate_bps, uint64_t *out_handle, int32_t *out_is_hw) {
-    return win_mf_video_open(d3d11_dev_ptr, width, height, fps, bitrate_bps, 0, out_handle, out_is_hw);
-}
-
 int32_t win_mf_h264_encode(
     uint64_t handle, uint64_t d3d11_nv12_tex_ptr, int64_t pts_100ns, int32_t force_idr,
     uint64_t *out_data, uint32_t *out_len, int64_t *out_pts, int32_t *out_is_idr) {

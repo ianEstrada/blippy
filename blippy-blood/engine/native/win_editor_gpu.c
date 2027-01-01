@@ -41,6 +41,8 @@
 
 extern HWND bb_resolve_hwnd_pub(uint64_t hwnd_u64);
 extern float bb_win_dpi_scale(uint64_t hwnd_u64);
+extern int bb_ed_seg_has_audio(const wchar_t *wpath);
+extern void bb_ed_write_silence(IMFSinkWriter *writer, DWORD a_idx, int64_t start_hns, int64_t end_hns, void *mx);
 extern void *bb_ed_exp_mixer_open(void);
 extern int32_t bb_ed_exp_mixer_has_any(void *mx_v);
 extern void bb_ed_exp_mixer_mix(void *mx_v, int64_t start_hns, int16_t *pcm_io, uint32_t frames, uint32_t primary_vol_pct);
@@ -89,7 +91,22 @@ static const GUID G_MFAudioFormat_AAC       = { 0x00001610, 0x0000, 0x0010, { 0x
 static const GUID G_MF_PD_DURATION          = { 0x6c990d33, 0xbb8e, 0x477a, { 0x85, 0x98, 0x0d, 0x5d, 0x96, 0xfc, 0xd8, 0x8a } };
 static const GUID G_MF_RW_ENABLE_HW         = { 0xa634a91c, 0x822b, 0x41b9, { 0xa4, 0x94, 0x4d, 0xe4, 0x64, 0x36, 0x12, 0xb0 } };
 static const GUID G_MF_SR_D3D_MANAGER       = { 0xec822da2, 0xe1e9, 0x4b29, { 0xa0, 0xd8, 0x56, 0x3c, 0x71, 0x9f, 0x52, 0x69 } };
-static const GUID G_MF_SW_D3D_MANAGER       = { 0xec822da2, 0xe1e9, 0x4b29, { 0xa0, 0xd8, 0x56, 0x3c, 0x71, 0x9f, 0x52, 0x69 } };
+static const GUID G_MFSampleExt_Discont     = { 0x9cdf01d9, 0xa0f0, 0x43ba, { 0xb0, 0x77, 0xea, 0xa0, 0x6c, 0xbd, 0x72, 0x8a } };
+static const GUID G_IID_ICodecAPI           = { 0x901db4c7, 0x31ce, 0x41a2, { 0x85, 0xdc, 0x8f, 0xa0, 0xbf, 0x41, 0xb8, 0xda } };
+static const GUID G_CODECAPI_ForceKeyFrame  = { 0x398c1b98, 0x8353, 0x475a, { 0x9e, 0xf2, 0x8f, 0x26, 0x5d, 0x26, 0x03, 0x45 } };
+typedef struct BBIUnknownVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *, REFIID, void **);
+    ULONG   (STDMETHODCALLTYPE *AddRef)(void *);
+    ULONG   (STDMETHODCALLTYPE *Release)(void *);
+    HRESULT (STDMETHODCALLTYPE *IsSupported)(void *, const GUID *);
+    HRESULT (STDMETHODCALLTYPE *IsModifiable)(void *, const GUID *);
+    HRESULT (STDMETHODCALLTYPE *GetParameterRange)(void *, const GUID *, VARIANT *, VARIANT *, VARIANT *);
+    HRESULT (STDMETHODCALLTYPE *GetParameterValues)(void *, const GUID *, VARIANT **, ULONG *);
+    HRESULT (STDMETHODCALLTYPE *GetDefaultValue)(void *, const GUID *, VARIANT *);
+    HRESULT (STDMETHODCALLTYPE *GetValue)(void *, const GUID *, VARIANT *);
+    HRESULT (STDMETHODCALLTYPE *SetValue)(void *, const GUID *, VARIANT *);
+} BBICodecAPIVtbl;
+typedef struct { BBICodecAPIVtbl *lpVtbl; } BBICodecAPI;
 
 static int64_t g_qpc_freq = 0;
 
@@ -104,6 +121,7 @@ static int64_t gpu_qpc_now_hns(void) {
     return q * 10000000LL + (r * 10000000LL) / g_qpc_freq;
 }
 
+#ifdef BLIPPY_DEV_PROFILE
 /* Optional BLIPPY_PROFILE_BOOT=1 instrumentation (zero cost when unset). */
 static volatile LONG g_prof_checked = 0;
 static volatile LONG g_prof_on = 0;
@@ -133,10 +151,13 @@ static void prof_mark(const char *label) {
         if (f) { fprintf(f, "%s=%.2fms\n", label, ms); fclose(f); }
     }
 }
+#else
+#define prof_mark(label) ((void)0)
+#endif
 
 static int gpu_utf8_to_wide(const uint8_t *src, size_t len, wchar_t *dst, size_t cap) {
     if (!src || len == 0 || !dst || cap < 2) return -1;
-    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)src, (int)len, dst, (int)(cap - 1));
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)src, (int)len, dst, (int)(cap - 1));
     if (n <= 0) { dst[0] = 0; return -1; }
     dst[n] = 0;
     return n;
@@ -302,14 +323,20 @@ static void gpu_clear_swapchain(ID3D11Device *dev, ID3D11DeviceContext *ctx, IDX
    Dedicated Zero-Copy Child HWND D3D11 Video Player
    ========================================================================= */
 
-#define GPU_MAX_CLIPS 64
-#define GPU_MAX_EXTRA_AUDIO 3
+#define GPU_MAX_CLIPS 256
+#define GPU_MAX_EXTRA_AUDIO 64
 
 typedef struct {
     wchar_t path[MAX_PATH];
     uint64_t offset_ms;
+    uint64_t in_ms;
+    uint64_t out_ms;   /* 0 = EOF */
     uint32_t vol_pct;
     uint32_t muted;
+    uint32_t fade_in_ms;
+    uint32_t fade_out_ms;
+    uint32_t fade_curve;
+    uint32_t speed_pct;
 } GpuExtraAudio;
 
 typedef struct {
@@ -318,7 +345,10 @@ typedef struct {
     uint32_t speed_pct, vol_pct, muted, turns, flip_x;
     uint32_t cx_m, cy_m, cw_m, ch_m;
     uint64_t tl_start_ms, tl_dur_ms;
+    uint32_t is_still, fade_in_ms, fade_out_ms, fade_curve, track_idx, sizing;
 } GpuClip;
+
+extern float bb_ed_fade_alpha(uint64_t local_ms, uint64_t dur_ms, uint32_t fade_in_ms, uint32_t fade_out_ms, uint32_t curve);
 
 static const wchar_t *GPU_CHILD_CLS = L"BlippyGpuVideoHost";
 static CRITICAL_SECTION g_gp_cs;
@@ -346,6 +376,7 @@ static GpuExtraAudio g_gp_extra[GPU_MAX_EXTRA_AUDIO];
 static uint32_t g_gp_extra_count = 0;
 static volatile LONG g_gp_extra_gen = 0;
 static uint64_t g_gp_total_ms = 0;
+static uint64_t g_gp_extra_end_ms = 0;
 static volatile LONG g_gp_tl_gen = 0;
 static volatile LONG g_gp_seek_gen = 0;
 static int g_gp_aud_track_muted = 0;
@@ -391,20 +422,31 @@ static void gp_ensure_init(void) {
 
 static int gp_find_clip_at(uint64_t tl_ms, uint64_t *out_src_ms, GpuClip *out_clip) {
     if (g_gp_clip_count == 0) return -1;
+    int best = -1;
+    uint32_t best_trk = 0;
     for (uint32_t i = 0; i < g_gp_clip_count; i++) {
         GpuClip *c = &g_gp_clips[i];
-        if (tl_ms < c->tl_start_ms + c->tl_dur_ms || i + 1u == g_gp_clip_count) {
-            uint64_t local = (tl_ms > c->tl_start_ms) ? (tl_ms - c->tl_start_ms) : 0;
-            if (local > c->tl_dur_ms) local = c->tl_dur_ms;
-            uint64_t sp = c->speed_pct >= 25u ? c->speed_pct : 100u;
-            uint64_t st = c->in_ms + (local * sp) / 100u;
-            if (st > c->out_ms) st = c->out_ms;
-            if (out_src_ms) *out_src_ms = st;
-            if (out_clip) *out_clip = *c;
-            return (int)i;
+        if (tl_ms >= c->tl_start_ms && tl_ms < c->tl_start_ms + c->tl_dur_ms) {
+            if (best < 0 || c->track_idx >= best_trk) {
+                best = (int)i;
+                best_trk = c->track_idx;
+            }
         }
     }
-    return -1;
+    if (best < 0) return -1;
+    GpuClip *c = &g_gp_clips[best];
+    uint64_t local = tl_ms - c->tl_start_ms;
+    uint64_t st;
+    if (c->is_still) {
+        st = c->in_ms;
+    } else {
+        uint64_t sp = c->speed_pct >= 25u ? c->speed_pct : 100u;
+        st = c->in_ms + (local * sp) / 100u;
+        if (st > c->out_ms) st = c->out_ms;
+    }
+    if (out_src_ms) *out_src_ms = st;
+    if (out_clip) *out_clip = *c;
+    return best;
 }
 
 static int64_t gp_current_pos_hns_locked(void) {
@@ -412,7 +454,8 @@ static int64_t gp_current_pos_hns_locked(void) {
     int64_t elapsed = gpu_qpc_now_hns() - g_gp_epoch_qpc_hns;
     if (elapsed < 0) elapsed = 0;
     int64_t p = g_gp_epoch_pos_hns + elapsed;
-    int64_t tot = (int64_t)g_gp_total_ms * 10000LL;
+    uint64_t eff_tot_ms = g_gp_extra_end_ms > g_gp_total_ms ? g_gp_extra_end_ms : g_gp_total_ms;
+    int64_t tot = (int64_t)eff_tot_ms * 10000LL;
     if (tot > 0 && p >= tot) {
         p = tot;
         g_gp_pos_hns = tot;
@@ -515,7 +558,8 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
         int has_primary = (ci >= 0 && !clip.muted && !track_muted && clip.speed_pct == 100u);
         int has_any_extra = 0;
         for (uint32_t e = 0; e < ex_cnt; e++) {
-            if (!ex_snap[e].muted && ex_snap[e].vol_pct > 0u && ex_snap[e].path[0] != 0) {
+            if (!ex_snap[e].muted && ex_snap[e].vol_pct > 0u && ex_snap[e].path[0] != 0 &&
+                (ex_snap[e].speed_pct == 0u || ex_snap[e].speed_pct == 100u)) {
                 has_any_extra = 1; break;
             }
         }
@@ -544,7 +588,8 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
         int extra_changed = (last_extra_gen != ex_gen);
         if (extra_changed || did_seek) {
             for (uint32_t e = 0; e < GPU_MAX_EXTRA_AUDIO; e++) {
-                int active = (e < ex_cnt && !ex_snap[e].muted && ex_snap[e].vol_pct > 0u && ex_snap[e].path[0] != 0);
+                int active = (e < ex_cnt && !ex_snap[e].muted && ex_snap[e].vol_pct > 0u && ex_snap[e].path[0] != 0 &&
+                    (ex_snap[e].speed_pct == 0u || ex_snap[e].speed_pct == 100u));
                 if (!active || (lex[e].sr && _wcsicmp(lex[e].path, ex_snap[e].path) != 0)) {
                     if (lex[e].sr) { IMFSourceReader_Release(lex[e].sr); lex[e].sr = NULL; }
                     lex[e].path[0] = 0; lex[e].head = 0; lex[e].count = 0; lex[e].eos = 0;
@@ -575,8 +620,8 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
                     }
                 }
                 if (active && lex[e].sr && (did_seek || extra_changed)) {
-                    int64_t rel_ms = (tl_ms_now > ex_snap[e].offset_ms) ? (int64_t)(tl_ms_now - ex_snap[e].offset_ms) : 0;
-                    lex[e].seek_hns = rel_ms * 10000LL;
+                    uint64_t rel_ms = (tl_ms_now > ex_snap[e].offset_ms) ? (tl_ms_now - ex_snap[e].offset_ms) : 0;
+                    lex[e].seek_hns = (int64_t)(ex_snap[e].in_ms + rel_ms) * 10000LL;
                     (void)IMFSourceReader_Flush(lex[e].sr, (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM);
                     PROPVARIANT epos; PropVariantInit(&epos); epos.vt = VT_I8; epos.hVal.QuadPart = lex[e].seek_hns;
                     (void)IMFSourceReader_SetCurrentPosition(lex[e].sr, &GUID_NULL, &epos);
@@ -680,11 +725,13 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
             }
         }
 
-        /* Fill active extra audio tracks (Audio 2..4) only when playhead reached their offset! */
+        /* Fill active independent audio pieces (Audio 1..4) when playhead is inside [start_ms, end_ms)! */
         UINT32 any_extra_ready = 0;
         for (uint32_t e = 0; e < ex_cnt; e++) {
             if (!lex[e].sr || !lex[e].pend || ex_snap[e].muted || ex_snap[e].vol_pct == 0u) continue;
             if (tl_ms_now < ex_snap[e].offset_ms) continue;
+            if (ex_snap[e].out_ms > ex_snap[e].in_ms && tl_ms_now >= ex_snap[e].offset_ms + (ex_snap[e].out_ms - ex_snap[e].in_ms)) continue;
+            int64_t ex_end_hns = (ex_snap[e].out_ms > ex_snap[e].in_ms) ? (int64_t)ex_snap[e].out_ms * 10000LL : 0;
             while (!lex[e].eos && lex[e].count < 4096u) {
                 IMFSample *es = NULL; DWORD ef = 0; LONGLONG ets = 0;
                 HRESULT ehr = IMFSourceReader_ReadSample(lex[e].sr, (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, NULL, &ef, &ets, &es);
@@ -693,6 +740,9 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
                     lex[e].eos = 1; break;
                 }
                 if (!es) break;
+                if (ex_end_hns > 0 && ets >= ex_end_hns) {
+                    IMFSample_Release(es); lex[e].eos = 1; break;
+                }
                 IMFMediaBuffer *emb = NULL;
                 if (SUCCEEDED(IMFSample_ConvertToContiguousBuffer(es, &emb)) && emb) {
                     BYTE *edata = NULL; DWORD ecl = 0, eml = 0;
@@ -753,10 +803,20 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
                                 r = ((int32_t)pend[(size_t)idx * 2u + 1] * (int32_t)vol_pct) / 100;
                             }
                             for (uint32_t e = 0; e < ex_cnt; e++) {
-                                if (lex[e].sr && lex[e].pend && !ex_snap[e].muted && tl_ms_now >= ex_snap[e].offset_ms && f < lex[e].count) {
+                                int in_ex = (lex[e].sr && lex[e].pend && !ex_snap[e].muted && tl_ms_now >= ex_snap[e].offset_ms &&
+                                    (ex_snap[e].out_ms <= ex_snap[e].in_ms || tl_ms_now < ex_snap[e].offset_ms + (ex_snap[e].out_ms - ex_snap[e].in_ms)));
+                                if (in_ex && f < lex[e].count) {
                                     UINT32 eidx = (lex[e].head + f) % (UINT32)EX_PEND_CAP;
-                                    l += ((int32_t)lex[e].pend[(size_t)eidx * 2u + 0] * (int32_t)ex_snap[e].vol_pct) / 100;
-                                    r += ((int32_t)lex[e].pend[(size_t)eidx * 2u + 1] * (int32_t)ex_snap[e].vol_pct) / 100;
+                                    int32_t eff_vol = (int32_t)ex_snap[e].vol_pct;
+                                    if ((ex_snap[e].fade_in_ms > 0u || ex_snap[e].fade_out_ms > 0u) && ex_snap[e].out_ms > ex_snap[e].in_ms) {
+                                        uint64_t f_ms = tl_ms_now + ((uint64_t)f * 1000u) / 48000u;
+                                        uint64_t loc_ms = (f_ms > ex_snap[e].offset_ms) ? (f_ms - ex_snap[e].offset_ms) : 0u;
+                                        uint64_t dur_ms = ex_snap[e].out_ms - ex_snap[e].in_ms;
+                                        float fg = bb_ed_fade_alpha(loc_ms, dur_ms, ex_snap[e].fade_in_ms, ex_snap[e].fade_out_ms, ex_snap[e].fade_curve);
+                                        eff_vol = (int32_t)((float)eff_vol * fg + 0.5f);
+                                    }
+                                    l += ((int32_t)lex[e].pend[(size_t)eidx * 2u + 0] * eff_vol) / 100;
+                                    r += ((int32_t)lex[e].pend[(size_t)eidx * 2u + 1] * eff_vol) / 100;
                                 }
                             }
                             if (fade_pos < FADE_FRAMES) {
@@ -773,7 +833,9 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
                         pend_head = (pend_head + adv_p) % (UINT32)PEND_CAP;
                         pend_count -= adv_p;
                         for (uint32_t e = 0; e < ex_cnt; e++) {
-                            if (lex[e].sr && lex[e].pend && !ex_snap[e].muted && tl_ms_now >= ex_snap[e].offset_ms) {
+                            int in_ex = (lex[e].sr && lex[e].pend && !ex_snap[e].muted && tl_ms_now >= ex_snap[e].offset_ms &&
+                                (ex_snap[e].out_ms <= ex_snap[e].in_ms || tl_ms_now < ex_snap[e].offset_ms + (ex_snap[e].out_ms - ex_snap[e].in_ms)));
+                            if (in_ex) {
                                 UINT32 adv_e = want_write < lex[e].count ? want_write : lex[e].count;
                                 lex[e].head = (lex[e].head + adv_e) % (UINT32)EX_PEND_CAP;
                                 lex[e].count -= adv_e;
@@ -805,6 +867,78 @@ aud_exit:
     return 0;
 }
 
+static void gp_calc_sizing_rects(
+    uint32_t disp_w, uint32_t disp_h,
+    uint32_t cx_m, uint32_t cy_m, uint32_t cw_m, uint32_t ch_m,
+    uint32_t turns, uint32_t out_w, uint32_t out_h, uint32_t sizing,
+    RECT *out_src, RECT *out_dst
+) {
+    if (cx_m > 900u) cx_m = 0u;
+    if (cy_m > 900u) cy_m = 0u;
+    if (cw_m < 50u || cx_m + cw_m > 1000u) cw_m = 1000u - cx_m;
+    if (ch_m < 50u || cy_m + ch_m > 1000u) ch_m = 1000u - cy_m;
+    RECT sr = {
+        (LONG)(((uint64_t)disp_w * cx_m) / 1000u), (LONG)(((uint64_t)disp_h * cy_m) / 1000u),
+        (LONG)(((uint64_t)disp_w * (cx_m + cw_m)) / 1000u), (LONG)(((uint64_t)disp_h * (cy_m + ch_m)) / 1000u)
+    };
+    if (sr.right > (LONG)disp_w) sr.right = (LONG)disp_w;
+    if (sr.bottom > (LONG)disp_h) sr.bottom = (LONG)disp_h;
+    if (sr.right <= sr.left + 1) { sr.left = 0; sr.right = (LONG)disp_w; }
+    if (sr.bottom <= sr.top + 1) { sr.top = 0; sr.bottom = (LONG)disp_h; }
+
+    uint32_t t = turns & 3u;
+    uint32_t efw = (uint32_t)(sr.right - sr.left);
+    uint32_t efh = (uint32_t)(sr.bottom - sr.top);
+    uint32_t oaw = (t & 1u) ? efh : efw;
+    uint32_t oah = (t & 1u) ? efw : efh;
+    if (oaw < 2u) oaw = 2u;
+    if (oah < 2u) oah = 2u;
+
+    RECT dr = { 0, 0, (LONG)out_w, (LONG)out_h };
+    if (sizing == 1u) {
+        /* Fill: center-crop source rect to match destination aspect ratio. */
+        double src_ar = (double)oaw / (double)oah;
+        double dst_ar = (double)out_w / (double)(out_h ? out_h : 1u);
+        if (src_ar > dst_ar) {
+            LONG keep = (LONG)((double)oah * dst_ar + 0.5);
+            if (keep < 2) keep = 2;
+            if (t & 1u) {
+                LONG d = (sr.bottom - sr.top - keep) / 2;
+                if (d > 0) { sr.top += d; sr.bottom = sr.top + keep; }
+            } else {
+                LONG d = (sr.right - sr.left - keep) / 2;
+                if (d > 0) { sr.left += d; sr.right = sr.left + keep; }
+            }
+        } else if (src_ar < dst_ar) {
+            LONG keep = (LONG)((double)oaw / dst_ar + 0.5);
+            if (keep < 2) keep = 2;
+            if (t & 1u) {
+                LONG d = (sr.right - sr.left - keep) / 2;
+                if (d > 0) { sr.left += d; sr.right = sr.left + keep; }
+            } else {
+                LONG d = (sr.bottom - sr.top - keep) / 2;
+                if (d > 0) { sr.top += d; sr.bottom = sr.top + keep; }
+            }
+        }
+    } else if (sizing == 0u) {
+        /* Fit: preserve aspect ratio with black bars (even dimensions for NV12). */
+        double sx = (double)out_w / (double)oaw;
+        double sy = (double)out_h / (double)oah;
+        double s = sx < sy ? sx : sy;
+        LONG dw = ((LONG)(oaw * s) + 1) & ~1;
+        LONG dh = ((LONG)(oah * s) + 1) & ~1;
+        if (dw < 2) dw = 2; if (dh < 2) dh = 2;
+        if (dw > (LONG)out_w) dw = (LONG)out_w;
+        if (dh > (LONG)out_h) dh = (LONG)out_h;
+        dr.left = ((LONG)out_w - dw) / 2;
+        dr.top = ((LONG)out_h - dh) / 2;
+        dr.right = dr.left + dw;
+        dr.bottom = dr.top + dh;
+    }
+    *out_src = sr;
+    *out_dst = dr;
+}
+
 static HRESULT gp_present_sample(
     ID3D11VideoDevice *vdev, ID3D11VideoContext *vctx,
     IDXGISwapChain1 *sc,
@@ -814,7 +948,7 @@ static HRESULT gp_present_sample(
     uint32_t coded_w, uint32_t coded_h, uint32_t disp_w, uint32_t disp_h,
     uint32_t sw_w, uint32_t sw_h,
     uint32_t turns, uint32_t flip_x,
-    uint32_t cx_m, uint32_t cy_m, uint32_t cw_m, uint32_t ch_m
+    uint32_t cx_m, uint32_t cy_m, uint32_t cw_m, uint32_t ch_m, uint32_t sizing, float alpha
 ) {
     if (!in_tex || sw_w < 2 || sw_h < 2 || disp_w < 2 || disp_h < 2) return E_INVALIDARG;
     if (!*p_vp || *p_in_w != coded_w || *p_in_h != coded_h || *p_out_w != sw_w || *p_out_h != sw_h) {
@@ -851,31 +985,9 @@ static HRESULT gp_present_sample(
         ID3D11VideoProcessorOutputView_Release(ov); ID3D11Texture2D_Release(bb); return hr;
     }
 
-    if (cx_m > 900u) cx_m = 0u;
-    if (cy_m > 900u) cy_m = 0u;
-    if (cw_m < 50u || cx_m + cw_m > 1000u) cw_m = 1000u - cx_m;
-    if (ch_m < 50u || cy_m + ch_m > 1000u) ch_m = 1000u - cy_m;
-    RECT src_rc = {
-        (LONG)(((uint64_t)disp_w * cx_m) / 1000u), (LONG)(((uint64_t)disp_h * cy_m) / 1000u),
-        (LONG)(((uint64_t)disp_w * (cx_m + cw_m)) / 1000u), (LONG)(((uint64_t)disp_h * (cy_m + ch_m)) / 1000u)
-    };
-    if (src_rc.right > (LONG)disp_w) src_rc.right = (LONG)disp_w;
-    if (src_rc.bottom > (LONG)disp_h) src_rc.bottom = (LONG)disp_h;
-    if (src_rc.right <= src_rc.left + 1) src_rc.right = (LONG)disp_w;
-    if (src_rc.bottom <= src_rc.top + 1) src_rc.bottom = (LONG)disp_h;
-
-    uint32_t eff_w = (uint32_t)(src_rc.right - src_rc.left);
-    uint32_t eff_h = (uint32_t)(src_rc.bottom - src_rc.top);
     uint32_t t = turns & 3u;
-    uint32_t oaw = (t & 1u) ? eff_h : eff_w;
-    uint32_t oah = (t & 1u) ? eff_w : eff_h;
-    double sx = (double)sw_w / (double)oaw, sy = (double)sw_h / (double)oah;
-    double s = sx < sy ? sx : sy;
-    LONG dw = (LONG)(oaw * s), dh = (LONG)(oah * s);
-    if (dw < 2) dw = 2; if (dh < 2) dh = 2;
-    if (dw > (LONG)sw_w) dw = (LONG)sw_w;
-    if (dh > (LONG)sw_h) dh = (LONG)sw_h;
-    RECT dst_rc = { ((LONG)sw_w - dw) / 2, ((LONG)sw_h - dh) / 2, ((LONG)sw_w - dw) / 2 + dw, ((LONG)sw_h - dh) / 2 + dh };
+    RECT src_rc, dst_rc;
+    gp_calc_sizing_rects(disp_w, disp_h, cx_m, cy_m, cw_m, ch_m, t, sw_w, sw_h, sizing, &src_rc, &dst_rc);
     RECT target_rc = { 0, 0, (LONG)sw_w, (LONG)sw_h };
 
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE in_cs; ZeroMemory(&in_cs, sizeof(in_cs));
@@ -893,6 +1005,7 @@ static HRESULT gp_present_sample(
     ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(vctx, *p_vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
     ID3D11VideoContext_VideoProcessorSetStreamRotation(vctx, *p_vp, 0, t != 0u, (D3D11_VIDEO_PROCESSOR_ROTATION)t);
     ID3D11VideoContext_VideoProcessorSetStreamOutputRate(vctx, *p_vp, 0, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE_NORMAL, FALSE, NULL);
+    ID3D11VideoContext_VideoProcessorSetStreamAlpha(vctx, *p_vp, 0, alpha < 0.998f, alpha);
     ID3D11VideoContext1 *vctx1 = NULL;
     if (SUCCEEDED(ID3D11VideoContext_QueryInterface(vctx, &G_IID_ID3D11VideoContext1, (void **)&vctx1)) && vctx1) {
         ID3D11VideoContext1_VideoProcessorSetStreamMirror(vctx1, *p_vp, 0, flip_x != 0u, flip_x != 0u, FALSE);
@@ -1013,8 +1126,16 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
             int force_redraw = InterlockedExchange(&g_gp_force_redraw, 0);
 
             if (ci < 0 || !vis) {
-                /* True 0% CPU when hidden or empty! */
-                WaitForSingleObject(g_gp_ev, INFINITE);
+                /* Inside an empty video gap while visible: clear swapchain to crisp black! */
+                if (ci < 0 && vis && g_gp_clip_count > 0 && (has_last_nv12 || do_seek || force_redraw)) {
+                    gpu_clear_swapchain(dev, ctx, sc);
+                    has_last_nv12 = 0;
+                }
+                if (playing && vis) {
+                    WaitForSingleObject(g_gp_ev, 16);
+                } else {
+                    WaitForSingleObject(g_gp_ev, INFINITE);
+                }
                 continue;
             }
             InterlockedExchange(&g_gp_cur_clip_idx, (LONG)ci);
@@ -1051,12 +1172,17 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                 prev_playing = 1;
                 fps_win_start = gpu_qpc_now_hns(); fps_count = 0;
             }
-            /* Deterministic instant re-present from g_last_nv12 VRAM cache (Resize, Paint, Alt+Tab, Rotate)! */
-            if (!playing && force_redraw && !do_seek && has_last_nv12 && g_last_nv12) {
+            uint64_t tl_ms_now_v = (uint64_t)(pos_hns / 10000LL);
+            uint64_t clip_loc_ms = (tl_ms_now_v > clip.tl_start_ms) ? (tl_ms_now_v - clip.tl_start_ms) : 0u;
+            float live_alpha = bb_ed_fade_alpha(clip_loc_ms, clip.tl_dur_ms, clip.fade_in_ms, clip.fade_out_ms, clip.fade_curve);
+
+            /* Deterministic instant re-present from g_last_nv12 VRAM cache (Resize, Paint, Alt+Tab, Rotate, Freeze)! */
+            if (((!playing && force_redraw && !do_seek) || (clip.is_still && !do_seek && last_ts >= 0)) && has_last_nv12 && g_last_nv12) {
                 HRESULT hr_p = gp_present_sample(vdev, vctx, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
                     g_last_nv12, 0, last_cw, last_ch, last_dw, last_dh, sc_w, sc_h,
-                    clip.turns, clip.flip_x, clip.cx_m, clip.cy_m, clip.cw_m, clip.ch_m);
+                    clip.turns, clip.flip_x, clip.cx_m, clip.cy_m, clip.cw_m, clip.ch_m, clip.sizing, live_alpha);
                 if (gp_is_device_lost(hr_p)) { device_lost = 1; break; }
+                if (playing && clip.is_still) gpu_sleep_hns(htimer, 160000LL);
                 continue;
             }
 
@@ -1143,7 +1269,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
 
                         HRESULT hr_p = gp_present_sample(vdev, vctx, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
                             tex, sub, coded_w, coded_h, disp_w, disp_h, sc_w, sc_h,
-                            clip.turns, clip.flip_x, clip.cx_m, clip.cy_m, clip.cw_m, clip.ch_m);
+                            clip.turns, clip.flip_x, clip.cx_m, clip.cy_m, clip.cw_m, clip.ch_m, clip.sizing, live_alpha);
                         if (gp_is_device_lost(hr_p)) {
                             ID3D11Texture2D_Release(tex); IMFDXGIBuffer_Release(db); IMFMediaBuffer_Release(mb); IMFSample_Release(samp);
                             device_lost = 1; break;
@@ -1282,8 +1408,8 @@ void bb_ed_gpu_set_timeline(const uint8_t *spec_utf8, size_t spec_len, int32_t t
         while (*p && g_gp_clip_count < GPU_MAX_CLIPS) {
             char *nl = strchr(p, '\n'); if (nl) *nl = 0;
             if (*p) {
-                char *f[12] = { 0 }; int nf = 0; char *q = p; f[nf++] = q;
-                while (*q && nf < 12) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
+                char *f[19] = { 0 }; int nf = 0; char *q = p; f[nf++] = q;
+                while (*q && nf < 19) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
                 if (nf >= 12) {
                     GpuClip *c = &g_gp_clips[g_gp_clip_count];
                     if (gpu_utf8_to_wide((const uint8_t *)f[0], strlen(f[0]), c->path, MAX_PATH) > 0) {
@@ -1299,10 +1425,18 @@ void bb_ed_gpu_set_timeline(const uint8_t *spec_utf8, size_t spec_len, int32_t t
                         c->cy_m = (uint32_t)strtoul(f[9], NULL, 10);
                         c->cw_m = (uint32_t)strtoul(f[10], NULL, 10);
                         c->ch_m = (uint32_t)strtoul(f[11], NULL, 10);
+                        c->is_still    = (nf >= 14) ? (uint32_t)strtoul(f[13], NULL, 10) : 0u;
+                        c->fade_in_ms  = (nf >= 15) ? (uint32_t)strtoul(f[14], NULL, 10) : 0u;
+                        c->fade_out_ms = (nf >= 16) ? (uint32_t)strtoul(f[15], NULL, 10) : 0u;
+                        c->fade_curve  = (nf >= 17) ? (uint32_t)strtoul(f[16], NULL, 10) : 0u;
+                        c->track_idx   = (nf >= 18) ? (uint32_t)strtoul(f[17], NULL, 10) : 0u;
+                        c->sizing      = (nf >= 19) ? (uint32_t)strtoul(f[18], NULL, 10) : 0u;
+                        if (c->sizing > 2u) c->sizing = 0u;
                         uint64_t raw = c->out_ms > c->in_ms ? (c->out_ms - c->in_ms) : 100u;
-                        c->tl_start_ms = acc_ms;
-                        c->tl_dur_ms = (raw * 100u + c->speed_pct / 2u) / c->speed_pct;
-                        acc_ms += c->tl_dur_ms;
+                        c->tl_dur_ms = c->is_still ? raw : ((raw * 100u + c->speed_pct / 2u) / c->speed_pct);
+                        if (nf >= 13) { c->tl_start_ms = strtoull(f[12], NULL, 10); }
+                        else { c->tl_start_ms = acc_ms; }
+                        if (c->tl_start_ms + c->tl_dur_ms > acc_ms) acc_ms = c->tl_start_ms + c->tl_dur_ms;
                         g_gp_clip_count++;
                     }
                 }
@@ -1329,21 +1463,40 @@ void bb_ed_gpu_set_extra_audio(const uint8_t *spec_utf8, size_t spec_len) {
     }
     EnterCriticalSection(&g_gp_cs);
     g_gp_extra_count = 0;
+    g_gp_extra_end_ms = 0;
     ZeroMemory(g_gp_extra, sizeof(g_gp_extra));
     if (copy) {
         char *p = copy;
         while (*p && g_gp_extra_count < GPU_MAX_EXTRA_AUDIO) {
             char *nl = strchr(p, '\n'); if (nl) *nl = 0;
             if (*p) {
-                char *f[4] = { 0 }; int nf = 0; char *q = p; f[nf++] = q;
-                while (*q && nf < 4) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
+                char *f[10] = { 0 }; int nf = 0; char *q = p; f[nf++] = q;
+                while (*q && nf < 10) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
                 if (nf >= 4 && f[0][0] != 0) {
                     GpuExtraAudio *ea = &g_gp_extra[g_gp_extra_count];
                     if (gpu_utf8_to_wide((const uint8_t *)f[0], strlen(f[0]), ea->path, MAX_PATH) > 0) {
                         ea->offset_ms = strtoull(f[1], NULL, 10);
-                        ea->vol_pct = (uint32_t)strtoul(f[2], NULL, 10);
+                        if (nf >= 6) {
+                            ea->in_ms   = strtoull(f[2], NULL, 10);
+                            ea->out_ms  = strtoull(f[3], NULL, 10);
+                            ea->vol_pct = (uint32_t)strtoul(f[4], NULL, 10);
+                            ea->muted   = (uint32_t)strtoul(f[5], NULL, 10);
+                        } else {
+                            ea->in_ms   = 0;
+                            ea->out_ms  = 0;
+                            ea->vol_pct = (uint32_t)strtoul(f[2], NULL, 10);
+                            ea->muted   = (uint32_t)strtoul(f[3], NULL, 10);
+                        }
+                        ea->fade_in_ms  = (nf >= 7) ? (uint32_t)strtoul(f[6], NULL, 10) : 0u;
+                        ea->fade_out_ms = (nf >= 8) ? (uint32_t)strtoul(f[7], NULL, 10) : 0u;
+                        ea->fade_curve  = (nf >= 9) ? (uint32_t)strtoul(f[8], NULL, 10) : 0u;
+                        ea->speed_pct   = (nf >= 10) ? (uint32_t)strtoul(f[9], NULL, 10) : 100u;
+                        if (ea->speed_pct < 25u) ea->speed_pct = 100u;
                         if (ea->vol_pct > 200u) ea->vol_pct = 200u;
-                        ea->muted = (uint32_t)strtoul(f[3], NULL, 10);
+                        if (ea->out_ms > ea->in_ms) {
+                            uint64_t ae = ea->offset_ms + ((ea->out_ms - ea->in_ms) * 100u) / ea->speed_pct;
+                            if (ae > g_gp_extra_end_ms) g_gp_extra_end_ms = ae;
+                        }
                         g_gp_extra_count++;
                     }
                 }
@@ -1363,7 +1516,8 @@ void bb_ed_gpu_set_playing(int32_t playing) {
     EnterCriticalSection(&g_gp_cs);
     int64_t cur = gp_current_pos_hns_locked();
     if (playing && !g_gp_playing) {
-        int64_t tot = (int64_t)g_gp_total_ms * 10000LL;
+        uint64_t eff_tot_ms = g_gp_extra_end_ms > g_gp_total_ms ? g_gp_extra_end_ms : g_gp_total_ms;
+        int64_t tot = (int64_t)eff_tot_ms * 10000LL;
         if (tot > 0 && cur >= tot) { cur = 0; g_gp_pos_hns = 0; InterlockedExchange(&g_gp_seek_dirty, 1); InterlockedIncrement(&g_gp_seek_gen); }
         g_gp_epoch_qpc_hns = gpu_qpc_now_hns();
         g_gp_epoch_pos_hns = cur;
@@ -1381,7 +1535,8 @@ void bb_ed_gpu_set_playing(int32_t playing) {
 void bb_ed_gpu_seek_ms(uint64_t pos_ms) {
     gp_ensure_init();
     EnterCriticalSection(&g_gp_cs);
-    if (g_gp_total_ms > 0 && pos_ms > g_gp_total_ms) pos_ms = g_gp_total_ms;
+    uint64_t eff_tot_ms = g_gp_extra_end_ms > g_gp_total_ms ? g_gp_extra_end_ms : g_gp_total_ms;
+    if (eff_tot_ms > 0 && pos_ms > eff_tot_ms) pos_ms = eff_tot_ms;
     int64_t hns = (int64_t)pos_ms * 10000LL;
     g_gp_pos_hns = hns;
     g_gp_epoch_pos_hns = hns;
@@ -1423,7 +1578,7 @@ void bb_ed_gpu_close(void) {
     if (g_gp_hwnd) { DestroyWindow(g_gp_hwnd); g_gp_hwnd = NULL; }
     if (g_gp_ev) { CloseHandle(g_gp_ev); g_gp_ev = NULL; }
     if (g_gp_aud_ev) { CloseHandle(g_gp_aud_ev); g_gp_aud_ev = NULL; }
-    g_gp_clip_count = 0; g_gp_total_ms = 0; g_gp_playing = 0; g_gp_pos_hns = 0;
+    g_gp_clip_count = 0; g_gp_total_ms = 0; g_gp_extra_end_ms = 0; g_gp_playing = 0; g_gp_pos_hns = 0;
     InterlockedExchange(&g_gp_first_presented, 0);
     InterlockedExchange(&g_gp_active, 0);
     InterlockedExchange(&g_gp_failed, 0);
@@ -1440,48 +1595,6 @@ void bb_ed_gpu_close(void) {
    - Fails cleanly if any segment fails to open (never silently drops clips).
    ========================================================================= */
 
-static int gpu_seg_has_audio(const wchar_t *wpath) {
-    IMFSourceReader *sr = NULL;
-    if (FAILED(MFCreateSourceReaderFromURL(wpath, NULL, &sr)) || !sr) return 0;
-    IMFMediaType *mt = NULL;
-    int has = SUCCEEDED(IMFSourceReader_GetNativeMediaType(sr, (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, &mt)) && mt != NULL;
-    if (mt) IMFMediaType_Release(mt);
-    IMFSourceReader_Release(sr);
-    return has;
-}
-
-static void gpu_write_silence(IMFSinkWriter *writer, DWORD a_idx, int64_t start_hns, int64_t end_hns, void *mx) {
-    if (end_hns <= start_hns) return;
-    int64_t cur = start_hns;
-    const UINT32 chunk_frames = 1024u;
-    const DWORD chunk_bytes = chunk_frames * 4u;
-    const int64_t chunk_hns = ((int64_t)chunk_frames * 10000000LL) / 48000LL;
-    while (cur < end_hns) {
-        int64_t rem = end_hns - cur;
-        DWORD bytes = rem >= chunk_hns ? chunk_bytes : (DWORD)(((rem * 48000LL) / 10000000LL) * 4LL);
-        if (bytes < 4u) break;
-        IMFMediaBuffer *mb = NULL;
-        if (FAILED(MFCreateMemoryBuffer(bytes, &mb)) || !mb) break;
-        BYTE *p = NULL;
-        if (SUCCEEDED(IMFMediaBuffer_Lock(mb, &p, NULL, NULL)) && p) {
-            memset(p, 0, bytes);
-            if (mx) bb_ed_exp_mixer_mix(mx, cur, (int16_t *)(void *)p, bytes / 4u, 0u);
-            IMFMediaBuffer_Unlock(mb);
-            IMFMediaBuffer_SetCurrentLength(mb, bytes);
-            IMFSample *s = NULL;
-            if (SUCCEEDED(MFCreateSample(&s)) && s) {
-                IMFSample_AddBuffer(s, mb);
-                IMFSample_SetSampleTime(s, cur);
-                IMFSample_SetSampleDuration(s, rem >= chunk_hns ? chunk_hns : rem);
-                (void)IMFSinkWriter_WriteSample(writer, a_idx, s);
-                IMFSample_Release(s);
-            }
-        }
-        IMFMediaBuffer_Release(mb);
-        cur += chunk_hns;
-    }
-}
-
 int32_t bb_ed_export_gpu_try(
     const void *segs_void, uint32_t seg_count, size_t seg_stride,
     const wchar_t *dst_w, const wchar_t *tmp_w,
@@ -1493,6 +1606,14 @@ int32_t bb_ed_export_gpu_try(
         uint64_t in_ms, out_ms;
         uint32_t speed_pct, vol_pct, muted, turns, flip_x;
         uint32_t cx_m, cy_m, cw_m, ch_m;
+        uint64_t start_ms;
+        int has_start;
+        uint32_t is_still;
+        uint32_t fade_in_ms;
+        uint32_t fade_out_ms;
+        uint32_t fade_curve;
+        uint32_t track_idx;
+        uint32_t sizing;
     } GSeg;
     if (!segs_void || seg_count == 0 || !dst_w || !tmp_w) return -100;
 
@@ -1523,7 +1644,7 @@ int32_t bb_ed_export_gpu_try(
     if (!has_any_audio) {
         for (uint32_t i = 0; i < seg_count; i++) {
             const GSeg *sg = (const GSeg *)((const uint8_t *)segs_void + (size_t)i * seg_stride);
-            if (!sg->muted && sg->speed_pct == 100u && gpu_seg_has_audio(sg->src)) {
+            if (!sg->muted && sg->speed_pct == 100u && bb_ed_seg_has_audio(sg->src)) {
                 has_any_audio = 1; break;
             }
         }
@@ -1532,7 +1653,7 @@ int32_t bb_ed_export_gpu_try(
     IMFAttributes *sw_attr = NULL;
     MFCreateAttributes(&sw_attr, 2);
     IMFAttributes_SetUINT32(sw_attr, &G_MF_RW_ENABLE_HW, 1u);
-    IMFAttributes_SetUnknown(sw_attr, &G_MF_SW_D3D_MANAGER, (IUnknown *)dm);
+    IMFAttributes_SetUnknown(sw_attr, &G_MF_SR_D3D_MANAGER, (IUnknown *)dm);
     IMFSinkWriter *writer = NULL;
     HRESULT hr = MFCreateSinkWriterFromURL(tmp_w, NULL, sw_attr, &writer);
     IMFAttributes_Release(sw_attr);
@@ -1589,6 +1710,8 @@ int32_t bb_ed_export_gpu_try(
     if (FAILED(hr) || FAILED(IMFSinkWriter_BeginWriting(writer))) {
         IMFSinkWriter_Release(writer); DeleteFileW(tmp_w); goto gpu_exp_cleanup;
     }
+    BBICodecAPI *v_codec_api = NULL;
+    (void)IMFSinkWriter_GetServiceForStream(writer, v_idx, &GUID_NULL, &G_IID_ICodecAPI, (void **)&v_codec_api);
 
     enum { NV12_RING = 4 };
     D3D11_TEXTURE2D_DESC otd; ZeroMemory(&otd, sizeof(otd));
@@ -1607,12 +1730,49 @@ int32_t bb_ed_export_gpu_try(
         }
     }
 
+    /* Detect multi-track or overlapping segments (composite path). */
+    int has_composite = 0;
+    {
+        uint64_t gs[GPU_MAX_CLIPS], ge[GPU_MAX_CLIPS], gcur = 0;
+        uint32_t lim = seg_count < GPU_MAX_CLIPS ? seg_count : GPU_MAX_CLIPS;
+        for (uint32_t i = 0; i < lim; i++) {
+            const GSeg *sg = (const GSeg *)((const uint8_t *)segs_void + (size_t)i * seg_stride);
+            if (sg->track_idx > 0u) { has_composite = 1; break; }
+            uint64_t raw = (sg->out_ms > sg->in_ms) ? (sg->out_ms - sg->in_ms) : 100u;
+            uint32_t sp = sg->speed_pct >= 25u ? sg->speed_pct : 100u;
+            uint64_t dur = sg->is_still ? raw : ((raw * 100u) / sp);
+            gs[i] = sg->has_start ? sg->start_ms : gcur;
+            ge[i] = gs[i] + dur;
+            if (ge[i] > gcur) gcur = ge[i];
+        }
+        if (!has_composite) {
+            for (uint32_t i = 0; i < lim && !has_composite; i++) {
+                for (uint32_t j = i + 1; j < lim; j++) {
+                    if (gs[i] < ge[j] && gs[j] < ge[i]) { has_composite = 1; break; }
+                }
+            }
+        }
+        /* Route multi-clip editor exports (all video segments muted, audio in exp_mx)
+           through the uniform-cadence composite path so mixed-res/fps cuts switch
+           immediately instead of triggering NVENC single-pass P-skip hold until IDR. */
+        if (!has_composite && seg_count > 1u && lim == seg_count) {
+            int all_v_muted = 1;
+            for (uint32_t i = 0; i < lim; i++) {
+                const GSeg *sg = (const GSeg *)((const uint8_t *)segs_void + (size_t)i * seg_stride);
+                if (!sg->muted && sg->speed_pct == 100u) { all_v_muted = 0; break; }
+            }
+            if (all_v_muted) has_composite = 1;
+        }
+    }
+
     int64_t total_out_hns = 0;
     for (uint32_t i = 0; i < seg_count; i++) {
         const GSeg *sg = (const GSeg *)((const uint8_t *)segs_void + (size_t)i * seg_stride);
         uint64_t raw = (sg->out_ms > sg->in_ms) ? (sg->out_ms - sg->in_ms) : 100u;
         uint32_t sp = sg->speed_pct >= 25u ? sg->speed_pct : 100u;
-        total_out_hns += (int64_t)((raw * 100u) / sp) * 10000LL;
+        int64_t dur_hns = sg->is_still ? (int64_t)raw * 10000LL : (int64_t)((raw * 100u) / sp) * 10000LL;
+        int64_t start_hns = sg->has_start ? (int64_t)sg->start_ms * 10000LL : total_out_hns;
+        if (start_hns + dur_hns > total_out_hns) total_out_hns = start_hns + dur_hns;
     }
     if (total_out_hns < 1) total_out_hns = 1;
 
@@ -1624,8 +1784,303 @@ int32_t bb_ed_export_gpu_try(
     uint32_t vp_iw = 0, vp_ih = 0;
     int open_fail = 0;
 
+    if (has_composite) {
+        /* Multi-stream D3D11 VideoProcessor composite (crossfades & Video 2..4 over Video 1).
+           Falls back cleanly (-100) to win_editor_mf.c CPU composite if driver lacks alpha streams. */
+        typedef struct {
+            const GSeg *sg;
+            uint64_t start_ms, dur_ms, end_ms;
+            IMFSourceReader *sr;
+            uint32_t disp_w, disp_h, coded_w, coded_h;
+            ID3D11Texture2D *last_tex;
+            int has_last, eof, failed, open_tried;
+            int64_t last_src_hns;
+        } GCompSlot;
+        GCompSlot *slots = (GCompSlot *)calloc(seg_count < GPU_MAX_CLIPS ? seg_count : GPU_MAX_CLIPS, sizeof(GCompSlot));
+        uint32_t nsl = slots ? (seg_count < GPU_MAX_CLIPS ? seg_count : GPU_MAX_CLIPS) : 0u;
+        if (!slots) { open_fail = -100; } else {
+        uint64_t gcur = 0;
+        uint32_t max_in_w = ow, max_in_h = oh;
+        for (uint32_t i = 0; i < nsl; i++) {
+            const GSeg *sg = (const GSeg *)((const uint8_t *)segs_void + (size_t)i * seg_stride);
+            uint64_t raw = (sg->out_ms > sg->in_ms) ? (sg->out_ms - sg->in_ms) : 100u;
+            uint32_t sp = sg->speed_pct >= 25u ? sg->speed_pct : 100u;
+            uint64_t dur = sg->is_still ? raw : ((raw * 100u) / sp);
+            uint64_t st = sg->has_start ? sg->start_ms : gcur;
+            slots[i].sg = sg;
+            slots[i].start_ms = st;
+            slots[i].dur_ms = dur;
+            slots[i].end_ms = st + dur;
+            if (st + dur > gcur) gcur = st + dur;
+        }
+        /* Insertion sort by (track_idx asc, start_ms asc). */
+        for (uint32_t i = 1; i < nsl; i++) {
+            GCompSlot key = slots[i];
+            int j = (int)i - 1;
+            while (j >= 0 && (slots[j].sg->track_idx > key.sg->track_idx ||
+                   (slots[j].sg->track_idx == key.sg->track_idx && slots[j].start_ms > key.start_ms))) {
+                slots[j + 1] = slots[j];
+                j--;
+            }
+            slots[j + 1] = key;
+        }
+        /* Check hardware alpha-stream cap once with a probe enumerator. */
+        D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd0; ZeroMemory(&cd0, sizeof(cd0));
+        cd0.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+        cd0.InputWidth = max_in_w; cd0.InputHeight = max_in_h;
+        cd0.OutputWidth = ow; cd0.OutputHeight = oh;
+        cd0.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
+        D3D11_VIDEO_PROCESSOR_CAPS caps; ZeroMemory(&caps, sizeof(caps));
+        if (FAILED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(vdev, &cd0, &vpe)) || !vpe ||
+            FAILED(ID3D11VideoProcessorEnumerator_GetVideoProcessorCaps(vpe, &caps)) ||
+            caps.MaxInputStreams < 4u || (caps.FeatureCaps & D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_ALPHA_STREAM) == 0u ||
+            FAILED(ID3D11VideoDevice_CreateVideoProcessor(vdev, vpe, 0, &vp)) || !vp) {
+            open_fail = -100;
+        } else {
+            vp_iw = max_in_w; vp_ih = max_in_h;
+            int64_t t_hns = 0;
+            while (t_hns < total_out_hns && (!cancel_flag || InterlockedCompareExchange(cancel_flag, 0, 0) == 0)) {
+                uint64_t t_ms = (uint64_t)(t_hns / 10000LL);
+                D3D11_VIDEO_PROCESSOR_STREAM sts[8];
+                ID3D11VideoProcessorInputView *ivs[8] = { 0 };
+                ZeroMemory(sts, sizeof(sts));
+                UINT ns = 0;
+                int need_resize_vp = 0;
+                for (uint32_t i = 0; i < nsl; i++) {
+                    GCompSlot *cs = &slots[i];
+                    if (t_ms < cs->start_ms || t_ms >= cs->end_ms) {
+                        if (t_ms >= cs->end_ms && cs->sr) {
+                            IMFSourceReader_Release(cs->sr); cs->sr = NULL;
+                            if (cs->last_tex) { ID3D11Texture2D_Release(cs->last_tex); cs->last_tex = NULL; }
+                            cs->eof = 1;
+                        }
+                        continue;
+                    }
+                    if (ns >= 8u || ns >= caps.MaxInputStreams) continue;
+                    const GSeg *sg = cs->sg;
+                    if (!cs->open_tried) {
+                        cs->open_tried = 1;
+                        uint32_t sfps = 0; uint64_t sdur = 0;
+                        cs->sr = gpu_open_nv12_reader(sg->src, dm, &cs->disp_w, &cs->disp_h, &sfps, &sdur);
+                        if (!cs->sr) { cs->failed = 1; continue; }
+                        PROPVARIANT pos; PropVariantInit(&pos); pos.vt = VT_I8;
+                        pos.hVal.QuadPart = (int64_t)sg->in_ms * 10000LL;
+                        (void)IMFSourceReader_SetCurrentPosition(cs->sr, &GUID_NULL, &pos);
+                        PropVariantClear(&pos);
+                        cs->last_src_hns = -1;
+                    }
+                    if (cs->failed) continue;
+                    uint64_t loc_ms = t_ms - cs->start_ms;
+                    uint32_t sp = sg->speed_pct >= 25u ? sg->speed_pct : 100u;
+                    int64_t want_src = sg->is_still ? (int64_t)sg->in_ms * 10000LL : (int64_t)(sg->in_ms + (loc_ms * sp) / 100u) * 10000LL;
+                    if (!(sg->is_still && cs->has_last) && (!cs->has_last || (!cs->eof && want_src > cs->last_src_hns + 40000LL))) {
+                        for (int tr = 0; tr < 180 && !cs->eof; tr++) {
+                            DWORD flags = 0; LONGLONG ts = 0; IMFSample *samp = NULL;
+                            HRESULT rhr = IMFSourceReader_ReadSample(cs->sr, (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, NULL, &flags, &ts, &samp);
+                            if (FAILED(rhr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
+                                cs->eof = 1; if (samp) IMFSample_Release(samp); break;
+                            }
+                            if (!samp) continue;
+                            if (cs->has_last && !sg->is_still && ts + 40000LL < want_src) { IMFSample_Release(samp); continue; }
+                            IMFMediaBuffer *mb = NULL;
+                            if (SUCCEEDED(IMFSample_GetBufferByIndex(samp, 0, &mb)) && mb) {
+                                IMFDXGIBuffer *db = NULL;
+                                if (SUCCEEDED(IMFMediaBuffer_QueryInterface(mb, &G_IID_IMFDXGIBuffer, (void **)&db)) && db) {
+                                    ID3D11Texture2D *itex = NULL; UINT isub = 0;
+                                    if (SUCCEEDED(IMFDXGIBuffer_GetResource(db, &G_IID_ID3D11Texture2D, (void **)&itex)) && itex) {
+                                        (void)IMFDXGIBuffer_GetSubresourceIndex(db, &isub);
+                                        D3D11_TEXTURE2D_DESC itd; ZeroMemory(&itd, sizeof(itd));
+                                        ID3D11Texture2D_GetDesc(itex, &itd);
+                                        if (!cs->last_tex || cs->coded_w != itd.Width || cs->coded_h != itd.Height) {
+                                            if (cs->last_tex) { ID3D11Texture2D_Release(cs->last_tex); cs->last_tex = NULL; }
+                                            D3D11_TEXTURE2D_DESC cd; ZeroMemory(&cd, sizeof(cd));
+                                            cd.Width = itd.Width; cd.Height = itd.Height; cd.MipLevels = 1; cd.ArraySize = 1;
+                                            cd.Format = DXGI_FORMAT_NV12; cd.SampleDesc.Count = 1;
+                                            cd.Usage = D3D11_USAGE_DEFAULT; cd.BindFlags = D3D11_BIND_DECODER;
+                                            if (FAILED(ID3D11Device_CreateTexture2D(dev, &cd, NULL, &cs->last_tex))) {
+                                                cd.BindFlags = 0u;
+                                                (void)ID3D11Device_CreateTexture2D(dev, &cd, NULL, &cs->last_tex);
+                                            }
+                                            if (cs->last_tex) { cs->coded_w = itd.Width; cs->coded_h = itd.Height; }
+                                        }
+                                        if (cs->last_tex) {
+                                            ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)cs->last_tex, 0, 0, 0, 0, (ID3D11Resource *)itex, isub, NULL);
+                                            cs->has_last = 1; cs->last_src_hns = ts;
+                                            if (cs->coded_w > vp_iw) { max_in_w = cs->coded_w; need_resize_vp = 1; }
+                                            if (cs->coded_h > vp_ih) { max_in_h = cs->coded_h; need_resize_vp = 1; }
+                                        }
+                                        ID3D11Texture2D_Release(itex);
+                                    }
+                                    IMFDXGIBuffer_Release(db);
+                                }
+                                IMFMediaBuffer_Release(mb);
+                            }
+                            IMFSample_Release(samp);
+                            if (sg->is_still && cs->has_last) break;
+                            if (cs->has_last && ts >= want_src - 40000LL) break;
+                        }
+                    }
+                    if (!cs->has_last || !cs->last_tex) continue;
+                    float alpha = bb_ed_fade_alpha(loc_ms, cs->dur_ms, sg->fade_in_ms, sg->fade_out_ms, sg->fade_curve);
+                    if (alpha <= 0.002f) continue;
+                    if (need_resize_vp) {
+                        need_resize_vp = 0;
+                        for (UINT k = 0; k < ns; k++) if (ivs[k]) { ID3D11VideoProcessorInputView_Release(ivs[k]); ivs[k] = NULL; }
+                        ns = 0;
+                        if (vp) { ID3D11VideoProcessor_Release(vp); vp = NULL; }
+                        if (vpe) { ID3D11VideoProcessorEnumerator_Release(vpe); vpe = NULL; }
+                        D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd; ZeroMemory(&cd, sizeof(cd));
+                        cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+                        cd.InputWidth = max_in_w; cd.InputHeight = max_in_h;
+                        cd.OutputWidth = ow; cd.OutputHeight = oh;
+                        cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
+                        if (SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(vdev, &cd, &vpe)) && vpe) {
+                            (void)ID3D11VideoDevice_CreateVideoProcessor(vdev, vpe, 0, &vp);
+                            vp_iw = max_in_w; vp_ih = max_in_h;
+                        }
+                        i = (uint32_t)-1;
+                        continue;
+                    }
+                    if (!vp || !vpe) continue;
+                    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd; ZeroMemory(&ivd, sizeof(ivd));
+                    ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+                    if (FAILED(ID3D11VideoDevice_CreateVideoProcessorInputView(vdev, (ID3D11Resource *)cs->last_tex, vpe, &ivd, &ivs[ns])) || !ivs[ns]) {
+                        continue;
+                    }
+                    ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(vctx, vp, ns, FALSE);
+                    uint32_t t = sg->turns & 3u;
+                    RECT sr_rc, dr_rc;
+                    gp_calc_sizing_rects(cs->disp_w, cs->disp_h, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m, t, ow, oh, sg->sizing, &sr_rc, &dr_rc);
+                    D3D11_VIDEO_PROCESSOR_COLOR_SPACE pcs; ZeroMemory(&pcs, sizeof(pcs));
+                    pcs.YCbCr_Matrix = 1; pcs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+                    ID3D11VideoContext_VideoProcessorSetStreamColorSpace(vctx, vp, ns, &pcs);
+                    ID3D11VideoContext_VideoProcessorSetStreamSourceRect(vctx, vp, ns, TRUE, &sr_rc);
+                    ID3D11VideoContext_VideoProcessorSetStreamDestRect(vctx, vp, ns, TRUE, &dr_rc);
+                    ID3D11VideoContext_VideoProcessorSetStreamRotation(vctx, vp, ns, t != 0u, (D3D11_VIDEO_PROCESSOR_ROTATION)t);
+                    ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(vctx, vp, ns, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+                    ID3D11VideoContext_VideoProcessorSetStreamOutputRate(vctx, vp, ns, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE_NORMAL, FALSE, NULL);
+                    ID3D11VideoContext_VideoProcessorSetStreamAlpha(vctx, vp, ns, alpha < 0.998f, alpha);
+                    {
+                        ID3D11VideoContext1 *vc1 = NULL;
+                        if (SUCCEEDED(ID3D11VideoContext_QueryInterface(vctx, &G_IID_ID3D11VideoContext1, (void **)&vc1)) && vc1) {
+                            ID3D11VideoContext1_VideoProcessorSetStreamMirror(vc1, vp, ns, sg->flip_x != 0u, sg->flip_x != 0u, FALSE);
+                            ID3D11VideoContext1_Release(vc1);
+                        }
+                    }
+                    sts[ns].Enable = TRUE;
+                    sts[ns].pInputSurface = ivs[ns];
+                    ns++;
+                }
+                if (ns == 0u) {
+                    DWORD nv12_sz = (ow * oh * 3u) / 2u;
+                    IMFMediaBuffer *gmb = NULL;
+                    if (SUCCEEDED(MFCreateMemoryBuffer(nv12_sz, &gmb)) && gmb) {
+                        BYTE *gp = NULL;
+                        if (SUCCEEDED(IMFMediaBuffer_Lock(gmb, &gp, NULL, NULL)) && gp) {
+                            memset(gp, 16, (size_t)ow * oh);
+                            memset(gp + (size_t)ow * oh, 128, (size_t)ow * oh / 2u);
+                            IMFMediaBuffer_Unlock(gmb);
+                            IMFMediaBuffer_SetCurrentLength(gmb, nv12_sz);
+                            IMFSample *gs = NULL;
+                            if (SUCCEEDED(MFCreateSample(&gs)) && gs) {
+                                IMFSample_AddBuffer(gs, gmb);
+                                IMFSample_SetSampleTime(gs, t_hns);
+                                IMFSample_SetSampleDuration(gs, frame_dur_hns);
+                                if (SUCCEEDED(IMFSinkWriter_WriteSample(writer, v_idx, gs))) v_written++;
+                                IMFSample_Release(gs);
+                            }
+                        }
+                        IMFMediaBuffer_Release(gmb);
+                    }
+                } else if (vp && vpe) {
+                    /* Allocate a per-frame NV12 texture so async NVENC/MFT never reads an overwritten ring slot! */
+                    ID3D11Texture2D *cur_out = NULL;
+                    if (FAILED(ID3D11Device_CreateTexture2D(dev, &otd, NULL, &cur_out)) || !cur_out) {
+                        cur_out = out_nv12[v_written & (NV12_RING - 1)];
+                        ID3D11Texture2D_AddRef(cur_out);
+                    }
+                    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovd; ZeroMemory(&ovd, sizeof(ovd));
+                    ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+                    ID3D11VideoProcessorOutputView *ov = NULL;
+                    if (SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorOutputView(vdev, (ID3D11Resource *)cur_out, vpe, &ovd, &ov)) && ov) {
+                        RECT tg_rc = { 0, 0, (LONG)ow, (LONG)oh };
+                        D3D11_VIDEO_COLOR bcol; ZeroMemory(&bcol, sizeof(bcol)); bcol.RGBA.A = 1.0f;
+                        D3D11_VIDEO_PROCESSOR_COLOR_SPACE ocs; ZeroMemory(&ocs, sizeof(ocs));
+                        ocs.YCbCr_Matrix = 1; ocs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+                        ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(vctx, vp, FALSE, &bcol);
+                        ID3D11VideoContext_VideoProcessorSetOutputColorSpace(vctx, vp, &ocs);
+                        ID3D11VideoContext_VideoProcessorSetOutputTargetRect(vctx, vp, TRUE, &tg_rc);
+                        if (SUCCEEDED(ID3D11VideoContext_VideoProcessorBlt(vctx, vp, ov, 0, ns, sts))) {
+                            IMFMediaBuffer *omb = NULL;
+                            if (SUCCEEDED(MFCreateDXGISurfaceBuffer(&G_IID_ID3D11Texture2D, (IUnknown *)cur_out, 0, FALSE, &omb)) && omb) {
+                                IMF2DBuffer *b2d = NULL; DWORD clen = 0;
+                                if (SUCCEEDED(IMFMediaBuffer_QueryInterface(omb, &G_IID_IMF2DBuffer, (void **)&b2d)) && b2d) {
+                                    if (SUCCEEDED(IMF2DBuffer_GetContiguousLength(b2d, &clen)) && clen > 0) (void)IMFMediaBuffer_SetCurrentLength(omb, clen);
+                                    IMF2DBuffer_Release(b2d);
+                                }
+                                IMFSample *os = NULL;
+                                if (SUCCEEDED(MFCreateSample(&os)) && os) {
+                                    IMFSample_AddBuffer(os, omb);
+                                    IMFSample_SetSampleTime(os, t_hns);
+                                    IMFSample_SetSampleDuration(os, frame_dur_hns);
+                                    if (SUCCEEDED(IMFSinkWriter_WriteSample(writer, v_idx, os))) v_written++;
+                                    IMFSample_Release(os);
+                                }
+                                IMFMediaBuffer_Release(omb);
+                            }
+                        }
+                        ID3D11VideoProcessorOutputView_Release(ov);
+                    }
+                    ID3D11Texture2D_Release(cur_out);
+                }
+                for (UINT k = 0; k < ns; k++) if (ivs[k]) ID3D11VideoProcessorInputView_Release(ivs[k]);
+                if (has_any_audio) bb_ed_write_silence(writer, a_idx, t_hns, t_hns + frame_dur_hns, exp_mx);
+                if (pct_out) {
+                    LONG p = (LONG)((t_hns * 100LL) / total_out_hns);
+                    if (p < 0) p = 0; if (p > 99) p = 99;
+                    InterlockedExchange(pct_out, p);
+                }
+                t_hns += frame_dur_hns;
+            }
+        }
+        for (uint32_t i = 0; i < nsl; i++) {
+            if (slots[i].sr) IMFSourceReader_Release(slots[i].sr);
+            if (slots[i].last_tex) ID3D11Texture2D_Release(slots[i].last_tex);
+        }
+        free(slots);
+        }
+    } else
     for (uint32_t si = 0; si < seg_count && (!cancel_flag || InterlockedCompareExchange(cancel_flag, 0, 0) == 0); si++) {
         const GSeg *sg = (const GSeg *)((const uint8_t *)segs_void + (size_t)si * seg_stride);
+        /* Fill exact black NV12 gap frames (+ interleaved Audio 1..4!) before explicit start_ms. */
+        if (sg->has_start && (int64_t)sg->start_ms * 10000LL > timeline_off_hns) {
+            int64_t gap_end = (int64_t)sg->start_ms * 10000LL;
+            DWORD nv12_sz = (ow * oh * 3u) / 2u;
+            while (timeline_off_hns < gap_end && (!cancel_flag || InterlockedCompareExchange(cancel_flag, 0, 0) == 0)) {
+                IMFMediaBuffer *gmb = NULL;
+                if (SUCCEEDED(MFCreateMemoryBuffer(nv12_sz, &gmb)) && gmb) {
+                    BYTE *gp = NULL;
+                    if (SUCCEEDED(IMFMediaBuffer_Lock(gmb, &gp, NULL, NULL)) && gp) {
+                        memset(gp, 16, (size_t)ow * oh);
+                        memset(gp + (size_t)ow * oh, 128, (size_t)ow * oh / 2u);
+                        IMFMediaBuffer_Unlock(gmb);
+                        IMFMediaBuffer_SetCurrentLength(gmb, nv12_sz);
+                        IMFSample *gs = NULL;
+                        if (SUCCEEDED(MFCreateSample(&gs)) && gs) {
+                            IMFSample_AddBuffer(gs, gmb);
+                            IMFSample_SetSampleTime(gs, timeline_off_hns);
+                            IMFSample_SetSampleDuration(gs, frame_dur_hns);
+                            if (SUCCEEDED(IMFSinkWriter_WriteSample(writer, v_idx, gs))) v_written++;
+                            IMFSample_Release(gs);
+                        }
+                    }
+                    IMFMediaBuffer_Release(gmb);
+                }
+                if (has_any_audio) bb_ed_write_silence(writer, a_idx, timeline_off_hns, timeline_off_hns + frame_dur_hns, exp_mx);
+                timeline_off_hns += frame_dur_hns;
+            }
+            timeline_off_hns = gap_end;
+        }
         uint32_t disp_w = 0, disp_h = 0, sfps = 0; uint64_t sdur = 0;
         IMFSourceReader *sr = gpu_open_nv12_reader(sg->src, dm, &disp_w, &disp_h, &sfps, &sdur);
         if (!sr) {
@@ -1648,11 +2103,14 @@ int32_t bb_ed_export_gpu_try(
             IMFMediaType_Release(ain);
         }
 
-        uint64_t end_ms = (sg->out_ms > sg->in_ms && sg->out_ms <= sdur) ? sg->out_ms : sdur;
+        uint64_t end_ms = sg->is_still
+            ? ((sg->out_ms > sg->in_ms) ? sg->out_ms : (sg->in_ms + 3000u))
+            : ((sg->out_ms > sg->in_ms && sg->out_ms <= sdur) ? sg->out_ms : sdur);
         int64_t in_hns = (int64_t)sg->in_ms * 10000LL;
         int64_t out_hns = (int64_t)end_ms * 10000LL;
         uint32_t sp = sg->speed_pct >= 25u ? sg->speed_pct : 100u;
-        int64_t seg_out_dur_hns = ((out_hns - in_hns) * 100LL) / (int64_t)sp;
+        int64_t seg_out_dur_hns = sg->is_still ? (out_hns - in_hns) : (((out_hns - in_hns) * 100LL) / (int64_t)sp);
+        uint64_t seg_dur_ms = (seg_out_dur_hns > 0) ? (uint64_t)(seg_out_dur_hns / 10000LL) : 100u;
 
         PROPVARIANT pos; PropVariantInit(&pos); pos.vt = VT_I8; pos.hVal.QuadPart = in_hns;
         (void)IMFSourceReader_SetCurrentPosition(sr, &GUID_NULL, &pos);
@@ -1669,10 +2127,134 @@ int32_t bb_ed_export_gpu_try(
             }
             IMFMediaType_Release(smt);
         }
-        if (src_a_idx == (DWORD)-1) seg_audio = 0;
+        if (src_a_idx == (DWORD)-1 || sg->is_still) seg_audio = 0;
 
         /* Interleave exact PCM silence (+ Audio 2..4!) with video frames inside the loop. */
         int64_t next_sil_hns = timeline_off_hns;
+
+        if (sg->is_still && src_v_idx != (DWORD)-1) {
+            ID3D11Texture2D *still_tex = NULL; uint32_t st_w = 0, st_h = 0;
+            for (int tr = 0; tr < 200 && !still_tex && (!cancel_flag || InterlockedCompareExchange(cancel_flag, 0, 0) == 0); tr++) {
+                DWORD flags = 0; LONGLONG ts = 0; IMFSample *samp = NULL;
+                if (FAILED(IMFSourceReader_ReadSample(sr, src_v_idx, 0, NULL, &flags, &ts, &samp))) break;
+                if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { if (samp) IMFSample_Release(samp); break; }
+                if (!samp) continue;
+                if (ts + frame_dur_hns < in_hns) { IMFSample_Release(samp); continue; }
+                IMFMediaBuffer *mb = NULL;
+                if (SUCCEEDED(IMFSample_GetBufferByIndex(samp, 0, &mb)) && mb) {
+                    IMFDXGIBuffer *db = NULL;
+                    if (SUCCEEDED(IMFMediaBuffer_QueryInterface(mb, &G_IID_IMFDXGIBuffer, (void **)&db)) && db) {
+                        ID3D11Texture2D *itex = NULL; UINT isub = 0;
+                        if (SUCCEEDED(IMFDXGIBuffer_GetResource(db, &G_IID_ID3D11Texture2D, (void **)&itex)) && itex) {
+                            (void)IMFDXGIBuffer_GetSubresourceIndex(db, &isub);
+                            D3D11_TEXTURE2D_DESC itd; ZeroMemory(&itd, sizeof(itd));
+                            ID3D11Texture2D_GetDesc(itex, &itd);
+                            D3D11_TEXTURE2D_DESC cd; ZeroMemory(&cd, sizeof(cd));
+                            cd.Width = itd.Width; cd.Height = itd.Height; cd.MipLevels = 1; cd.ArraySize = 1;
+                            cd.Format = DXGI_FORMAT_NV12; cd.SampleDesc.Count = 1;
+                            cd.Usage = D3D11_USAGE_DEFAULT; cd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                            if (SUCCEEDED(ID3D11Device_CreateTexture2D(dev, &cd, NULL, &still_tex)) && still_tex) {
+                                ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)still_tex, 0, 0, 0, 0, (ID3D11Resource *)itex, isub, NULL);
+                                st_w = itd.Width; st_h = itd.Height;
+                            }
+                            ID3D11Texture2D_Release(itex);
+                        }
+                        IMFDXGIBuffer_Release(db);
+                    }
+                    IMFMediaBuffer_Release(mb);
+                }
+                IMFSample_Release(samp);
+            }
+            if (still_tex) {
+                if (!vp || vp_iw != st_w || vp_ih != st_h) {
+                    if (vp) { ID3D11VideoProcessor_Release(vp); vp = NULL; }
+                    if (vpe) { ID3D11VideoProcessorEnumerator_Release(vpe); vpe = NULL; }
+                    D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd; ZeroMemory(&cd, sizeof(cd));
+                    cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+                    cd.InputWidth = st_w; cd.InputHeight = st_h; cd.OutputWidth = ow; cd.OutputHeight = oh;
+                    cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
+                    if (SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(vdev, &cd, &vpe)) && vpe) {
+                        (void)ID3D11VideoDevice_CreateVideoProcessor(vdev, vpe, 0, &vp);
+                        vp_iw = st_w; vp_ih = st_h;
+                    }
+                }
+                int64_t cur_pts = timeline_off_hns;
+                while (vp && vpe && cur_pts < timeline_off_hns + seg_out_dur_hns && (!cancel_flag || InterlockedCompareExchange(cancel_flag, 0, 0) == 0)) {
+                    uint64_t loc_ms = (uint64_t)((cur_pts - timeline_off_hns) / 10000LL);
+                    float alpha = bb_ed_fade_alpha(loc_ms, seg_dur_ms, sg->fade_in_ms, sg->fade_out_ms, sg->fade_curve);
+                    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd; ZeroMemory(&ivd, sizeof(ivd));
+                    ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+                    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovd; ZeroMemory(&ovd, sizeof(ovd));
+                    ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+                    ID3D11Texture2D *cur_out = NULL;
+                    if (FAILED(ID3D11Device_CreateTexture2D(dev, &otd, NULL, &cur_out)) || !cur_out) {
+                        cur_out = out_nv12[v_written & (NV12_RING - 1)];
+                        ID3D11Texture2D_AddRef(cur_out);
+                    }
+                    ID3D11VideoProcessorInputView *iv = NULL; ID3D11VideoProcessorOutputView *ov = NULL;
+                    if (SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorInputView(vdev, (ID3D11Resource *)still_tex, vpe, &ivd, &iv)) &&
+                        SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorOutputView(vdev, (ID3D11Resource *)cur_out, vpe, &ovd, &ov))) {
+                        ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(vctx, vp, 0, FALSE);
+                        uint32_t t = sg->turns & 3u;
+                        RECT sr_rc, dr_rc;
+                        gp_calc_sizing_rects(disp_w, disp_h, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m, t, ow, oh, sg->sizing, &sr_rc, &dr_rc);
+                        RECT tg_rc = { 0, 0, (LONG)ow, (LONG)oh };
+                        D3D11_VIDEO_COLOR bcol; ZeroMemory(&bcol, sizeof(bcol)); bcol.RGBA.A = 1.0f;
+                        D3D11_VIDEO_PROCESSOR_COLOR_SPACE cs; ZeroMemory(&cs, sizeof(cs));
+                        cs.YCbCr_Matrix = 1; cs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+                        ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(vctx, vp, FALSE, &bcol);
+                        ID3D11VideoContext_VideoProcessorSetStreamColorSpace(vctx, vp, 0, &cs);
+                        ID3D11VideoContext_VideoProcessorSetOutputColorSpace(vctx, vp, &cs);
+                        ID3D11VideoContext_VideoProcessorSetStreamSourceRect(vctx, vp, 0, TRUE, &sr_rc);
+                        ID3D11VideoContext_VideoProcessorSetStreamDestRect(vctx, vp, 0, TRUE, &dr_rc);
+                        ID3D11VideoContext_VideoProcessorSetOutputTargetRect(vctx, vp, TRUE, &tg_rc);
+                        ID3D11VideoContext_VideoProcessorSetStreamRotation(vctx, vp, 0, t != 0u, (D3D11_VIDEO_PROCESSOR_ROTATION)t);
+                        ID3D11VideoContext_VideoProcessorSetStreamAlpha(vctx, vp, 0, alpha < 0.998f, alpha);
+                        {
+                            ID3D11VideoContext1 *vc1 = NULL;
+                            if (SUCCEEDED(ID3D11VideoContext_QueryInterface(vctx, &G_IID_ID3D11VideoContext1, (void **)&vc1)) && vc1) {
+                                ID3D11VideoContext1_VideoProcessorSetStreamMirror(vc1, vp, 0, sg->flip_x != 0u, sg->flip_x != 0u, FALSE);
+                                ID3D11VideoContext1_Release(vc1);
+                            }
+                        }
+                        D3D11_VIDEO_PROCESSOR_STREAM st; ZeroMemory(&st, sizeof(st)); st.Enable = TRUE; st.pInputSurface = iv;
+                        if (SUCCEEDED(ID3D11VideoContext_VideoProcessorBlt(vctx, vp, ov, 0, 1, &st))) {
+                            IMFMediaBuffer *omb = NULL;
+                            if (SUCCEEDED(MFCreateDXGISurfaceBuffer(&G_IID_ID3D11Texture2D, (IUnknown *)cur_out, 0, FALSE, &omb)) && omb) {
+                                IMF2DBuffer *b2d = NULL; DWORD clen = 0;
+                                if (SUCCEEDED(IMFMediaBuffer_QueryInterface(omb, &G_IID_IMF2DBuffer, (void **)&b2d)) && b2d) {
+                                    if (SUCCEEDED(IMF2DBuffer_GetContiguousLength(b2d, &clen)) && clen > 0) (void)IMFMediaBuffer_SetCurrentLength(omb, clen);
+                                    IMF2DBuffer_Release(b2d);
+                                }
+                                IMFSample *os = NULL;
+                                if (SUCCEEDED(MFCreateSample(&os)) && os) {
+                                    IMFSample_AddBuffer(os, omb);
+                                    IMFSample_SetSampleTime(os, cur_pts);
+                                    IMFSample_SetSampleDuration(os, frame_dur_hns);
+                                    if (SUCCEEDED(IMFSinkWriter_WriteSample(writer, v_idx, os))) v_written++;
+                                    IMFSample_Release(os);
+                                }
+                                IMFMediaBuffer_Release(omb);
+                            }
+                        }
+                    }
+                    if (iv) ID3D11VideoProcessorInputView_Release(iv);
+                    if (ov) ID3D11VideoProcessorOutputView_Release(ov);
+                    ID3D11Texture2D_Release(cur_out);
+                    if (has_any_audio) bb_ed_write_silence(writer, a_idx, cur_pts, cur_pts + frame_dur_hns, exp_mx);
+                    if (pct_out) {
+                        LONG p = (LONG)((cur_pts * 100LL) / total_out_hns);
+                        if (p < 0) p = 0; if (p > 99) p = 99;
+                        InterlockedExchange(pct_out, p);
+                    }
+                    cur_pts += frame_dur_hns;
+                }
+                ID3D11Texture2D_Release(still_tex);
+            }
+            timeline_off_hns += seg_out_dur_hns;
+            IMFSourceReader_Release(sr);
+            continue;
+        }
 
         int v_done = (src_v_idx == (DWORD)-1), a_done = !seg_audio;
         int64_t last_out_v = -1;
@@ -1711,17 +2293,19 @@ int32_t bb_ed_export_gpu_try(
                             (void)IMFDXGIBuffer_GetSubresourceIndex(db, &in_sub);
                             D3D11_TEXTURE2D_DESC itd; ZeroMemory(&itd, sizeof(itd));
                             ID3D11Texture2D_GetDesc(in_tex, &itd);
-                            if (!vp || vp_iw != itd.Width || vp_ih != itd.Height) {
+                            if (!vp || vp_iw < itd.Width || vp_ih < itd.Height) {
                                 if (vp) { ID3D11VideoProcessor_Release(vp); vp = NULL; }
                                 if (vpe) { ID3D11VideoProcessorEnumerator_Release(vpe); vpe = NULL; }
+                                uint32_t nw = itd.Width > vp_iw ? itd.Width : vp_iw;
+                                uint32_t nh = itd.Height > vp_ih ? itd.Height : vp_ih;
                                 D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd; ZeroMemory(&cd, sizeof(cd));
                                 cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
-                                cd.InputWidth = itd.Width; cd.InputHeight = itd.Height;
+                                cd.InputWidth = nw; cd.InputHeight = nh;
                                 cd.OutputWidth = ow; cd.OutputHeight = oh;
                                 cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
                                 if (SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(vdev, &cd, &vpe)) && vpe) {
                                     (void)ID3D11VideoDevice_CreateVideoProcessor(vdev, vpe, 0, &vp);
-                                    vp_iw = itd.Width; vp_ih = itd.Height;
+                                    vp_iw = nw; vp_ih = nh;
                                 }
                             }
                             if (vp && vpe) {
@@ -1730,29 +2314,20 @@ int32_t bb_ed_export_gpu_try(
                                 ivd.Texture2D.ArraySlice = in_sub;
                                 D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovd; ZeroMemory(&ovd, sizeof(ovd));
                                 ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
-                                ID3D11Texture2D *cur_out = out_nv12[v_written & (NV12_RING - 1)];
+                                /* Per-frame NV12 texture eliminates async NVENC ring-slot overwrite race! */
+                                ID3D11Texture2D *cur_out = NULL;
+                                if (FAILED(ID3D11Device_CreateTexture2D(dev, &otd, NULL, &cur_out)) || !cur_out) {
+                                    cur_out = out_nv12[v_written & (NV12_RING - 1)];
+                                    ID3D11Texture2D_AddRef(cur_out);
+                                }
                                 ID3D11VideoProcessorInputView *iv = NULL;
                                 ID3D11VideoProcessorOutputView *ov = NULL;
                                 if (SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorInputView(vdev, (ID3D11Resource *)in_tex, vpe, &ivd, &iv)) &&
                                     SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorOutputView(vdev, (ID3D11Resource *)cur_out, vpe, &ovd, &ov))) {
                                     ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(vctx, vp, 0, FALSE);
-                                    uint32_t cx = sg->cx_m > 900u ? 0u : sg->cx_m;
-                                    uint32_t cy = sg->cy_m > 900u ? 0u : sg->cy_m;
-                                    uint32_t cw = (sg->cw_m < 50u || cx + sg->cw_m > 1000u) ? (1000u - cx) : sg->cw_m;
-                                    uint32_t ch = (sg->ch_m < 50u || cy + sg->ch_m > 1000u) ? (1000u - cy) : sg->ch_m;
-                                    RECT sr_rc = { (LONG)((disp_w * cx) / 1000u), (LONG)((disp_h * cy) / 1000u),
-                                                   (LONG)((disp_w * (cx + cw)) / 1000u), (LONG)((disp_h * (cy + ch)) / 1000u) };
                                     uint32_t t = sg->turns & 3u;
-                                    uint32_t efw = (uint32_t)(sr_rc.right - sr_rc.left);
-                                    uint32_t efh = (uint32_t)(sr_rc.bottom - sr_rc.top);
-                                    if (efw < 2u) efw = disp_w; if (efh < 2u) efh = disp_h;
-                                    uint32_t oaw = (t & 1u) ? efh : efw, oah = (t & 1u) ? efw : efh;
-                                    double rsx = (double)ow / (double)oaw, rsy = (double)oh / (double)oah;
-                                    double rs = rsx < rsy ? rsx : rsy;
-                                    LONG rdw = ((LONG)(oaw * rs) + 1) & ~1, rdh = ((LONG)(oah * rs) + 1) & ~1;
-                                    if (rdw < 2) rdw = 2; if (rdh < 2) rdh = 2;
-                                    if (rdw > (LONG)ow) rdw = (LONG)ow; if (rdh > (LONG)oh) rdh = (LONG)oh;
-                                    RECT dr_rc = { ((LONG)ow - rdw) / 2, ((LONG)oh - rdh) / 2, ((LONG)ow - rdw) / 2 + rdw, ((LONG)oh - rdh) / 2 + rdh };
+                                    RECT sr_rc, dr_rc;
+                                    gp_calc_sizing_rects(disp_w, disp_h, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m, t, ow, oh, sg->sizing, &sr_rc, &dr_rc);
                                     RECT tg_rc = { 0, 0, (LONG)ow, (LONG)oh };
                                     D3D11_VIDEO_COLOR bcol; ZeroMemory(&bcol, sizeof(bcol)); bcol.RGBA.A = 1.0f;
                                     ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(vctx, vp, FALSE, &bcol);
@@ -1764,6 +2339,13 @@ int32_t bb_ed_export_gpu_try(
                                     ID3D11VideoContext_VideoProcessorSetStreamDestRect(vctx, vp, 0, TRUE, &dr_rc);
                                     ID3D11VideoContext_VideoProcessorSetOutputTargetRect(vctx, vp, TRUE, &tg_rc);
                                     ID3D11VideoContext_VideoProcessorSetStreamRotation(vctx, vp, 0, t != 0u, (D3D11_VIDEO_PROCESSOR_ROTATION)t);
+                                    ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(vctx, vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+                                    ID3D11VideoContext_VideoProcessorSetStreamOutputRate(vctx, vp, 0, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE_NORMAL, FALSE, NULL);
+                                    {
+                                        uint64_t loc_ms = (scaled_pts > timeline_off_hns) ? (uint64_t)((scaled_pts - timeline_off_hns) / 10000LL) : 0u;
+                                        float alpha = bb_ed_fade_alpha(loc_ms, seg_dur_ms, sg->fade_in_ms, sg->fade_out_ms, sg->fade_curve);
+                                        ID3D11VideoContext_VideoProcessorSetStreamAlpha(vctx, vp, 0, alpha < 0.998f, alpha);
+                                    }
                                     {
                                         ID3D11VideoContext1 *vc1 = NULL;
                                         if (SUCCEEDED(ID3D11VideoContext_QueryInterface(vctx, &G_IID_ID3D11VideoContext1, (void **)&vc1)) && vc1) {
@@ -1773,6 +2355,14 @@ int32_t bb_ed_export_gpu_try(
                                     }
                                     D3D11_VIDEO_PROCESSOR_STREAM st; ZeroMemory(&st, sizeof(st)); st.Enable = TRUE; st.pInputSurface = iv;
                                     if (SUCCEEDED(ID3D11VideoContext_VideoProcessorBlt(vctx, vp, ov, 0, 1, &st))) {
+                                        /* Force NVENC to emit a clean IDR keyframe on every clip cut (si > 0). */
+                                        if (si > 0u && last_out_v < 0) {
+                                            ID3D11DeviceContext_Flush(ctx);
+                                            if (v_codec_api) {
+                                                VARIANT vk; VariantInit(&vk); vk.vt = VT_UI4; vk.ulVal = 1u;
+                                                (void)v_codec_api->lpVtbl->SetValue(v_codec_api, &G_CODECAPI_ForceKeyFrame, &vk);
+                                            }
+                                        }
                                         IMFMediaBuffer *omb = NULL;
                                         if (SUCCEEDED(MFCreateDXGISurfaceBuffer(&G_IID_ID3D11Texture2D, (IUnknown *)cur_out, 0, FALSE, &omb)) && omb) {
                                             IMF2DBuffer *b2d = NULL; DWORD clen = 0;
@@ -1785,6 +2375,9 @@ int32_t bb_ed_export_gpu_try(
                                                 IMFSample_AddBuffer(os, omb);
                                                 IMFSample_SetSampleTime(os, scaled_pts);
                                                 IMFSample_SetSampleDuration(os, frame_dur_hns);
+                                                if (si > 0u && last_out_v < 0) {
+                                                    (void)IMFSample_SetUINT32(os, &G_MFSampleExt_Discont, 1u);
+                                                }
                                                 if (SUCCEEDED(IMFSinkWriter_WriteSample(writer, v_idx, os))) {
                                                     v_written++; last_out_v = scaled_pts;
                                                     next_v_pts = scaled_pts + frame_dur_hns;
@@ -1797,6 +2390,7 @@ int32_t bb_ed_export_gpu_try(
                                 }
                                 if (iv) ID3D11VideoProcessorInputView_Release(iv);
                                 if (ov) ID3D11VideoProcessorOutputView_Release(ov);
+                                ID3D11Texture2D_Release(cur_out);
                             }
                             ID3D11Texture2D_Release(in_tex);
                         }
@@ -1811,7 +2405,7 @@ int32_t bb_ed_export_gpu_try(
                 }
                 if (has_any_audio && !seg_audio && scaled_pts + frame_dur_hns > next_sil_hns) {
                     int64_t target_sil = scaled_pts + frame_dur_hns;
-                    gpu_write_silence(writer, a_idx, next_sil_hns, target_sil, exp_mx);
+                    bb_ed_write_silence(writer, a_idx, next_sil_hns, target_sil, exp_mx);
                     next_sil_hns = target_sil;
                 }
             } else if (seg_audio && sidx == src_a_idx) {
@@ -1831,13 +2425,14 @@ int32_t bb_ed_export_gpu_try(
             }
             IMFSample_Release(samp);
         }
-        if (has_any_audio && !seg_audio && timeline_off_hns + seg_out_dur_hns > next_sil_hns) {
-            gpu_write_silence(writer, a_idx, next_sil_hns, timeline_off_hns + seg_out_dur_hns, exp_mx);
+        if (has_any_audio && !seg_audio && timeline_off_hns + seg_out_dur_hns > next_sil_hns && (!cancel_flag || InterlockedCompareExchange(cancel_flag, 0, 0) == 0)) {
+            bb_ed_write_silence(writer, a_idx, next_sil_hns, timeline_off_hns + seg_out_dur_hns, exp_mx);
         }
         timeline_off_hns += seg_out_dur_hns;
         IMFSourceReader_Release(sr);
     }
 
+    if (v_codec_api) { v_codec_api->lpVtbl->Release(v_codec_api); v_codec_api = NULL; }
     if (vp) ID3D11VideoProcessor_Release(vp);
     if (vpe) ID3D11VideoProcessorEnumerator_Release(vpe);
     for (int r = 0; r < NV12_RING; r++) ID3D11Texture2D_Release(out_nv12[r]);

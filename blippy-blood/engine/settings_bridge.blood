@@ -7,7 +7,6 @@ extern service UiBridge {
     fn user_lang_id() -> i32 = "bb_user_lang_id"
     fn app_dir(mut dst: [u8], mut out_len: u32) -> i32 = "bb_app_dir"
     fn default_videos_dir(mut dst: [u8], mut out_len: u32) -> i32 = "bb_default_videos_dir"
-    fn atomic_write_file(path: [u8], data: [u8]) -> i32 = "bb_atomic_write_file"
     fn save_config_async(path: [u8], data: [u8]) -> i32 = "bb_save_config_async"
     fn display_refresh_hz() -> u32 = "bb_display_refresh_hz"
     fn mono_now_ms() -> u64 = "bb_mono_now_ms"
@@ -40,6 +39,13 @@ extern service UiBridge {
     fn ensure_font_path(mut dst: [u8], mut out_len: u32) -> i32 = "bb_ensure_font_path"
     fn win_client_size(hwnd: u64, mut out_w: f32, mut out_h: f32) -> i32 = "bb_win_client_size"
     fn cursor_client_pt(hwnd: u64, mut out_x: f32, mut out_y: f32) = "bb_cursor_client_pt"
+    fn ed_set_wheel_zone(tl_top_y: f32, enabled: i32) = "bb_ed_set_wheel_zone"
+    fn ed_poll_wheel(mut out_dy: f32, mut out_dx: f32, mut out_ctrl: i32, mut out_shift: i32, mut out_x: f32, mut out_y: f32) -> i32 = "bb_ed_poll_wheel"
+    fn ed_poll_ctrl_zoom() -> i32 = "bb_ed_poll_ctrl_zoom"
+    fn file_exists_utf8(path: [u8]) -> i32 = "bb_file_exists_utf8"
+    fn read_file_utf8(path: [u8], mut dst: [u8], mut out_len: u32) -> i32 = "bb_read_file_utf8"
+    fn write_file_atomic(path: [u8], data: [u8]) -> i32 = "bb_write_file_atomic"
+    fn key_mods() -> u32 = "bb_key_mods"
 }
 
 priv layer LiveSettingsHost: blippy_ui_native.SettingsHost needs { WinHost, UiBridge, std.sys.Env } {

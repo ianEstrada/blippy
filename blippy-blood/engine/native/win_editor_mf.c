@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <limits.h>
+#include <math.h>
 
 extern uint64_t blood_ui_upload_external_pixels(
     uint64_t host, uint64_t slot, const uint8_t *pixels, uint64_t pixels_len,
@@ -75,11 +76,14 @@ static const GUID BB_MF_SA_DISABLE_THROTTLE= { 0x12e17c21, 0x532c, 0x4a6e, { 0x8
 static int ed_utf8_to_wide(const uint8_t *src, size_t len, wchar_t **out_w) {
     *out_w = NULL;
     if (!src || len == 0 || len > (size_t)INT_MAX) return -1;
-    int need = MultiByteToWideChar(CP_UTF8, 0, (const char *)src, (int)len, NULL, 0);
+    int need = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)src, (int)len, NULL, 0);
     if (need <= 0) return -1;
     wchar_t *w = (wchar_t *)malloc(((size_t)need + 1u) * sizeof(wchar_t));
     if (!w) return -2;
-    MultiByteToWideChar(CP_UTF8, 0, (const char *)src, (int)len, w, need);
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)src, (int)len, w, need) <= 0) {
+        free(w);
+        return -1;
+    }
     w[need] = 0;
     *out_w = w;
     return need;
@@ -87,7 +91,7 @@ static int ed_utf8_to_wide(const uint8_t *src, size_t len, wchar_t **out_w) {
 
 static int ed_utf8_to_wide_buf(const uint8_t *src, size_t len, wchar_t *dst, size_t cap_chars) {
     if (!src || len == 0 || !dst || cap_chars < 2) return -1;
-    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)src, (int)len, dst, (int)(cap_chars - 1u));
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)src, (int)len, dst, (int)(cap_chars - 1u));
     if (n <= 0) { dst[0] = 0; return -1; }
     dst[n] = 0;
     return n;
@@ -98,16 +102,20 @@ static int ed_mf_thread_init(void) {
     return SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)) ? 0 : -1;
 }
 
-static IMFSourceReader *ed_open_reader(const wchar_t *wpath, int enable_vp) {
+static IMFSourceReader *ed_open_reader_ex(const wchar_t *wpath, int enable_vp, int enable_hw) {
     IMFAttributes *attr = NULL;
     if (SUCCEEDED(MFCreateAttributes(&attr, 2))) {
         if (enable_vp) (void)IMFAttributes_SetUINT32(attr, &BB_MF_SR_ENABLE_VP, 1u);
-        (void)IMFAttributes_SetUINT32(attr, &BB_MF_RW_ENABLE_HW, 1u);
+        (void)IMFAttributes_SetUINT32(attr, &BB_MF_RW_ENABLE_HW, enable_hw ? 1u : 0u);
     }
     IMFSourceReader *sr = NULL;
     HRESULT hr = MFCreateSourceReaderFromURL(wpath, attr, &sr);
     if (attr) IMFAttributes_Release(attr);
     return SUCCEEDED(hr) ? sr : NULL;
+}
+
+static IMFSourceReader *ed_open_reader(const wchar_t *wpath, int enable_vp) {
+    return ed_open_reader_ex(wpath, enable_vp, 1);
 }
 
 static void ed_read_video_meta(
@@ -223,17 +231,13 @@ static void ed_copy_bgra_frame_tx(
     const uint8_t *src, int32_t stride, uint32_t sw, uint32_t sh,
     uint8_t *dst, uint32_t dw, uint32_t dh,
     uint32_t turns, uint32_t flip_x,
-    uint32_t cx_m, uint32_t cy_m, uint32_t cw_m, uint32_t ch_m
+    uint32_t cx_m, uint32_t cy_m, uint32_t cw_m, uint32_t ch_m, uint32_t sizing
 ) {
     uint32_t t = turns & 3u;
     if (cx_m > 900u) cx_m = 0u;
     if (cy_m > 900u) cy_m = 0u;
     if (cw_m < 50u || cx_m + cw_m > 1000u) cw_m = 1000u - cx_m;
     if (ch_m < 50u || cy_m + ch_m > 1000u) ch_m = 1000u - cy_m;
-    if (t == 0u && flip_x == 0u && cx_m == 0u && cy_m == 0u && cw_m == 1000u && ch_m == 1000u) {
-        ed_copy_bgra_frame(src, stride, sw, sh, dst, dw, dh);
-        return;
-    }
     int flip_stride = (stride < 0);
     uint32_t abss = (uint32_t)(flip_stride ? -stride : stride);
     uint32_t sx0 = (uint32_t)(((uint64_t)sw * cx_m) / 1000u);
@@ -244,11 +248,56 @@ static void ed_copy_bgra_frame_tx(
     if (csh < 2u) csh = 2u;
     if (sx0 + csw > sw) csw = sw - sx0;
     if (sy0 + csh > sh) csh = sh - sy0;
-    for (uint32_t y = 0; y < dh; y++) {
-        uint8_t *drow = dst + (size_t)y * dw * 4u;
-        uint32_t vy = (uint32_t)(((uint64_t)y * 1000u) / (dh > 0u ? dh : 1u));
-        for (uint32_t x = 0; x < dw; x++) {
-            uint32_t ux = (uint32_t)(((uint64_t)x * 1000u) / (dw > 0u ? dw : 1u));
+
+    if (sizing == 1u && dw > 0u && dh > 0u) {
+        /* Fill (center-crop source to match destination aspect ratio). */
+        uint32_t oaw = (t & 1u) ? csh : csw;
+        uint32_t oah = (t & 1u) ? csw : csh;
+        double src_ar = (double)oaw / (double)(oah ? oah : 1u);
+        double dst_ar = (double)dw / (double)dh;
+        if (src_ar > dst_ar) {
+            uint32_t keep_oa = (uint32_t)((double)oah * dst_ar + 0.5);
+            if (keep_oa < 2u) keep_oa = 2u;
+            if (t & 1u) { if (keep_oa < csh) { sy0 += (csh - keep_oa) / 2u; csh = keep_oa; } }
+            else        { if (keep_oa < csw) { sx0 += (csw - keep_oa) / 2u; csw = keep_oa; } }
+        } else if (src_ar < dst_ar) {
+            uint32_t keep_oa = (uint32_t)((double)oaw / dst_ar + 0.5);
+            if (keep_oa < 2u) keep_oa = 2u;
+            if (t & 1u) { if (keep_oa < csw) { sx0 += (csw - keep_oa) / 2u; csw = keep_oa; } }
+            else        { if (keep_oa < csh) { sy0 += (csh - keep_oa) / 2u; csh = keep_oa; } }
+        }
+    }
+
+    uint32_t dx0 = 0u, dy0 = 0u, rdw = dw, rdh = dh;
+    if (sizing == 0u && dw > 0u && dh > 0u) {
+        /* Fit (letterbox preserving aspect ratio with opaque black bars). */
+        uint32_t oaw = (t & 1u) ? csh : csw;
+        uint32_t oah = (t & 1u) ? csw : csh;
+        double s1 = (double)dw / (double)(oaw ? oaw : 1u);
+        double s2 = (double)dh / (double)(oah ? oah : 1u);
+        double sc = (s1 < s2) ? s1 : s2;
+        rdw = (uint32_t)((double)oaw * sc + 0.5);
+        rdh = (uint32_t)((double)oah * sc + 0.5);
+        if (rdw < 2u) rdw = 2u; if (rdh < 2u) rdh = 2u;
+        if (rdw > dw) rdw = dw; if (rdh > dh) rdh = dh;
+        dx0 = (dw - rdw) / 2u;
+        dy0 = (dh - rdh) / 2u;
+    }
+
+    if (t == 0u && flip_x == 0u && sx0 == 0u && sy0 == 0u && csw == sw && csh == sh && dx0 == 0u && dy0 == 0u && rdw == dw && rdh == dh) {
+        ed_copy_bgra_frame(src, stride, sw, sh, dst, dw, dh);
+        return;
+    }
+    if (dx0 > 0u || dy0 > 0u || rdw < dw || rdh < dh) {
+        size_t np = (size_t)dw * dh;
+        uint32_t *d32 = (uint32_t *)(void *)dst;
+        for (size_t i = 0; i < np; i++) d32[i] = 0xFF000000u;
+    }
+    for (uint32_t y = 0; y < rdh; y++) {
+        uint8_t *drow = dst + (size_t)(dy0 + y) * dw * 4u;
+        uint32_t vy = (uint32_t)(((uint64_t)y * 1000u) / (rdh > 0u ? rdh : 1u));
+        for (uint32_t x = 0; x < rdw; x++) {
+            uint32_t ux = (uint32_t)(((uint64_t)x * 1000u) / (rdw > 0u ? rdw : 1u));
             uint32_t fx = flip_x ? (999u - ux) : ux;
             uint32_t ru = fx, rv = vy;
             if (t == 1u) { ru = vy; rv = 999u - fx; }
@@ -260,7 +309,7 @@ static void ed_copy_bgra_frame_tx(
             if (sy >= sh) sy = sh - 1u;
             uint32_t src_y = flip_stride ? (sh - 1u - sy) : sy;
             const uint8_t *sp = src + (size_t)src_y * abss + (size_t)sx * 4u;
-            size_t doff = (size_t)x * 4u;
+            size_t doff = (size_t)(dx0 + x) * 4u;
             drow[doff + 0] = sp[0];
             drow[doff + 1] = sp[1];
             drow[doff + 2] = sp[2];
@@ -357,7 +406,7 @@ static int ed_decode_frame_tx(
     if (SUCCEEDED(IMFMediaBuffer_Lock(mb, &data, &max_len, &cur_len)) && data) {
         size_t abss = (size_t)(stride < 0 ? -stride : stride);
         if (cur_len >= (DWORD)(abss * sh)) {
-            ed_copy_bgra_frame_tx(data, stride, sw, sh, dst_bgra, dst_w, dst_h, turns, flip_x, cx_m, cy_m, cw_m, ch_m);
+            ed_copy_bgra_frame_tx(data, stride, sw, sh, dst_bgra, dst_w, dst_h, turns, flip_x, cx_m, cy_m, cw_m, ch_m, 0u);
             if (out_pts_hns) *out_pts_hns = (int64_t)ts;
             rc = 0;
         }
@@ -1217,19 +1266,29 @@ typedef struct {
     uint64_t in_ms, out_ms;
     uint32_t speed_pct, vol_pct, muted, turns, flip_x;
     uint32_t cx_m, cy_m, cw_m, ch_m;
+    uint64_t start_ms;
+    int has_start;
+    uint32_t is_still, fade_in_ms, fade_out_ms, fade_curve, track_idx, sizing;
 } EdSeg;
 
-#define ED_MAX_EXTRA_AUDIO 3
+#define ED_MAX_SEGS 256
+#define ED_MAX_EXTRA_AUDIO 64
 
 typedef struct {
     wchar_t path[MAX_PATH];
     uint64_t offset_ms;
+    uint64_t in_ms;
+    uint64_t out_ms;   /* 0 = play through EOF */
     uint32_t vol_pct;
     uint32_t muted;
+    uint32_t fade_in_ms;
+    uint32_t fade_out_ms;
+    uint32_t fade_curve;
+    uint32_t speed_pct;
 } EdExtraAudio;
 
 typedef struct {
-    EdSeg segs[64];
+    EdSeg segs[ED_MAX_SEGS];
     uint32_t count;
     EdExtraAudio extra[ED_MAX_EXTRA_AUDIO];
     uint32_t extra_count;
@@ -1258,17 +1317,31 @@ void bb_ed_export_set_extra_audio(const uint8_t *spec_utf8, size_t spec_len) {
     while (*p && g_pending_extra_count < ED_MAX_EXTRA_AUDIO) {
         char *nl = strchr(p, '\n'); if (nl) *nl = 0;
         if (*p) {
-            char *f[4] = { 0 }; int nf = 0; char *q = p; f[nf++] = q;
-            while (*q && nf < 4) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
+            char *f[10] = { 0 }; int nf = 0; char *q = p; f[nf++] = q;
+            while (*q && nf < 10) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
             if (nf >= 4 && f[0][0] != 0) {
                 EdExtraAudio *ea = &g_pending_extra[g_pending_extra_count];
                 wchar_t *ws = NULL;
                 if (ed_utf8_to_wide((const uint8_t *)f[0], strlen(f[0]), &ws) > 0 && ws) {
                     wcsncpy(ea->path, ws, MAX_PATH - 1); ea->path[MAX_PATH - 1] = 0; free(ws);
                     ea->offset_ms = strtoull(f[1], NULL, 10);
-                    ea->vol_pct = (uint32_t)strtoul(f[2], NULL, 10);
+                    if (nf >= 6) {
+                        ea->in_ms   = strtoull(f[2], NULL, 10);
+                        ea->out_ms  = strtoull(f[3], NULL, 10);
+                        ea->vol_pct = (uint32_t)strtoul(f[4], NULL, 10);
+                        ea->muted   = (uint32_t)strtoul(f[5], NULL, 10);
+                    } else {
+                        ea->in_ms   = 0;
+                        ea->out_ms  = 0;
+                        ea->vol_pct = (uint32_t)strtoul(f[2], NULL, 10);
+                        ea->muted   = (uint32_t)strtoul(f[3], NULL, 10);
+                    }
+                    ea->fade_in_ms  = (nf >= 7) ? (uint32_t)strtoul(f[6], NULL, 10) : 0u;
+                    ea->fade_out_ms = (nf >= 8) ? (uint32_t)strtoul(f[7], NULL, 10) : 0u;
+                    ea->fade_curve  = (nf >= 9) ? (uint32_t)strtoul(f[8], NULL, 10) : 0u;
+                    ea->speed_pct   = (nf >= 10) ? (uint32_t)strtoul(f[9], NULL, 10) : 100u;
+                    if (ea->speed_pct < 25u) ea->speed_pct = 100u;
                     if (ea->vol_pct > 200u) ea->vol_pct = 200u;
-                    ea->muted = (uint32_t)strtoul(f[3], NULL, 10);
                     g_pending_extra_count++;
                 }
             }
@@ -1282,7 +1355,12 @@ void bb_ed_export_set_extra_audio(const uint8_t *spec_utf8, size_t spec_len) {
 typedef struct {
     IMFSourceReader *sr;
     int64_t next_frame_idx;
+    int64_t in_hns;
+    int64_t start_frame_idx;
+    int64_t end_frame_idx;  /* 0 = no limit (play to EOF) */
+    int skipping;
     uint32_t vol_pct;
+    uint32_t fade_in_ms, fade_out_ms, fade_curve;
     int16_t *buf;
     UINT32 head, count, cap;
     int eos;
@@ -1295,6 +1373,9 @@ typedef struct {
 
 static void ed_mixch_fill(EdMixCh *c, UINT32 need_frames) {
     while (!c->eos && c->count < need_frames && c->count < c->cap) {
+        if (c->end_frame_idx > 0 && c->next_frame_idx + (int64_t)c->count >= c->end_frame_idx) {
+            c->eos = 1; break;
+        }
         IMFSample *s = NULL; DWORD flags = 0; LONGLONG ts = 0;
         HRESULT hr = IMFSourceReader_ReadSample(c->sr, (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, NULL, &flags, &ts, &s);
         if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
@@ -1307,15 +1388,36 @@ static void ed_mixch_fill(EdMixCh *c, UINT32 need_frames) {
             BYTE *data = NULL; DWORD cl = 0, ml = 0;
             if (SUCCEEDED(IMFMediaBuffer_Lock(mb, &data, &ml, &cl)) && data && cl >= 4u) {
                 UINT32 frames = cl / 4u;
+                UINT32 skip = 0u;
+                if (c->skipping) {
+                    int64_t pd = ((int64_t)frames * 10000000LL) / 48000LL;
+                    if (ts + pd <= c->in_hns) {
+                        IMFMediaBuffer_Unlock(mb); IMFMediaBuffer_Release(mb); IMFSample_Release(s);
+                        continue;
+                    }
+                    if (ts < c->in_hns) {
+                        skip = (UINT32)(((c->in_hns - ts) * 48000LL) / 10000000LL);
+                        if (skip > frames) skip = frames;
+                    }
+                    c->skipping = 0;
+                }
+                UINT32 keep = frames - skip;
+                if (c->end_frame_idx > 0) {
+                    int64_t rem = c->end_frame_idx - (c->next_frame_idx + (int64_t)c->count);
+                    if (rem <= 0) { keep = 0; c->eos = 1; }
+                    else if ((int64_t)keep > rem) { keep = (UINT32)rem; c->eos = 1; }
+                }
                 UINT32 avail = c->cap - c->count;
-                if (frames > avail) frames = avail;
-                const int16_t *sp = (const int16_t *)(const void *)data;
-                UINT32 tail = (c->head + c->count) % c->cap;
-                UINT32 first = c->cap - tail;
-                if (first > frames) first = frames;
-                memcpy(c->buf + (size_t)tail * 2u, sp, (size_t)first * 4u);
-                if (frames > first) memcpy(c->buf, sp + (size_t)first * 2u, (size_t)(frames - first) * 4u);
-                c->count += frames;
+                if (keep > avail) keep = avail;
+                if (keep > 0u) {
+                    const int16_t *sp = (const int16_t *)(const void *)data + (size_t)skip * 2u;
+                    UINT32 tail = (c->head + c->count) % c->cap;
+                    UINT32 first = c->cap - tail;
+                    if (first > keep) first = keep;
+                    memcpy(c->buf + (size_t)tail * 2u, sp, (size_t)first * 4u);
+                    if (keep > first) memcpy(c->buf, sp + (size_t)first * 2u, (size_t)(keep - first) * 4u);
+                    c->count += keep;
+                }
                 IMFMediaBuffer_Unlock(mb);
             }
             IMFMediaBuffer_Release(mb);
@@ -1330,7 +1432,7 @@ void *bb_ed_exp_mixer_open(void) {
     if (!mx) return NULL;
     for (uint32_t i = 0; i < g_multi_job.extra_count; i++) {
         const EdExtraAudio *ea = &g_multi_job.extra[i];
-        if (ea->muted || ea->vol_pct == 0u || ea->path[0] == 0) continue;
+        if (ea->muted || ea->vol_pct == 0u || ea->path[0] == 0 || (ea->speed_pct != 0u && ea->speed_pct != 100u)) continue;
         IMFSourceReader *sr = ed_open_reader(ea->path, 0);
         if (!sr) continue;
         IMFMediaType *want = NULL;
@@ -1351,8 +1453,24 @@ void *bb_ed_exp_mixer_open(void) {
         if (!buf) { IMFSourceReader_Release(sr); continue; }
         EdMixCh *c = &mx->ch[mx->count++];
         c->sr = sr;
-        c->next_frame_idx = (int64_t)((ea->offset_ms * 48000ULL) / 1000ULL);
+        c->start_frame_idx = (int64_t)((ea->offset_ms * 48000ULL) / 1000ULL);
+        c->next_frame_idx = c->start_frame_idx;
+        c->in_hns = (int64_t)ea->in_ms * 10000LL;
+        c->skipping = (ea->in_ms > 0u) ? 1 : 0;
+        if (ea->in_ms > 0u) {
+            PROPVARIANT ip; PropVariantInit(&ip); ip.vt = VT_I8; ip.hVal.QuadPart = c->in_hns;
+            (void)IMFSourceReader_SetCurrentPosition(sr, &GUID_NULL, &ip);
+            PropVariantClear(&ip);
+        }
+        if (ea->out_ms > ea->in_ms) {
+            c->end_frame_idx = c->next_frame_idx + (int64_t)(((ea->out_ms - ea->in_ms) * 48000ULL) / 1000ULL);
+        } else {
+            c->end_frame_idx = 0;
+        }
         c->vol_pct = ea->vol_pct;
+        c->fade_in_ms = ea->fade_in_ms;
+        c->fade_out_ms = ea->fade_out_ms;
+        c->fade_curve = ea->fade_curve;
         c->buf = buf;
         c->cap = 32768u;
     }
@@ -1364,6 +1482,8 @@ int32_t bb_ed_exp_mixer_has_any(void *mx_v) {
     EdExpMixer *mx = (EdExpMixer *)mx_v;
     return (mx && mx->count > 0u) ? 1 : 0;
 }
+
+float bb_ed_fade_alpha(uint64_t local_ms, uint64_t dur_ms, uint32_t fade_in_ms, uint32_t fade_out_ms, uint32_t curve);
 
 void bb_ed_exp_mixer_mix(void *mx_v, int64_t start_hns, int16_t *pcm_io, uint32_t frames, uint32_t primary_vol_pct) {
     if (!pcm_io || frames == 0u) return;
@@ -1410,8 +1530,15 @@ void bb_ed_exp_mixer_mix(void *mx_v, int64_t start_hns, int16_t *pcm_io, uint32_
             if (fi >= c->next_frame_idx && c->count > 0u) {
                 int32_t el = c->buf[(size_t)c->head * 2u + 0];
                 int32_t er = c->buf[(size_t)c->head * 2u + 1];
-                l += (el * (int32_t)c->vol_pct) / 100;
-                r += (er * (int32_t)c->vol_pct) / 100;
+                int32_t eff_vol = (int32_t)c->vol_pct;
+                if ((c->fade_in_ms > 0u || c->fade_out_ms > 0u) && c->end_frame_idx > c->start_frame_idx) {
+                    uint64_t loc_ms = (fi > c->start_frame_idx) ? (uint64_t)(((fi - c->start_frame_idx) * 1000LL) / 48000LL) : 0u;
+                    uint64_t dur_ms = (uint64_t)(((c->end_frame_idx - c->start_frame_idx) * 1000LL) / 48000LL);
+                    float fg = bb_ed_fade_alpha(loc_ms, dur_ms, c->fade_in_ms, c->fade_out_ms, c->fade_curve);
+                    eff_vol = (int32_t)((float)eff_vol * fg + 0.5f);
+                }
+                l += (el * eff_vol) / 100;
+                r += (er * eff_vol) / 100;
                 c->head = (c->head + 1u) % c->cap;
                 c->count--;
                 c->next_frame_idx++;
@@ -1441,7 +1568,7 @@ extern int32_t bb_ed_export_gpu_try(
     volatile LONG *cancel_flag, volatile LONG *pct_out
 );
 
-static int ed_seg_has_audio(const wchar_t *wpath) {
+int bb_ed_seg_has_audio(const wchar_t *wpath) {
     IMFSourceReader *sr = ed_open_reader(wpath, 0);
     if (!sr) return 0;
     IMFMediaType *mt = NULL;
@@ -1451,7 +1578,7 @@ static int ed_seg_has_audio(const wchar_t *wpath) {
     return has;
 }
 
-static void ed_write_silence(IMFSinkWriter *writer, DWORD a_idx, int64_t start_hns, int64_t end_hns, void *mx) {
+void bb_ed_write_silence(IMFSinkWriter *writer, DWORD a_idx, int64_t start_hns, int64_t end_hns, void *mx) {
     if (end_hns <= start_hns) return;
     int64_t cur = start_hns;
     const UINT32 chunk_frames = 1024u;
@@ -1481,6 +1608,280 @@ static void ed_write_silence(IMFSinkWriter *writer, DWORD a_idx, int64_t start_h
         IMFMediaBuffer_Release(mb);
         cur += chunk_hns;
     }
+}
+
+float bb_ed_fade_alpha(uint64_t local_ms, uint64_t dur_ms, uint32_t fade_in_ms, uint32_t fade_out_ms, uint32_t curve) {
+    if (dur_ms == 0u) return 1.0f;
+    float a = 1.0f;
+    if (fade_in_ms > 0u && local_ms < (uint64_t)fade_in_ms) {
+        float t = (float)local_ms / (float)fade_in_ms;
+        if (t < 0.0f) t = 0.0f; if (t > 1.0f) t = 1.0f;
+        float v = t;
+        if (curve == 1u) v = t * t * (3.0f - 2.0f * t);
+        else if (curve == 2u) v = sinf(t * 1.57079632679f);
+        else if (curve == 3u) v = t * t;
+        a *= v;
+    }
+    if (fade_out_ms > 0u) {
+        uint64_t rem = (dur_ms > local_ms) ? (dur_ms - local_ms) : 0u;
+        if (rem < (uint64_t)fade_out_ms) {
+            float t = (float)rem / (float)fade_out_ms;
+            if (t < 0.0f) t = 0.0f; if (t > 1.0f) t = 1.0f;
+            float v = t;
+            if (curve == 1u) v = t * t * (3.0f - 2.0f * t);
+            else if (curve == 2u) v = sinf(t * 1.57079632679f);
+            else if (curve == 3u) v = t * t;
+            a *= v;
+        }
+    }
+    if (a < 0.0f) a = 0.0f; if (a > 1.0f) a = 1.0f;
+    return a;
+}
+
+static void ed_apply_bgra_alpha(uint8_t *px, size_t nbytes, float alpha) {
+    if (alpha >= 0.998f) return;
+    if (alpha <= 0.002f) { memset(px, 0, nbytes); return; }
+    uint32_t k = (uint32_t)(alpha * 256.0f + 0.5f);
+    if (k > 256u) k = 256u;
+    size_t npix = nbytes >> 2;
+    for (size_t i = 0; i < npix; i++) {
+        size_t o = i << 2;
+        px[o + 0] = (uint8_t)(((uint32_t)px[o + 0] * k) >> 8);
+        px[o + 1] = (uint8_t)(((uint32_t)px[o + 1] * k) >> 8);
+        px[o + 2] = (uint8_t)(((uint32_t)px[o + 2] * k) >> 8);
+        px[o + 3] = 255u;
+    }
+}
+
+static void ed_blend_bgra_layer(uint8_t *dst, const uint8_t *src, size_t nbytes, float alpha, int first_opaque) {
+    if (alpha <= 0.002f) return;
+    if (alpha >= 0.998f) { memcpy(dst, src, nbytes); return; }
+    if (first_opaque) {
+        memcpy(dst, src, nbytes);
+        ed_apply_bgra_alpha(dst, nbytes, alpha);
+        return;
+    }
+    uint32_t k = (uint32_t)(alpha * 256.0f + 0.5f);
+    if (k > 256u) k = 256u;
+    uint32_t inv = 256u - k;
+    size_t npix = nbytes >> 2;
+    for (size_t i = 0; i < npix; i++) {
+        size_t o = i << 2;
+        dst[o + 0] = (uint8_t)(((uint32_t)src[o + 0] * k + (uint32_t)dst[o + 0] * inv) >> 8);
+        dst[o + 1] = (uint8_t)(((uint32_t)src[o + 1] * k + (uint32_t)dst[o + 1] * inv) >> 8);
+        dst[o + 2] = (uint8_t)(((uint32_t)src[o + 2] * k + (uint32_t)dst[o + 2] * inv) >> 8);
+        dst[o + 3] = 255u;
+    }
+}
+
+typedef struct {
+    const EdSeg *sg;
+    uint64_t start_ms;
+    uint64_t dur_ms;
+    uint64_t end_ms;
+    IMFSourceReader *sr;
+    uint32_t sw, sh;
+    int32_t stride;
+    uint64_t sdur;
+    uint8_t *last_px;
+    int has_last;
+    int64_t last_src_hns;
+    int eof;
+    int failed;
+    int open_tried;
+} EdCompSlot;
+
+static int ed_comp_slot_cmp(const void *a, const void *b) {
+    const EdCompSlot *sa = (const EdCompSlot *)a;
+    const EdCompSlot *sb = (const EdCompSlot *)b;
+    if (sa->sg->track_idx != sb->sg->track_idx) return (sa->sg->track_idx < sb->sg->track_idx) ? -1 : 1;
+    if (sa->start_ms != sb->start_ms) return (sa->start_ms < sb->start_ms) ? -1 : 1;
+    return 0;
+}
+
+static int ed_seg_has_composite(const EdSeg *segs, uint32_t count) {
+    uint64_t s[ED_MAX_SEGS], e[ED_MAX_SEGS];
+    uint32_t lim = count < ED_MAX_SEGS ? count : ED_MAX_SEGS;
+    uint64_t cur = 0;
+    for (uint32_t i = 0; i < lim; i++) {
+        if (segs[i].track_idx > 0u) return 1;
+        uint64_t raw = (segs[i].out_ms > segs[i].in_ms) ? (segs[i].out_ms - segs[i].in_ms) : 100u;
+        uint32_t sp = segs[i].speed_pct >= 25u ? segs[i].speed_pct : 100u;
+        uint64_t dur = segs[i].is_still ? raw : ((raw * 100u) / sp);
+        s[i] = segs[i].has_start ? segs[i].start_ms : cur;
+        e[i] = s[i] + dur;
+        if (e[i] > cur) cur = e[i];
+    }
+    for (uint32_t i = 0; i < lim; i++) {
+        for (uint32_t j = i + 1; j < lim; j++) {
+            if (s[i] < e[j] && s[j] < e[i]) return 1;
+        }
+    }
+    return 0;
+}
+
+static int ed_comp_read_frame(EdCompSlot *cs, int64_t want_src_hns, uint8_t *layer_px, uint32_t ow, uint32_t oh, size_t dst_frame_bytes) {
+    const EdSeg *sg = cs->sg;
+    if (cs->failed) return 0;
+    if (!cs->open_tried) {
+        cs->open_tried = 1;
+        cs->sr = ed_open_reader(sg->src, 1);
+        if (!cs->sr) { cs->failed = 1; return 0; }
+        uint32_t sfps = 0, shevc = 0;
+        ed_read_video_meta(cs->sr, &cs->sdur, &cs->sw, &cs->sh, &sfps, &shevc);
+        if (cs->sw == 0 || cs->sh == 0) { IMFSourceReader_Release(cs->sr); cs->sr = NULL; cs->failed = 1; return 0; }
+        IMFMediaType *vin = NULL;
+        MFCreateMediaType(&vin);
+        IMFMediaType_SetGUID(vin, &BB_MF_MT_MAJOR_TYPE, &BB_MFMediaType_Video);
+        IMFMediaType_SetGUID(vin, &BB_MF_MT_SUBTYPE, &BB_MFVideoFormat_RGB32);
+        IMFSourceReader_SetCurrentMediaType(cs->sr, (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, NULL, vin);
+        IMFMediaType_Release(vin);
+        uint32_t coded_w = cs->sw;
+        cs->stride = 0;
+        IMFMediaType *cmt = NULL;
+        if (SUCCEEDED(IMFSourceReader_GetCurrentMediaType(cs->sr, (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &cmt)) && cmt) {
+            UINT64 fsz = 0;
+            if (SUCCEEDED(IMFMediaType_GetUINT64(cmt, &BB_MF_MT_FRAME_SIZE, &fsz))) coded_w = (uint32_t)(fsz >> 32);
+            UINT32 stu = 0;
+            if (SUCCEEDED(IMFMediaType_GetUINT32(cmt, &BB_MF_MT_DEFAULT_STRIDE, &stu))) cs->stride = (int32_t)stu;
+            IMFMediaType_Release(cmt);
+        }
+        if (cs->stride == 0) cs->stride = (int32_t)(coded_w * 4u);
+        (void)IMFSourceReader_SetStreamSelection(cs->sr, (DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
+        (void)IMFSourceReader_SetStreamSelection(cs->sr, (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
+        PROPVARIANT pos; PropVariantInit(&pos); pos.vt = VT_I8;
+        pos.hVal.QuadPart = (int64_t)sg->in_ms * 10000LL;
+        (void)IMFSourceReader_SetCurrentPosition(cs->sr, &GUID_NULL, &pos);
+        PropVariantClear(&pos);
+        cs->last_px = (uint8_t *)malloc(dst_frame_bytes);
+        if (!cs->last_px) { IMFSourceReader_Release(cs->sr); cs->sr = NULL; cs->failed = 1; return 0; }
+        cs->last_src_hns = -1;
+    }
+    if (sg->is_still && cs->has_last) {
+        memcpy(layer_px, cs->last_px, dst_frame_bytes);
+        return 1;
+    }
+    if (!cs->has_last || (!cs->eof && want_src_hns > cs->last_src_hns + 40000LL)) {
+        for (int tries = 0; tries < 180 && !cs->eof; tries++) {
+            DWORD flags = 0; LONGLONG ts = 0; IMFSample *samp = NULL;
+            HRESULT hr = IMFSourceReader_ReadSample(cs->sr, (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, NULL, &flags, &ts, &samp);
+            if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
+                cs->eof = 1;
+                if (samp) IMFSample_Release(samp);
+                break;
+            }
+            if (!samp) continue;
+            if (cs->has_last && !sg->is_still && ts + 40000LL < want_src_hns) {
+                IMFSample_Release(samp);
+                continue;
+            }
+            IMFMediaBuffer *mb = NULL;
+            if (SUCCEEDED(IMFSample_ConvertToContiguousBuffer(samp, &mb)) && mb) {
+                BYTE *data = NULL; DWORD cl = 0, ml = 0;
+                if (SUCCEEDED(IMFMediaBuffer_Lock(mb, &data, &ml, &cl)) && data) {
+                    size_t abss = (size_t)(cs->stride < 0 ? -cs->stride : cs->stride);
+                    if (cl >= (DWORD)(abss * cs->sh)) {
+                        ed_copy_bgra_frame_tx(data, cs->stride, cs->sw, cs->sh, cs->last_px, ow, oh,
+                            sg->turns, sg->flip_x, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m, sg->sizing);
+                        cs->has_last = 1;
+                        cs->last_src_hns = ts;
+                    }
+                    IMFMediaBuffer_Unlock(mb);
+                }
+                IMFMediaBuffer_Release(mb);
+            }
+            IMFSample_Release(samp);
+            if (sg->is_still && cs->has_last) break;
+            if (cs->has_last && ts >= want_src_hns - 40000LL) break;
+        }
+    }
+    if (!cs->has_last) return 0;
+    memcpy(layer_px, cs->last_px, dst_frame_bytes);
+    return 1;
+}
+
+static uint64_t ed_export_multi_composite(
+    IMFSinkWriter *writer, DWORD v_idx, DWORD a_idx, int has_any_audio, void *exp_mx,
+    const EdMultiJob *mj, uint32_t ow, uint32_t oh, int64_t frame_dur_hns, int64_t total_out_hns,
+    uint8_t *dst_px, size_t dst_frame_bytes
+) {
+    EdCompSlot *slots = (EdCompSlot *)calloc(mj->count ? mj->count : 1u, sizeof(EdCompSlot));
+    if (!slots) return 0;
+    uint64_t cur = 0;
+    for (uint32_t i = 0; i < mj->count; i++) {
+        const EdSeg *sg = &mj->segs[i];
+        uint64_t raw = (sg->out_ms > sg->in_ms) ? (sg->out_ms - sg->in_ms) : 100u;
+        uint32_t sp = sg->speed_pct >= 25u ? sg->speed_pct : 100u;
+        uint64_t dur = sg->is_still ? raw : ((raw * 100u) / sp);
+        uint64_t st = sg->has_start ? sg->start_ms : cur;
+        slots[i].sg = sg;
+        slots[i].start_ms = st;
+        slots[i].dur_ms = dur;
+        slots[i].end_ms = st + dur;
+        if (st + dur > cur) cur = st + dur;
+    }
+    qsort(slots, mj->count, sizeof(EdCompSlot), ed_comp_slot_cmp);
+    uint8_t *layer_px = (uint8_t *)malloc(dst_frame_bytes);
+    if (!layer_px) return 0;
+
+    uint64_t v_written = 0;
+    int64_t t_hns = 0;
+    while (t_hns < total_out_hns && InterlockedCompareExchange(&g_exp_cancel, 0, 0) == 0) {
+        uint64_t t_ms = (uint64_t)(t_hns / 10000LL);
+        memset(dst_px, 0, dst_frame_bytes);
+        int drawn_any = 0;
+        for (uint32_t i = 0; i < mj->count; i++) {
+            EdCompSlot *cs = &slots[i];
+            if (t_ms < cs->start_ms || t_ms >= cs->end_ms) {
+                if (t_ms >= cs->end_ms && cs->sr) {
+                    IMFSourceReader_Release(cs->sr); cs->sr = NULL;
+                    if (cs->last_px) { free(cs->last_px); cs->last_px = NULL; }
+                    cs->eof = 1;
+                }
+                continue;
+            }
+            uint64_t local_ms = t_ms - cs->start_ms;
+            uint32_t sp = cs->sg->speed_pct >= 25u ? cs->sg->speed_pct : 100u;
+            int64_t want_src_hns = cs->sg->is_still
+                ? (int64_t)cs->sg->in_ms * 10000LL
+                : (int64_t)(cs->sg->in_ms + (local_ms * sp) / 100u) * 10000LL;
+            if (ed_comp_read_frame(cs, want_src_hns, layer_px, ow, oh, dst_frame_bytes)) {
+                float alpha = bb_ed_fade_alpha(local_ms, cs->dur_ms, cs->sg->fade_in_ms, cs->sg->fade_out_ms, cs->sg->fade_curve);
+                ed_blend_bgra_layer(dst_px, layer_px, dst_frame_bytes, alpha, !drawn_any);
+                drawn_any = 1;
+            }
+        }
+        IMFMediaBuffer *out_mb = NULL;
+        if (SUCCEEDED(MFCreateMemoryBuffer((DWORD)dst_frame_bytes, &out_mb)) && out_mb) {
+            BYTE *ob = NULL;
+            if (SUCCEEDED(IMFMediaBuffer_Lock(out_mb, &ob, NULL, NULL)) && ob) {
+                memcpy(ob, dst_px, dst_frame_bytes);
+                IMFMediaBuffer_Unlock(out_mb);
+                IMFMediaBuffer_SetCurrentLength(out_mb, (DWORD)dst_frame_bytes);
+                IMFSample *os = NULL;
+                if (SUCCEEDED(MFCreateSample(&os)) && os) {
+                    IMFSample_AddBuffer(os, out_mb);
+                    IMFSample_SetSampleTime(os, t_hns);
+                    IMFSample_SetSampleDuration(os, frame_dur_hns);
+                    if (SUCCEEDED(IMFSinkWriter_WriteSample(writer, v_idx, os))) v_written++;
+                    IMFSample_Release(os);
+                }
+            }
+            IMFMediaBuffer_Release(out_mb);
+        }
+        if (has_any_audio) bb_ed_write_silence(writer, a_idx, t_hns, t_hns + frame_dur_hns, exp_mx);
+        LONG pct = (LONG)((t_hns * 100LL) / total_out_hns);
+        if (pct < 0) pct = 0; if (pct > 99) pct = 99;
+        InterlockedExchange(&g_exp_pct, pct);
+        t_hns += frame_dur_hns;
+    }
+    for (uint32_t i = 0; i < mj->count; i++) {
+        if (slots[i].sr) IMFSourceReader_Release(slots[i].sr);
+        if (slots[i].last_px) free(slots[i].last_px);
+    }
+    free(slots);
+    free(layer_px);
+    return v_written;
 }
 
 static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
@@ -1527,9 +1928,16 @@ static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
         }
     }
 
+    int force_cpu_env = 0;
+    {
+        wchar_t fenv[16] = { 0 };
+        if (GetEnvironmentVariableW(L"BLIPPY_FORCE_CPU_EXPORT", fenv, 16) > 0 && fenv[0] == L'1') {
+            force_cpu_env = 1;
+        }
+    }
     IMFAttributes *sw_attr = NULL;
     MFCreateAttributes(&sw_attr, 2);
-    IMFAttributes_SetUINT32(sw_attr, &BB_MF_RW_ENABLE_HW, 1u);
+    IMFAttributes_SetUINT32(sw_attr, &BB_MF_RW_ENABLE_HW, force_cpu_env ? 0u : 1u);
     IMFAttributes_SetUINT32(sw_attr, &BB_MF_SA_DISABLE_THROTTLE, 1u);
     IMFSinkWriter *writer = NULL;
     HRESULT hr = MFCreateSinkWriterFromURL(mj->tmp, NULL, sw_attr, &writer);
@@ -1568,7 +1976,7 @@ static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
     int has_any_audio = bb_ed_exp_mixer_has_any(exp_mx);
     if (!has_any_audio) {
         for (uint32_t i = 0; i < mj->count; i++) {
-            if (!mj->segs[i].muted && mj->segs[i].speed_pct == 100u && ed_seg_has_audio(mj->segs[i].src)) {
+            if (!mj->segs[i].muted && mj->segs[i].speed_pct == 100u && bb_ed_seg_has_audio(mj->segs[i].src)) {
                 has_any_audio = 1; break;
             }
         }
@@ -1611,7 +2019,9 @@ static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
     for (uint32_t i = 0; i < mj->count; i++) {
         uint64_t raw = (mj->segs[i].out_ms > mj->segs[i].in_ms) ? (mj->segs[i].out_ms - mj->segs[i].in_ms) : 100u;
         uint32_t sp = mj->segs[i].speed_pct >= 25u ? mj->segs[i].speed_pct : 100u;
-        total_out_hns += (int64_t)((raw * 100u) / sp) * 10000LL;
+        int64_t dur_hns = mj->segs[i].is_still ? (int64_t)raw * 10000LL : (int64_t)((raw * 100u) / sp) * 10000LL;
+        int64_t st_hns = mj->segs[i].has_start ? (int64_t)mj->segs[i].start_ms * 10000LL : total_out_hns;
+        if (st_hns + dur_hns > total_out_hns) total_out_hns = st_hns + dur_hns;
     }
     if (total_out_hns < 1) total_out_hns = 1;
 
@@ -1620,9 +2030,40 @@ static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
     int64_t frame_dur_hns = (int64_t)(10000000ULL / ofps);
 
     int seg_open_err = 0;
+    if (ed_seg_has_composite(mj->segs, mj->count)) {
+        v_written = ed_export_multi_composite(writer, v_idx, a_idx, has_any_audio, exp_mx, mj, ow, oh, frame_dur_hns, total_out_hns, dst_px, dst_frame_bytes);
+    } else
     for (uint32_t si = 0; si < mj->count && InterlockedCompareExchange(&g_exp_cancel, 0, 0) == 0; si++) {
         EdSeg *sg = &mj->segs[si];
-        IMFSourceReader *sr = ed_open_reader(sg->src, 1);
+        /* Fill exact black gap frames (+ interleaved Audio 1..4!) before explicit start_ms. */
+        if (sg->has_start && (int64_t)sg->start_ms * 10000LL > timeline_off_hns) {
+            int64_t gap_end = (int64_t)sg->start_ms * 10000LL;
+            memset(dst_px, 0, dst_frame_bytes);
+            while (timeline_off_hns < gap_end && InterlockedCompareExchange(&g_exp_cancel, 0, 0) == 0) {
+                IMFMediaBuffer *out_mb = NULL;
+                if (SUCCEEDED(MFCreateMemoryBuffer((DWORD)dst_frame_bytes, &out_mb)) && out_mb) {
+                    BYTE *ob = NULL;
+                    if (SUCCEEDED(IMFMediaBuffer_Lock(out_mb, &ob, NULL, NULL)) && ob) {
+                        memcpy(ob, dst_px, dst_frame_bytes);
+                        IMFMediaBuffer_Unlock(out_mb);
+                        IMFMediaBuffer_SetCurrentLength(out_mb, (DWORD)dst_frame_bytes);
+                        IMFSample *os = NULL;
+                        if (SUCCEEDED(MFCreateSample(&os)) && os) {
+                            IMFSample_AddBuffer(os, out_mb);
+                            IMFSample_SetSampleTime(os, timeline_off_hns);
+                            IMFSample_SetSampleDuration(os, frame_dur_hns);
+                            if (SUCCEEDED(IMFSinkWriter_WriteSample(writer, v_idx, os))) v_written++;
+                            IMFSample_Release(os);
+                        }
+                    }
+                    IMFMediaBuffer_Release(out_mb);
+                }
+                if (has_any_audio) bb_ed_write_silence(writer, a_idx, timeline_off_hns, timeline_off_hns + frame_dur_hns, exp_mx);
+                timeline_off_hns += frame_dur_hns;
+            }
+            timeline_off_hns = gap_end;
+        }
+        IMFSourceReader *sr = ed_open_reader_ex(sg->src, 1, force_cpu_env ? 0 : 1);
         if (!sr) { seg_open_err = 1; break; }
         uint64_t sdur = 0; uint32_t sw = 0, sh = 0, sfps = 0, shevc = 0;
         ed_read_video_meta(sr, &sdur, &sw, &sh, &sfps, &shevc);
@@ -1663,11 +2104,15 @@ static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
             IMFMediaType_Release(ain);
         }
 
-        uint64_t end_ms = (sg->out_ms > sg->in_ms && sg->out_ms <= sdur) ? sg->out_ms : sdur;
+        uint64_t end_ms = sg->is_still
+            ? ((sg->out_ms > sg->in_ms) ? sg->out_ms : (sg->in_ms + 3000u))
+            : ((sg->out_ms > sg->in_ms && sg->out_ms <= sdur) ? sg->out_ms : sdur);
         if (end_ms <= sg->in_ms) { IMFSourceReader_Release(sr); continue; }
         int64_t in_hns = (int64_t)sg->in_ms * 10000LL;
         int64_t out_hns = (int64_t)end_ms * 10000LL;
         uint32_t sp = sg->speed_pct >= 25u ? sg->speed_pct : 100u;
+        uint64_t seg_dur_ms = end_ms - sg->in_ms;
+        if (!sg->is_still) seg_dur_ms = (seg_dur_ms * 100u) / sp;
 
         PROPVARIANT pos; PropVariantInit(&pos);
         pos.vt = VT_I8; pos.hVal.QuadPart = in_hns;
@@ -1685,7 +2130,73 @@ static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
             }
             IMFMediaType_Release(smt);
         }
-        if (src_a_idx == (DWORD)-1) seg_audio = 0;
+        if (src_a_idx == (DWORD)-1 || sg->is_still) seg_audio = 0;
+
+        if (sg->is_still && src_v_idx != (DWORD)-1) {
+            int got_still = 0;
+            memset(dst_px, 0, dst_frame_bytes);
+            for (int tries = 0; tries < 200 && !got_still && InterlockedCompareExchange(&g_exp_cancel, 0, 0) == 0; tries++) {
+                DWORD flags = 0; LONGLONG ts = 0; IMFSample *samp = NULL;
+                if (FAILED(IMFSourceReader_ReadSample(sr, src_v_idx, 0, NULL, &flags, &ts, &samp))) break;
+                if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { if (samp) IMFSample_Release(samp); break; }
+                if (!samp) continue;
+                if (ts + frame_dur_hns < in_hns) { IMFSample_Release(samp); continue; }
+                IMFMediaBuffer *mb = NULL;
+                if (SUCCEEDED(IMFSample_ConvertToContiguousBuffer(samp, &mb)) && mb) {
+                    BYTE *data = NULL; DWORD cl = 0, ml = 0;
+                    if (SUCCEEDED(IMFMediaBuffer_Lock(mb, &data, &ml, &cl)) && data) {
+                        size_t abss = (size_t)(stride < 0 ? -stride : stride);
+                        if (cl >= (DWORD)(abss * sh)) {
+                            ed_copy_bgra_frame_tx(data, stride, sw, sh, dst_px, ow, oh, sg->turns, sg->flip_x, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m, sg->sizing);
+                            got_still = 1;
+                        }
+                        IMFMediaBuffer_Unlock(mb);
+                    }
+                    IMFMediaBuffer_Release(mb);
+                }
+                IMFSample_Release(samp);
+            }
+            int64_t seg_out_hns = (int64_t)(end_ms - sg->in_ms) * 10000LL;
+            int64_t cur_hns = timeline_off_hns;
+            uint8_t *fade_buf = (sg->fade_in_ms || sg->fade_out_ms) ? (uint8_t *)malloc(dst_frame_bytes) : NULL;
+            while (cur_hns < timeline_off_hns + seg_out_hns && InterlockedCompareExchange(&g_exp_cancel, 0, 0) == 0) {
+                uint64_t loc_ms = (uint64_t)((cur_hns - timeline_off_hns) / 10000LL);
+                const uint8_t *src_p = dst_px;
+                if (fade_buf) {
+                    memcpy(fade_buf, dst_px, dst_frame_bytes);
+                    float a = bb_ed_fade_alpha(loc_ms, seg_dur_ms, sg->fade_in_ms, sg->fade_out_ms, sg->fade_curve);
+                    ed_apply_bgra_alpha(fade_buf, dst_frame_bytes, a);
+                    src_p = fade_buf;
+                }
+                IMFMediaBuffer *out_mb = NULL;
+                if (SUCCEEDED(MFCreateMemoryBuffer((DWORD)dst_frame_bytes, &out_mb)) && out_mb) {
+                    BYTE *ob = NULL;
+                    if (SUCCEEDED(IMFMediaBuffer_Lock(out_mb, &ob, NULL, NULL)) && ob) {
+                        memcpy(ob, src_p, dst_frame_bytes);
+                        IMFMediaBuffer_Unlock(out_mb);
+                        IMFMediaBuffer_SetCurrentLength(out_mb, (DWORD)dst_frame_bytes);
+                        IMFSample *os = NULL;
+                        if (SUCCEEDED(MFCreateSample(&os)) && os) {
+                            IMFSample_AddBuffer(os, out_mb);
+                            IMFSample_SetSampleTime(os, cur_hns);
+                            IMFSample_SetSampleDuration(os, frame_dur_hns);
+                            if (SUCCEEDED(IMFSinkWriter_WriteSample(writer, v_idx, os))) v_written++;
+                            IMFSample_Release(os);
+                        }
+                    }
+                    IMFMediaBuffer_Release(out_mb);
+                }
+                if (has_any_audio) bb_ed_write_silence(writer, a_idx, cur_hns, cur_hns + frame_dur_hns, exp_mx);
+                LONG pct = (LONG)((cur_hns * 100LL) / total_out_hns);
+                if (pct < 0) pct = 0; if (pct > 99) pct = 99;
+                InterlockedExchange(&g_exp_pct, pct);
+                cur_hns += frame_dur_hns;
+            }
+            if (fade_buf) free(fade_buf);
+            timeline_off_hns += seg_out_hns;
+            IMFSourceReader_Release(sr);
+            continue;
+        }
 
         int v_done = (src_v_idx == (DWORD)-1), a_done = !seg_audio;
         int64_t last_out_v = -1;
@@ -1719,7 +2230,12 @@ static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
                     if (SUCCEEDED(IMFMediaBuffer_Lock(mb, &data, &ml, &cl)) && data) {
                         size_t abss = (size_t)(stride < 0 ? -stride : stride);
                         if (cl >= (DWORD)(abss * sh)) {
-                            ed_copy_bgra_frame_tx(data, stride, sw, sh, dst_px, ow, oh, sg->turns, sg->flip_x, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m);
+                            ed_copy_bgra_frame_tx(data, stride, sw, sh, dst_px, ow, oh, sg->turns, sg->flip_x, sg->cx_m, sg->cy_m, sg->cw_m, sg->ch_m, sg->sizing);
+                            if (sg->fade_in_ms || sg->fade_out_ms) {
+                                uint64_t loc_ms = (scaled_pts > timeline_off_hns) ? (uint64_t)((scaled_pts - timeline_off_hns) / 10000LL) : 0u;
+                                float a = bb_ed_fade_alpha(loc_ms, seg_dur_ms, sg->fade_in_ms, sg->fade_out_ms, sg->fade_curve);
+                                ed_apply_bgra_alpha(dst_px, dst_frame_bytes, a);
+                            }
                             IMFMediaBuffer *out_mb = NULL;
                             if (SUCCEEDED(MFCreateMemoryBuffer((DWORD)dst_frame_bytes, &out_mb)) && out_mb) {
                                 BYTE *ob = NULL;
@@ -1749,9 +2265,9 @@ static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
                 LONG pct = (LONG)((scaled_pts * 100LL) / total_out_hns);
                 if (pct < 0) pct = 0; if (pct > 99) pct = 99;
                 InterlockedExchange(&g_exp_pct, pct);
-                if (has_any_audio && !seg_audio && scaled_pts + frame_dur_hns > next_sil_hns) {
+                if (has_any_audio && !seg_audio && scaled_pts + frame_dur_hns > next_sil_hns && InterlockedCompareExchange(&g_exp_cancel, 0, 0) == 0) {
                     int64_t target_sil = scaled_pts + frame_dur_hns;
-                    ed_write_silence(writer, a_idx, next_sil_hns, target_sil, exp_mx);
+                    bb_ed_write_silence(writer, a_idx, next_sil_hns, target_sil, exp_mx);
                     next_sil_hns = target_sil;
                 }
             } else if (seg_audio && sidx == src_a_idx) {
@@ -1772,8 +2288,8 @@ static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
             IMFSample_Release(samp);
         }
         int64_t seg_out_hns = ((out_hns - in_hns) * 100LL) / (int64_t)sp;
-        if (has_any_audio && !seg_audio && timeline_off_hns + seg_out_hns > next_sil_hns) {
-            ed_write_silence(writer, a_idx, next_sil_hns, timeline_off_hns + seg_out_hns, exp_mx);
+        if (has_any_audio && !seg_audio && timeline_off_hns + seg_out_hns > next_sil_hns && InterlockedCompareExchange(&g_exp_cancel, 0, 0) == 0) {
+            bb_ed_write_silence(writer, a_idx, next_sil_hns, timeline_off_hns + seg_out_hns, exp_mx);
         }
         timeline_off_hns += seg_out_hns;
         IMFSourceReader_Release(sr);
@@ -1838,11 +2354,11 @@ int32_t bb_ed_export_multi_start(
     memcpy(copy, spec_utf8, spec_len); copy[spec_len] = 0;
 
     char *p = copy;
-    while (*p && g_multi_job.count < 64u) {
+    while (*p && g_multi_job.count < ED_MAX_SEGS) {
         char *nl = strchr(p, '\n'); if (nl) *nl = 0;
         if (*p) {
-            char *f[12] = {0}; int nf = 0; char *q = p; f[nf++] = q;
-            while (*q && nf < 12) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
+            char *f[19] = {0}; int nf = 0; char *q = p; f[nf++] = q;
+            while (*q && nf < 19) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
             if (nf >= 12) {
                 EdSeg *sg = &g_multi_job.segs[g_multi_job.count];
                 wchar_t *ws = NULL;
@@ -1859,6 +2375,15 @@ int32_t bb_ed_export_multi_start(
                     sg->cy_m      = (uint32_t)strtoul(f[9], NULL, 10);
                     sg->cw_m      = (uint32_t)strtoul(f[10], NULL, 10);
                     sg->ch_m      = (uint32_t)strtoul(f[11], NULL, 10);
+                    if (nf >= 13) { sg->start_ms = strtoull(f[12], NULL, 10); sg->has_start = 1; }
+                    else { sg->start_ms = 0; sg->has_start = 0; }
+                    sg->is_still    = (nf >= 14) ? (uint32_t)strtoul(f[13], NULL, 10) : 0u;
+                    sg->fade_in_ms  = (nf >= 15) ? (uint32_t)strtoul(f[14], NULL, 10) : 0u;
+                    sg->fade_out_ms = (nf >= 16) ? (uint32_t)strtoul(f[15], NULL, 10) : 0u;
+                    sg->fade_curve  = (nf >= 17) ? (uint32_t)strtoul(f[16], NULL, 10) : 0u;
+                    sg->track_idx   = (nf >= 18) ? (uint32_t)strtoul(f[17], NULL, 10) : 0u;
+                    sg->sizing      = (nf >= 19) ? (uint32_t)strtoul(f[18], NULL, 10) : 0u;
+                    if (sg->sizing > 2u) sg->sizing = 0u;
                     g_multi_job.count++;
                 }
             }

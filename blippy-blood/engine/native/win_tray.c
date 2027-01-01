@@ -5,12 +5,17 @@
 #include <shellapi.h>
 #include <limits.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define ID_TRAY_EXIT 101
+#define ID_TRAY_EXIT     101
 #define ID_TRAY_SETTINGS 102
-#define ID_TRAY_EDITOR 103
+#define ID_TRAY_EDITOR   103
+#define ID_TRAY_SAVE     104
+#define ID_TRAY_FOLDER   105
+#define ID_TRAY_TOGGLE   106
+#define ID_TRAY_MIC      107
 #define ID_HOTKEY_SAVE   201
 #define ID_HOTKEY_TOGGLE 202
 #define ID_HOTKEY_EDITOR 203
@@ -33,11 +38,15 @@ static HANDLE g_mutex = NULL;
 static HWINEVENTHOOK g_hook = NULL;
 static HINSTANCE g_hinst = NULL;
 static ATOM g_class_atom = 0;
+static UINT g_taskbar_created = 0;
+static HICON g_icon_on = NULL;
+static HICON g_icon_off = NULL;
 static NOTIFYICONDATAW g_nid;
 static volatile LONG64 g_fg_epoch = 1;
 static volatile LONG g_should_quit = 0;
 static volatile LONG g_save_requested = 0;
 static volatile LONG g_toggle_requested = 0;
+static volatile LONG g_mic_toggle_requested = 0;
 static volatile LONG g_reload_requested = 0;
 static volatile LONG g_ui_request = 0;
 static uint32_t g_hk_mods[NUM_HOTKEYS] = { MOD_ALT, 0, 0, 0 };
@@ -47,12 +56,127 @@ static int g_tray_added = 0;
 static int g_hotkey_suspended = 0;
 static int32_t g_tray_lang = 1; // 0=es, 1=en, 2=pt (matches bb_user_lang_id)
 static int32_t g_tray_state = 0; // 0=idle, 1=recording, 2=error
+static int32_t g_tray_enabled = 1;
+static int32_t g_tray_mic = 0;
+static uint32_t g_tray_secs = 60u;
+static wchar_t g_tray_hk[64] = L"Alt+Z";
+static wchar_t g_tray_game[64] = { 0 };
 static HANDLE g_rec_save_ev = NULL;
 static HANDLE g_rec_stop_ev = NULL;
 static HANDLE g_rec_proc = NULL;
 static HANDLE g_child_save_ev = NULL;
 static HANDLE g_child_stop_ev = NULL;
 static volatile LONG g_child_pending_flags = 0;
+
+static void tray_utf8_to_wbuf(const uint8_t *src, size_t len, wchar_t *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    dst[0] = L'\0';
+    if (!src || len == 0 || cap < 2) return;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)src, (int)len, dst, (int)(cap - 1));
+    if (n > 0) dst[n] = L'\0';
+    else dst[0] = L'\0';
+}
+
+static HICON make_dimmed_icon(HICON src) {
+    if (!src) return NULL;
+    ICONINFO ii;
+    ZeroMemory(&ii, sizeof(ii));
+    if (!GetIconInfo(src, &ii)) return NULL;
+    HICON out = NULL;
+    if (ii.hbmColor) {
+        BITMAP bm;
+        ZeroMemory(&bm, sizeof(bm));
+        if (GetObjectW(ii.hbmColor, sizeof(bm), &bm) && bm.bmWidth > 0 && bm.bmHeight > 0) {
+            int w = bm.bmWidth, h = bm.bmHeight;
+            size_t npx = (size_t)w * (size_t)h;
+            uint8_t *px = (uint8_t *)malloc(npx * 4u);
+            if (px) {
+                BITMAPINFO bmi;
+                ZeroMemory(&bmi, sizeof(bmi));
+                bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                bmi.bmiHeader.biWidth = w;
+                bmi.bmiHeader.biHeight = -h;
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = BI_RGB;
+                HDC hdc = GetDC(NULL);
+                int rows = GetDIBits(hdc, ii.hbmColor, 0, (UINT)h, px, &bmi, DIB_RGB_COLORS);
+                if (rows == h) {
+                    for (size_t i = 0; i < npx; i++) {
+                        uint8_t *p = px + i * 4u;
+                        uint32_t lum = (77u * p[2] + 150u * p[1] + 29u * p[0]) >> 8;
+                        uint8_t dim = (uint8_t)((lum * 60u) / 100u);
+                        p[0] = dim; p[1] = dim; p[2] = dim;
+                        p[3] = (uint8_t)(((uint32_t)p[3] * 75u) / 100u);
+                    }
+                    HBITMAP cbm = CreateDIBitmap(hdc, &bmi.bmiHeader, CBM_INIT, px, &bmi, DIB_RGB_COLORS);
+                    if (cbm) {
+                        ICONINFO nii = ii;
+                        nii.hbmColor = cbm;
+                        out = CreateIconIndirect(&nii);
+                        DeleteObject(cbm);
+                    }
+                }
+                ReleaseDC(NULL, hdc);
+                free(px);
+            }
+        }
+    }
+    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    return out;
+}
+
+static void tray_fmt_secs(uint32_t s, wchar_t *dst, size_t cap) {
+    if (s >= 60u && (s % 60u) == 0u) {
+        _snwprintf(dst, cap, L"%u min", (unsigned)(s / 60u));
+    } else if (s >= 60u) {
+        _snwprintf(dst, cap, L"%um %us", (unsigned)(s / 60u), (unsigned)(s % 60u));
+    } else {
+        _snwprintf(dst, cap, L"%u s", (unsigned)s);
+    }
+    dst[cap - 1] = L'\0';
+}
+
+static void tray_build_tip(wchar_t *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    if (g_tray_state == 2) {
+        lstrcpynW(dst, (g_tray_lang == 0) ? L"Blippy \x00B7 error" : (g_tray_lang == 2) ? L"Blippy \x00B7 erro" : L"Blippy \x00B7 error", (int)cap);
+        return;
+    }
+    if (g_tray_enabled && g_tray_state == 1) {
+        wchar_t dur[32];
+        tray_fmt_secs(g_tray_secs, dur, 32);
+        const wchar_t *hk = g_tray_hk[0] ? g_tray_hk : L"Alt+Z";
+        if (g_tray_lang == 0) {
+            if (g_tray_game[0]) _snwprintf(dst, cap, L"Blippy \x00B7 grabando \x00B7 %ls guarda %ls \x00B7 %ls", hk, dur, g_tray_game);
+            else _snwprintf(dst, cap, L"Blippy \x00B7 grabando \x00B7 %ls guarda %ls", hk, dur);
+        } else if (g_tray_lang == 2) {
+            if (g_tray_game[0]) _snwprintf(dst, cap, L"Blippy \x00B7 gravando \x00B7 %ls salva %ls \x00B7 %ls", hk, dur, g_tray_game);
+            else _snwprintf(dst, cap, L"Blippy \x00B7 gravando \x00B7 %ls salva %ls", hk, dur);
+        } else {
+            if (g_tray_game[0]) _snwprintf(dst, cap, L"Blippy \x00B7 recording \x00B7 %ls saves %ls \x00B7 %ls", hk, dur, g_tray_game);
+            else _snwprintf(dst, cap, L"Blippy \x00B7 recording \x00B7 %ls saves %ls", hk, dur);
+        }
+        dst[cap - 1] = L'\0';
+        return;
+    }
+    lstrcpynW(dst, L"Blippy \x00B7 pausado", (int)cap);
+    if (g_tray_lang == 1) lstrcpynW(dst, L"Blippy \x00B7 paused", (int)cap);
+}
+
+static void tray_apply_icon_tip(UINT op) {
+    if (!g_hwnd) return;
+    g_nid.cbSize = sizeof(g_nid);
+    g_nid.hWnd = g_hwnd;
+    g_nid.uID = 1;
+    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_nid.uCallbackMessage = WM_BLIPPY_TRAY;
+    int active = (g_tray_enabled && g_tray_state == 1);
+    g_nid.hIcon = (active || !g_icon_off) ? g_icon_on : g_icon_off;
+    tray_build_tip(g_nid.szTip, 128);
+    if (Shell_NotifyIconW(op, &g_nid) && op == NIM_ADD) g_tray_added = 1;
+}
 
 static void CALLBACK on_foreground_event(
     HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG idObject,
@@ -61,22 +185,6 @@ static void CALLBACK on_foreground_event(
     if (event == EVENT_SYSTEM_FOREGROUND) {
         InterlockedIncrement64(&g_fg_epoch);
     }
-}
-
-static const wchar_t *tray_tip_for(int32_t lang, int32_t state) {
-    if (lang == 0) {
-        if (state == 1) return L"Blippy - Grabando";
-        if (state == 2) return L"Blippy - Error";
-        return L"Blippy - Inactivo";
-    }
-    if (lang == 2) {
-        if (state == 1) return L"Blippy - Gravando";
-        if (state == 2) return L"Blippy - Erro";
-        return L"Blippy - Inativo";
-    }
-    if (state == 1) return L"Blippy - Recording";
-    if (state == 2) return L"Blippy - Error";
-    return L"Blippy - Idle";
 }
 
 static int apply_one_hotkey(HWND hwnd, int idx) {
@@ -93,6 +201,10 @@ static int apply_one_hotkey(HWND hwnd, int idx) {
 }
 
 static LRESULT CALLBACK blippy_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (g_taskbar_created != 0 && msg == g_taskbar_created) {
+        if (g_icon_on) tray_apply_icon_tip(NIM_ADD);
+        return 0;
+    }
     switch (msg) {
     case WM_BLIPPY_TRAY:
         if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) {
@@ -105,15 +217,29 @@ static LRESULT CALLBACK blippy_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             }
             HMENU menu = CreatePopupMenu();
             if (menu) {
-                const wchar_t *s_cfg  = (g_tray_lang == 0) ? L"Configuraci\x00F3n" : (g_tray_lang == 2) ? L"Configura\x00E7\x00F5es" : L"Settings";
-                const wchar_t *s_edit = (g_tray_lang == 0) ? L"Abrir editor" : (g_tray_lang == 2) ? L"Abrir editor" : L"Open editor";
-                const wchar_t *s_quit = (g_tray_lang == 0) ? L"Salir de Blippy" : (g_tray_lang == 2) ? L"Sair do Blippy" : L"Quit Blippy";
-                AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS, s_cfg);
+                const wchar_t *s_edit   = (g_tray_lang == 0) ? L"Abrir editor de clips" : (g_tray_lang == 2) ? L"Abrir editor de clipes" : L"Open clip editor";
+                const wchar_t *s_save   = (g_tray_lang == 0) ? L"Guardar clip ahora"    : (g_tray_lang == 2) ? L"Salvar clipe agora"     : L"Save clip now";
+                const wchar_t *s_folder = (g_tray_lang == 0) ? L"Abrir carpeta de clips": (g_tray_lang == 2) ? L"Abrir pasta de clipes"  : L"Open clips folder";
+                const wchar_t *s_rec    = (g_tray_lang == 0) ? L"Grabando"              : (g_tray_lang == 2) ? L"Gravando"               : L"Recording";
+                const wchar_t *s_mic    = (g_tray_lang == 0) ? L"Micr\x00F3fono"        : (g_tray_lang == 2) ? L"Microfone"              : L"Microphone";
+                const wchar_t *s_cfg    = (g_tray_lang == 0) ? L"Abrir Blippy"          : (g_tray_lang == 2) ? L"Abrir Blippy"           : L"Open Blippy";
+                const wchar_t *s_quit   = (g_tray_lang == 0) ? L"Salir"                 : (g_tray_lang == 2) ? L"Sair"                   : L"Quit";
+                wchar_t save_lbl[128];
+                if (g_tray_hk[0]) _snwprintf(save_lbl, 128, L"%ls\t%ls", s_save, g_tray_hk);
+                else lstrcpynW(save_lbl, s_save, 128);
+                save_lbl[127] = L'\0';
                 AppendMenuW(menu, MF_STRING, ID_TRAY_EDITOR, s_edit);
+                SetMenuDefaultItem(menu, ID_TRAY_EDITOR, FALSE);
+                AppendMenuW(menu, MF_STRING | (g_tray_enabled ? 0u : MF_GRAYED), ID_TRAY_SAVE, save_lbl);
+                AppendMenuW(menu, MF_STRING, ID_TRAY_FOLDER, s_folder);
+                AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+                AppendMenuW(menu, MF_STRING | (g_tray_enabled ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_TOGGLE, s_rec);
+                AppendMenuW(menu, MF_STRING | (g_tray_mic ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_MIC, s_mic);
+                AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS, s_cfg);
                 AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
                 AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, s_quit);
                 SetForegroundWindow(hwnd);
-                TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, NULL);
+                TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
                 PostMessageW(hwnd, WM_NULL, 0, 0);
                 DestroyMenu(menu);
             }
@@ -126,6 +252,18 @@ static LRESULT CALLBACK blippy_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             break;
         case ID_TRAY_EDITOR:
             InterlockedOr(&g_ui_request, 2);
+            break;
+        case ID_TRAY_FOLDER:
+            InterlockedOr(&g_ui_request, 4);
+            break;
+        case ID_TRAY_SAVE:
+            InterlockedExchange(&g_save_requested, 1);
+            break;
+        case ID_TRAY_TOGGLE:
+            InterlockedExchange(&g_toggle_requested, 1);
+            break;
+        case ID_TRAY_MIC:
+            InterlockedExchange(&g_mic_toggle_requested, 1);
             break;
         case ID_TRAY_EXIT:
             InterlockedExchange(&g_should_quit, 1);
@@ -225,18 +363,15 @@ int32_t win_init_tray(int32_t show_icon) {
     }
 
     if (show_icon) {
+        g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+        int sm = GetSystemMetrics(SM_CXSMICON);
+        if (sm < 16) sm = 16;
+        g_icon_on = (HICON)LoadImageW(g_hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, sm, sm, LR_DEFAULTCOLOR);
+        if (!g_icon_on) g_icon_on = LoadIconW(g_hinst, MAKEINTRESOURCEW(1));
+        if (!g_icon_on) g_icon_on = LoadIconW(NULL, IDI_APPLICATION);
+        g_icon_off = make_dimmed_icon(g_icon_on);
         ZeroMemory(&g_nid, sizeof(g_nid));
-        g_nid.cbSize = sizeof(g_nid);
-        g_nid.hWnd = g_hwnd;
-        g_nid.uID = 1;
-        g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-        g_nid.uCallbackMessage = WM_BLIPPY_TRAY;
-        g_nid.hIcon = LoadIconW(g_hinst, MAKEINTRESOURCEW(1));
-        if (!g_nid.hIcon) {
-            g_nid.hIcon = LoadIconW(NULL, IDI_APPLICATION);
-        }
-        lstrcpynW(g_nid.szTip, tray_tip_for(g_tray_lang, g_tray_state), 128);
-        g_tray_added = Shell_NotifyIconW(NIM_ADD, &g_nid) ? 1 : 0;
+        tray_apply_icon_tip(NIM_ADD);
     }
 
     g_hook = SetWinEventHook(
@@ -283,6 +418,10 @@ int32_t win_take_toggle_request(void) {
     return (int32_t)InterlockedExchange(&g_toggle_requested, 0);
 }
 
+int32_t win_take_mic_toggle_request(void) {
+    return (int32_t)InterlockedExchange(&g_mic_toggle_requested, 0);
+}
+
 int32_t win_take_reload_request(void) {
     return (int32_t)InterlockedExchange(&g_reload_requested, 0);
 }
@@ -295,34 +434,57 @@ int32_t win_rebind_hotkey_id(int32_t idx, uint32_t mods, uint32_t vk) {
     return apply_one_hotkey(g_hwnd, idx);
 }
 
-int32_t win_rebind_hotkey(uint32_t mods, uint32_t vk) {
-    return win_rebind_hotkey_id(0, mods, vk);
-}
-
 void win_set_tray_lang(int32_t lang_id) {
     if (lang_id < 0 || lang_id > 2) lang_id = 1;
     g_tray_lang = lang_id;
     if (!g_tray_added || !g_hwnd) return;
-    g_nid.uFlags = NIF_TIP;
-    lstrcpynW(g_nid.szTip, tray_tip_for(g_tray_lang, g_tray_state), 128);
-    Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+    tray_apply_icon_tip(NIM_MODIFY);
 }
 
 void win_set_tray_status(int32_t state) {
     g_tray_state = state;
     if (!g_tray_added || !g_hwnd) return;
-    g_nid.uFlags = NIF_TIP;
-    lstrcpynW(g_nid.szTip, tray_tip_for(g_tray_lang, g_tray_state), 128);
-    Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+    tray_apply_icon_tip(NIM_MODIFY);
+}
+
+void win_set_tray_info(
+    int32_t enabled, int32_t mic_enabled, uint32_t secs,
+    const uint8_t *hk_utf8, size_t hk_len,
+    const uint8_t *game_utf8, size_t game_len
+) {
+    g_tray_enabled = enabled ? 1 : 0;
+    g_tray_mic = mic_enabled ? 1 : 0;
+    g_tray_secs = secs ? secs : 60u;
+    tray_utf8_to_wbuf(hk_utf8, hk_len, g_tray_hk, 64);
+    tray_utf8_to_wbuf(game_utf8, game_len, g_tray_game, 64);
+    if (!g_tray_added || !g_hwnd) return;
+    tray_apply_icon_tip(NIM_MODIFY);
+}
+
+void win_tray_balloon(
+    const uint8_t *title_utf8, size_t title_len,
+    const uint8_t *text_utf8, size_t text_len, int32_t warn
+) {
+    if (!g_tray_added || !g_hwnd) return;
+    NOTIFYICONDATAW n;
+    ZeroMemory(&n, sizeof(n));
+    n.cbSize = sizeof(n);
+    n.hWnd = g_hwnd;
+    n.uID = 1;
+    n.uFlags = NIF_INFO;
+    tray_utf8_to_wbuf(title_utf8, title_len, n.szInfoTitle, 64);
+    tray_utf8_to_wbuf(text_utf8, text_len, n.szInfo, 256);
+    n.dwInfoFlags = warn ? NIIF_WARNING : NIIF_INFO;
+    Shell_NotifyIconW(NIM_MODIFY, &n);
 }
 
 void win_open_folder_utf8(const uint8_t *path_utf8, size_t len) {
     if (!path_utf8 || len == 0 || len >= 32760) return;
-    int wn = MultiByteToWideChar(CP_UTF8, 0, (const char *)path_utf8, (int)len, NULL, 0);
+    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path_utf8, (int)len, NULL, 0);
     if (wn <= 0) return;
     wchar_t *wp = (wchar_t *)malloc(((size_t)wn + 1u) * sizeof(wchar_t));
     if (!wp) return;
-    MultiByteToWideChar(CP_UTF8, 0, (const char *)path_utf8, (int)len, wp, wn);
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path_utf8, (int)len, wp, wn);
     wp[wn] = L'\0';
     CreateDirectoryW(wp, NULL);
     ShellExecuteW(NULL, L"open", wp, NULL, NULL, SW_SHOWNORMAL);
@@ -675,6 +837,8 @@ void win_shutdown_tray(void) {
         Shell_NotifyIconW(NIM_DELETE, &g_nid);
         g_tray_added = 0;
     }
+    if (g_icon_off) { DestroyIcon(g_icon_off); g_icon_off = NULL; }
+    if (g_icon_on) { DestroyIcon(g_icon_on); g_icon_on = NULL; }
     if (g_hwnd) {
         for (int i = 0; i < NUM_HOTKEYS; i++) {
             if (g_hk_reg[i]) {

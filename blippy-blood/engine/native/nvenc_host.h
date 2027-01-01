@@ -9,11 +9,7 @@ extern "C" {
 
 typedef struct NvencSession NvencSession;
 
-/* Returns 0 on success, non-zero NVENCSTATUS or negative error code on failure. */
-int nvenc_create(void *d3d11_device, uint32_t width, uint32_t height, uint32_t fps,
-                 uint32_t bitrate_bps, int use_bgra, NvencSession **out);
-
-/* Same as nvenc_create, selecting HEVC/H.265 when codec_hevc != 0 (else H.264). */
+/* Creates an NVENC session, selecting HEVC/H.265 when codec_hevc != 0 (else H.264). */
 int nvenc_create_ex(void *d3d11_device, uint32_t width, uint32_t height, uint32_t fps,
                     uint32_t bitrate_bps, int use_bgra, int codec_hevc, NvencSession **out);
 

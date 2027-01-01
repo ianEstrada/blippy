@@ -6,6 +6,7 @@ extern service WinHost {
     fn should_quit() -> i32 = "win_should_quit"
     fn take_save_request() -> i32 = "win_take_save_request"
     fn take_toggle_request() -> i32 = "win_take_toggle_request"
+    fn take_mic_toggle_request() -> i32 = "win_take_mic_toggle_request"
     fn take_reload_request() -> i32 = "win_take_reload_request"
     fn rebind_hotkey_id(idx: i32, mods: u32, vk: u32) -> i32 = "win_rebind_hotkey_id"
     fn take_ui_request() -> i32 = "win_take_ui_request"
@@ -13,6 +14,10 @@ extern service WinHost {
     fn hotkey_ok() -> i32 = "win_hotkey_ok"
     fn set_tray_lang(lang_id: i32) = "win_set_tray_lang"
     fn set_tray_status(state: i32) = "win_set_tray_status"
+    fn set_tray_info(enabled: i32, mic_enabled: i32, secs: u32, hk_utf8: [u8], game_utf8: [u8]) = "win_set_tray_info"
+    fn tray_balloon(title_utf8: [u8], text_utf8: [u8], warn: i32) = "win_tray_balloon"
+    fn vk_name(vk: u32, mut dst: [u8], mut out_len: u32) -> i32 = "bb_vk_name"
+    fn write_file_atomic(path: [u8], data: [u8]) -> i32 = "bb_write_file_atomic"
     fn open_folder_utf8(path_utf8: [u8]) = "win_open_folder_utf8"
     fn apply_update(target_utf8: [u8]) -> i32 = "bb_apply_update"
     fn total_ram_bytes() -> u64 = "bb_total_ram_bytes"
@@ -92,10 +97,6 @@ shareable extern service WinSaveHost {
 }
 
 extern service WinMf {
-    fn h264_open(
-        d3d11_dev_ptr: u64, width: u32, height: u32, fps: u32, bitrate_bps: u32,
-        mut out_handle: u64, mut out_is_hw: i32
-    ) -> i32 = "win_mf_h264_open"
     fn video_open(
         d3d11_dev_ptr: u64, width: u32, height: u32, fps: u32, bitrate_bps: u32, codec_hevc: i32,
         mut out_handle: u64, mut out_is_hw: i32
@@ -121,10 +122,6 @@ shareable extern service WinSaveMf {
 }
 
 extern service Nvenc {
-    fn create(
-        d3d11_device: u64, width: u32, height: u32, fps: u32, bitrate_bps: u32, use_bgra: i32,
-        mut out_session: u64
-    ) -> i32 = "nvenc_create"
     fn create_ex(
         d3d11_device: u64, width: u32, height: u32, fps: u32, bitrate_bps: u32, use_bgra: i32,
         codec_hevc: i32, mut out_session: u64
@@ -1320,6 +1317,43 @@ priv fn load_config() -> blippy_core.FullConfig needs { std.sys.Env, WinHost } {
     }
 }
 
+priv fn fmt_tray_hotkey(mods: u32, vk: u32) -> str needs { WinHost } {
+    if vk == 0u32 { return "" }
+    let s = ""
+    if (mods & 2u32) != 0u32 { s = "${s}Ctrl+" }
+    if (mods & 1u32) != 0u32 { s = "${s}Alt+" }
+    if (mods & 4u32) != 0u32 { s = "${s}Shift+" }
+    let buf: Vec<u8> = Vec.filled(64u64, 0u8)
+    let n: u32 = 0u32
+    if WinHost.vk_name(vk, mut buf, mut n) == 0i32 && n > 0u32 && n.to_u64() <= buf.len() {
+        let kn = std.text.from_utf8_slice(buf[0u64..n.to_u64()]) catch { std.Malformed { .. } => "Key" }
+        "${s}${kn}"
+    } else {
+        "${s}Key"
+    }
+}
+
+priv fn save_config_from_tray(cfg: blippy_core.FullConfig) needs { std.sys.Env, WinHost } {
+    let appdata = match std.sys.Env.var("APPDATA") {
+        .Some(d) => d
+        .None => return
+    }
+    let path = "${appdata}\\Blippy\\config.json"
+    let json = blippy_ui_native.serialize_config(cfg)
+    let _ = WinHost.write_file_atomic(std.bytes.of_str(path), std.bytes.of_str(json))
+}
+
+priv fn push_tray_info(cfg: blippy_core.FullConfig, game_name: str) needs { WinHost } {
+    let hk = fmt_tray_hotkey(blippy_core.sanitize_mods(cfg.hotkey_mods), blippy_core.sanitize_vk(cfg.hotkey_vk))
+    WinHost.set_tray_info(
+        if cfg.enabled { 1i32 } else { 0i32 },
+        if cfg.mic_audio { 1i32 } else { 0i32 },
+        cfg.seconds,
+        std.bytes.of_str(hk),
+        std.bytes.of_str(game_name)
+    )
+}
+
 priv fn apply_hotkey(cfg: blippy_core.FullConfig) needs { WinHost } {
     // clippy matches Win32 directly: MOD_ALT = 1, MOD_CONTROL = 2, MOD_SHIFT = 4.
     let _ = WinHost.rebind_hotkey_id(0i32, blippy_core.sanitize_mods(cfg.hotkey_mods), blippy_core.sanitize_vk(cfg.hotkey_vk))
@@ -1327,6 +1361,7 @@ priv fn apply_hotkey(cfg: blippy_core.FullConfig) needs { WinHost } {
     let _ = WinHost.rebind_hotkey_id(2i32, blippy_core.sanitize_mods(cfg.editor_mods), blippy_core.sanitize_vk(cfg.editor_vk))
     let _ = WinHost.rebind_hotkey_id(3i32, blippy_core.sanitize_mods(cfg.folder_mods), blippy_core.sanitize_vk(cfg.folder_vk))
     WinHost.set_tray_lang(resolve_lang_id(cfg.language))
+    push_tray_info(cfg, "")
 }
 
 priv fn run_child_recorder() -> u8 needs { std.sys.Env, WinHost, Nvenc, WinMf, WinSaveHost, WinSaveMf, std.tasks.Tasks } {
@@ -1565,8 +1600,21 @@ pub fn main() -> u8 needs { std.sys.Env } {
                     }
                     if WinHost.take_toggle_request() != 0i32 {
                         cfg.enabled = !cfg.enabled
+                        save_config_from_tray(cfg)
+                        push_tray_info(cfg, "")
                         spawn_at_hns = 0i64
                         retry_step = 0u32
+                    }
+                    if WinHost.take_mic_toggle_request() != 0i32 {
+                        cfg.mic_audio = !cfg.mic_audio
+                        save_config_from_tray(cfg)
+                        push_tray_info(cfg, "")
+                        reloaded = true
+                        if WinHost.rec_is_alive() != 0i32 {
+                            WinHost.rec_signal_stop()
+                            let _ = WinHost.rec_wait_exit(2500u32)
+                            pending_stop = WinHost.rec_is_alive() != 0i32
+                        }
                     }
 
                     let alive = WinHost.rec_is_alive() != 0i32
@@ -1619,6 +1667,10 @@ pub fn main() -> u8 needs { std.sys.Env } {
                             spawn_at_hns = 0i64
                             if last_status != TRAY_ERROR {
                                 WinHost.set_tray_status(TRAY_ERROR)
+                                let lang = resolve_lang_id(cfg.language)
+                                let bt = if lang == 0i32 { "Blippy no puede grabar" } else if lang == 2i32 { "O Blippy não consegue gravar" } else { "Blippy can't record" }
+                                let bx = if lang == 0i32 { "Se reintenta solo." } else if lang == 2i32 { "Ele tenta de novo sozinho." } else { "It retries automatically." }
+                                WinHost.tray_balloon(std.bytes.of_str(bt), std.bytes.of_str(bx), 1i32)
                                 last_status = TRAY_ERROR
                             }
                         }

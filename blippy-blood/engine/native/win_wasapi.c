@@ -114,7 +114,7 @@ void win_wasapi_set_mic_device(const uint8_t *id_utf8, size_t len) {
     wchar_t wide[256];
     wide[0] = L'\0';
     if (id_utf8 && len > 0 && len < 1024) {
-        int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)id_utf8, (int)len, wide, 255);
+        int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)id_utf8, (int)len, wide, 255);
         if (n > 0 && n < 256) {
             wide[n] = L'\0';
         } else {
@@ -1035,26 +1035,6 @@ void win_wasapi_stop(void) {
         g_reconfig_ev = NULL;
     }
     ReleaseSRWLockExclusive(&g_ctrl_lock);
-}
-
-int64_t win_wasapi_last_qpc_hns(int32_t ch) {
-    int64_t qpc = 0;
-    AcquireSRWLockShared(&g_ch_lock);
-    if (ch == 0) {
-        // Return the newest non-zero QPC timestamp among active render loopback endpoints.
-        for (int i = 0; i < MAX_RENDER_CH; i++) {
-            if (InterlockedCompareExchange(&g_ch[i].active, 0, 0) != 0) {
-                int64_t v = (int64_t)InterlockedCompareExchange64(&g_ch[i].last_qpc_hns, 0, 0);
-                if (v > qpc) qpc = v;
-            }
-        }
-    } else if (ch == 1) {
-        if (InterlockedCompareExchange(&g_ch[MIC_CH].active, 0, 0) != 0) {
-            qpc = (int64_t)InterlockedCompareExchange64(&g_ch[MIC_CH].last_qpc_hns, 0, 0);
-        }
-    }
-    ReleaseSRWLockShared(&g_ch_lock);
-    return qpc;
 }
 
 static int read_ch_qpc_pair(const WasapiCh *c, int64_t *out_qpc, int32_t *out_dist) {

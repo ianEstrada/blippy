@@ -289,7 +289,8 @@ pub fn draw_settings_modal(mut v: ui.View<EditorMsg>, s: EditorUiState) {
 
     v.col("ed.set.sc", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }) { mut v =>
         v.key(.Escape, ui.Mods {}, EditorMsg.CloseSettings)
-        v.col("ed.set.bx", ui.Box { w: .Fixed(840.0), h: .Fixed(736.0), gap: 12.0, style: modal_st }) { mut v =>
+        let f1_h = clamp_f(s.win_h - 48.0, 420.0, 736.0)
+        v.col("ed.set.bx", ui.Box { w: .Fixed(840.0), h: .Fixed(f1_h), gap: 12.0, style: modal_st }) { mut v =>
             v.row("ed.set.hd", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween }) { mut v =>
                 v.col("ed.set.hl", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                     v.text("ed.set.t", tr3(l, "Ajustes del editor", "Editor settings", "Ajustes do editor"), h_st)

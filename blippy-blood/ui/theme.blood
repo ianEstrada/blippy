@@ -10,8 +10,6 @@ pub fn c_control() -> ui.Color { ui.Color.from_rgb(0x141414u32, 1.0) }
 pub fn c_control_hover() -> ui.Color { ui.Color.from_rgb(0x222222u32, 1.0) }
 pub fn c_control_pressed() -> ui.Color { ui.Color.from_rgb(0x2C2C2Cu32, 1.0) }
 pub fn c_border() -> ui.Color { ui.Color.from_rgb(0x2A2A2Au32, 1.0) }
-pub fn c_hero_bg() -> ui.Color { ui.Color.from_rgb(0x161616u32, 1.0) }
-pub fn c_hero_border() -> ui.Color { ui.Color.from_rgb(0x3C3C3Cu32, 1.0) }
 pub fn c_text() -> ui.Color { ui.Color.from_rgb(0xF5F5F5u32, 1.0) }
 pub fn c_muted() -> ui.Color { ui.Color.from_rgb(0x8C8C8Cu32, 1.0) }
 pub fn c_white() -> ui.Color { ui.Color.from_rgb(0xFAFAFAu32, 1.0) }
@@ -185,19 +183,6 @@ pub fn paint_icon_folder(mut c: ui.canvas.Ctx) {
     c.line(p3, p4, st)
     c.line(p4, p5, st)
     c.line(p5, p0, st)
-}
-
-pub fn paint_icon_refresh(mut c: ui.canvas.Ctx) {
-    let cx = c.bounds.x + c.bounds.w * 0.5
-    let cy = c.bounds.y + c.bounds.h * 0.5
-    let st = ui.canvas.StrokeStyle { width: 1.5, ink: c_text() }
-    c.arc(ui.canvas.Pt { x: cx, y: cy }, 5.0, 0.35, 5.4, st)
-    c.tri_solid(
-        ui.canvas.Pt { x: cx + 3.2, y: cy - 5.2 },
-        ui.canvas.Pt { x: cx + 6.4, y: cy - 2.2 },
-        ui.canvas.Pt { x: cx + 1.8, y: cy - 1.2 },
-        c_text(), 0u32
-    )
 }
 
 // ---------- Reusable 1:1 Widgets ----------
@@ -392,6 +377,23 @@ pub fn draw_btn_danger<Msg>(mut v: ui.View<Msg>, key: str, label: str, move msg:
         text_align: .Some(.Center)
     })
     v.button_box(key, label, .Fill, .Hug, st, move msg)
+}
+
+pub fn draw_btn_danger_hug<Msg>(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(c_danger_hover())
+        pressed_bg: .Some(c_danger_pressed())
+        border: .Some(c_danger_border())
+        border_w: 1.0
+        radius: 7.0
+        squircle: true
+        pad: ui.Insets.xy(16.0, 9.5)
+        color: .Some(c_danger_text())
+        font: f_body(15.0)
+        text_align: .Some(.Center)
+    })
+    v.button_box(key, label, .Hug, .Hug, st, move msg)
 }
 
 // Exact match to `theme::nav_item`: #141414 pill + spring-animated crisp 3px crimson bar on left.
