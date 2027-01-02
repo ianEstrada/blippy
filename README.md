@@ -46,56 +46,25 @@
 
 </div>
 
-<sub>Measured on the same Windows 11 machine across all three standalone binaries. Recorder rows (`Desktop 2ch` / `Desktop 3ch`) use identical capture config (`1920×1080 · 60 fps · 60 s · 60 Mbps · H.264`) and sum both processes (`tray + --record`). `v1.2` ships the native D3D11 + shared `ID3D11Device` UI renderer with lock-free scrub/trim and smooth fullscreen toggle (detailed below).</sub>
+<sub>Measured on the same Windows 11 machine using **Working Set RAM** (the memory column shown in Task Manager) plus standalone `.exe` size. Recorder rows sum both processes (`tray + --record`) at `1080p · 60 fps · 60 s · 60 Mbps · H.264`. Lower is better.</sub>
 
-### Clippy 0.5.1 vs Blippy v1.1 (Rust/egui) vs Blippy v1.2 (100% Blood D3D11)
+### Clippy 0.5.1 vs Blippy v1.1 vs Blippy v1.2
 
-| Metric | Clippy 0.5.1 (Rust) | Blippy v1.1 (Rust/egui) | **Blippy v1.2 (100% Blood D3D11)** | v1.2 vs Clippy | v1.2 vs v1.1 |
-|---|---:|---:|---:|---:|---:|
-| **Standalone `.exe` Size** | `3,836,416 B` (`3.66 MiB`) | `2,921,472 B` (`2.79 MiB`) | **`2,116,096 B` (`2.02 MiB`)** | **`-44.8%`** | **`-27.6%`** |
-| **Tray Idle (`games_only_idle`) — WS** | `58.08 MB` | `0.61 MB` | **`1.57 MB`** | **`-97.3%`** | `+0.96 MB` |
-| **Tray Idle (`games_only_idle`) — Private Commit** | `163.09 MB` | `3.41 MB` | **`3.91 MB`** | **`-97.6%`** | `+0.50 MB` |
-| **Tray Idle (`games_only_idle`) — CPU cycles/s** | `70.56M / s` | `0.052M / s` | **`0.050M / s`** | **`-99.93%` (`1,415×`)** | `-4.6%` |
-| **Tray Idle (`games_only_idle`) — Handles / Threads** | `669 / 34` | `163 / 4` | **`166 / 4`** | **`-75.2% / -88.2%`** | `+3 / 0` |
-| **Recorder: Desktop 2ch — WS** | `74.35 MB` | `47.72 MB` | **`48.22 MB`** | **`-35.1%`** | `+0.50 MB` |
-| **Recorder: Desktop 2ch — Private WS** | `45.87 MB` | `21.87 MB` | **`22.03 MB`** | **`-52.0%`** | `+0.16 MB` |
-| **Recorder: Desktop 2ch — Private Commit** | `174.95 MB` | `92.83 MB` | **`94.87 MB`** | **`-45.8%`** | `+2.04 MB` |
-| **Recorder: Desktop 2ch — CPU cycles/s** | `54.44M / s` | `38.16M / s` | **`39.18M / s`** | **`-28.0%`** | `+2.7%` |
-| **Recorder: Desktop 2ch — Handles / Threads** | `516 / 29` | `559 / 27` | **`565 / 27`** | `+9.5% / -6.9%` | `+6 / 0` |
-| **Recorder: Desktop 3ch (+Mic) — WS** | `76.79 MB` | `51.28 MB` | **`51.69 MB`** | **`-32.7%`** | `+0.41 MB` |
-| **Recorder: Desktop 3ch (+Mic) — Private WS** | `48.70 MB` | `25.35 MB` | **`25.46 MB`** | **`-47.7%`** | `+0.11 MB` |
-| **Recorder: Desktop 3ch (+Mic) — Private Commit** | `181.35 MB` | `95.89 MB` | **`96.57 MB`** | **`-46.7%`** | `+0.68 MB` |
-| **Recorder: Desktop 3ch (+Mic) — CPU cycles/s** | `58.02M / s` | `41.43M / s` | **`41.32M / s`** | **`-28.8%`** | `-0.3%` |
-| **Recorder: Desktop 3ch (+Mic) — Handles / Threads** | `528 / 30` | `570 / 27` | **`576 / 27`** | `+9.1% / -10.0%` | `+6 / 0` |
-| **Settings UI (`--settings` idle)\*** | `87.26 MB` Priv / `70.15 MB` WS / `43.48 MB` PrivWS (`14` th) | `70.89 MB` Priv / `71.10 MB` WS / `44.95 MB` PrivWS (`12` th) | **`84.61 MB` Priv / `52.79 MB` WS / `23.39 MB` PrivWS (`51` th†)** | **`-46.2%` PrivWS / `-24.7%` WS** | **`-48.0%` PrivWS / `-25.8%` WS** |
-| **Editor UI (`--editor`, 0 clips)\*** | `88.36 MB` Priv / `70.38 MB` WS / `43.62 MB` PrivWS (`20` th) | `89.44 MB` Priv / `70.55 MB` WS / `44.27 MB` PrivWS (`18` th) | **`86.62 MB` Priv / `52.13 MB` WS / `23.38 MB` PrivWS** | **`-46.4%` PrivWS / `-25.9%` WS** | **`-47.2%` PrivWS / `-26.1%` WS** |
+| Scenario | Clippy 0.5.1 | Blippy v1.1 | **Blippy v1.2** | vs Clippy |
+|---|---:|---:|---:|---:|
+| **`.exe` Size** | `3.66 MiB` | `2.79 MiB` | **`2.02 MiB`** | **`-45%`** |
+| **Tray Idle (RAM)** | `58.1 MB` | `0.6 MB` | **`1.6 MB`** | **`-97%`** |
+| **Settings UI (RAM)** | `70.2 MB` | `71.1 MB` | **`52.8 MB`** | **`-25%`** |
+| **Editor UI, 0 clips (RAM)** | `70.4 MB` | `70.6 MB` | **`52.1 MB`** | **`-26%`** |
+| **Recorder: 2ch (RAM)** | `74.4 MB` | `47.7 MB` | **`48.2 MB`** | **`-35%`** |
+| **Recorder: 3ch +Mic (RAM)** | `76.8 MB` | `51.3 MB` | **`51.7 MB`** | **`-33%`** |
 
-<sub>\* `Settings` and `Editor` run as isolated child processes and release **100%** of their memory when closed. Live `v1.2` resident tray (`--background`): **`3.91 MB` Private Commit / `1.57 MB` WS / `166` handles / `4` threads**. † On `--settings`, `43` of the `51` threads come from the NVIDIA `nvwgf2umx.dll` RTX 2080 driver pool; Blippy uses `1` app thread.</sub>
-
-### v1.2 Native D3D11 + Shared Device + Lock-Free Benchmarks
-
-<sub>Built against `blood` branch `blippy-d3d11` commit [`4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`](https://github.com/anomalyco/blood) (`feat(ui/win): native D3D11 backend with shared device and dynamic monitor pacing`). Standalone binary: **`2,116,096 B`** (`2.02 MiB`), SHA-256 `E7957963E9607FFFC8A9D372BFAD41AD8B25705AB70A0BD19CF5828E4A8A7624`.</sub>
-
-| Scenario | Clippy 0.5.1 | Blippy v1.1 (Rust/egui) | **Blippy v1.2 (100% Blood D3D11)** | v1.2 vs Clippy | v1.2 vs v1.1 |
-|---|---:|---:|---:|---:|---:|
-| **`--settings` idle** (Priv / WS / PrivWS) | `87.26 / 70.15 / 43.48 MB` | `70.89 / 71.10 / 44.95 MB` | **`84.61 / 52.79 / 23.39 MB`** | **`-3.0% / -24.7% / -46.2%`** | **`+19.4% / -25.8% / -48.0%`** |
-| **`--editor` 0 clips** (Priv / WS / PrivWS) | `88.36 / 70.38 / 43.62 MB` | `89.44 / 70.55 / 44.27 MB` | **`86.62 / 52.13 / 23.38 MB`** | **`-2.0% / -25.9% / -46.4%`** | **`-3.2% / -26.1% / -47.2%`** |
-| **`--editor 1080p120` paused** (Priv / WS / PrivWS) | — | — | **`168.48 / 87.38 / 46.96 MB`** | — | — |
-| **`--editor 1080p120` playing** (Priv / WS / CPU) | — | — | **`188.53 MB / 113.62 MB / 0.955%` CPU** | — | — |
-| **Tray `--background` (`games_only_idle`)** | `163.09 MB` Priv / `58.08 MB` WS / `34` th | `3.41 MB` Priv / `0.61 MB` WS / `4` th | **`3.91 MB` Priv / `1.57 MB` WS / `4` th** | **`-97.6%` Priv / `-97.3%` WS** | `+0.50 MB` Priv |
-
-| Fluidity / Responsiveness (`v1.2`) | Measured Result |
-|---|---|
-| **`--settings` frame pacing** | **`238.1 FPS`** (`p50 = 4.20 ms`, `p95 = 4.34 ms`, `0` DWM drops) |
-| **Timeline `scrub`** (`1080p120`) | **`119.0 FPS`** (`p50 = 8.40 ms`, `0` DWM drops, **`0` backwards snaps**) |
-| **Timeline `trim`** (`1080p120`) | **`119.2 FPS`** (`p50 = 8.39 ms`, `0` DWM drops) |
-| **Fullscreen toggle while playing** | **`33.48 ms` max transition gap**, `0` backwards snaps |
+<sub>**Fluid Motion UI (`v1.2`):** `238.1 FPS` Settings (`4.20 ms` p50) · `119 FPS` scrub & trim (`0` backwards snaps) · `33.48 ms` fullscreen toggle gap. Built against `blood` branch `blippy-d3d11` commit `4d55bedc1c1ea7350016d24d6d8c0ac650610ad6` (`2,116,096 B`, SHA-256 `E7957963E9607FFFC8A9D372BFAD41AD8B25705AB70A0BD19CF5828E4A8A7624`).</sub>
 
 **v1.2 Highlights:**
-- **Native D3D11 UI backend + shared `ID3D11Device` (UI + Video)** — single shared device across UI and video preview/decode (`blood` `blippy-d3d11` commit `4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`), cutting `--settings` Private WS by **`-48.0%`** vs `v1.1` (`egui`) and **`-46.2%`** vs `Clippy 0.5.1`, and `--editor` 0-clip Working Set by **`-26.1%`** vs `v1.1` (`-25.9%` vs `Clippy 0.5.1`).
-- **Lock-free seek/state atomics + abort-on-new-seek & scrub/fullscreen fix** — eliminates scrub stalls and backwards snaps (`0` backwards snaps, `0` DWM drops, **`33.48 ms`** max transition gap when toggling fullscreen during playback).
-- **Smooth zero-undo live trimming** — `tl_trim_clip_no_undo` + frozen trim window keeps `trim` locked at **`119.2 FPS` (`8.39 ms` p50)**.
-- **UI polish** — hover-open context submenus, larger context menu / Inspector, and removed the `D3D11 GPU · fps` overlay badge.
+- **100% Blood + native D3D11 UI backend (0% Rust)** — shared `ID3D11Device` across UI and video preview/decode cuts `.exe` size to **`2.02 MiB`** (`-45%` vs Clippy, `-28%` vs v1.1) and reduces Settings/Editor RAM to **`52.8 / 52.1 MB`** (`-25% / -26%` vs Clippy, `-26%` vs v1.1).
+- **Lock-free seek & live trimming** — `0` backwards snaps, `0` DWM drops, **`119 FPS`** scrub/trim, and **`33.48 ms`** max gap when toggling fullscreen during playback.
+- **UI polish** — hover-open context submenus, larger context menu / Inspector, and no overlay FPS badge.
 
 ### v1.2 Editor & Release Verification
 
