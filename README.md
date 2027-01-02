@@ -38,7 +38,7 @@
 
 <div align="center">
 
-![Clippy 0.5.1 vs Blippy v1.1 (Rust UI) vs Blippy v1.2 (100% Blood)](docs/assets/perf-hero.svg)
+![Clippy 0.5.1 vs Blippy v1.1 (Rust/egui) vs Blippy v1.2 (100% Blood D3D11)](docs/assets/perf-hero.svg)
 
 <br>
 
@@ -46,44 +46,43 @@
 
 </div>
 
-<sub>Capture baseline measured live on the same Windows 11 machine (2027-01-01) across all three standalone binaries with identical config (`1920×1080 · 60 fps · 60 s · 60 Mbps · H.264`). Active totals sum both Blippy processes (`tray + --record`). `v1.2` ships the native D3D11 + shared `ID3D11Device` UI renderer with lock-free scrub/trim and smooth fullscreen toggle (detailed below).</sub>
+<sub>Measured on the same Windows 11 machine across all three standalone binaries. Recorder rows (`Desktop 2ch` / `Desktop 3ch`) use identical capture config (`1920×1080 · 60 fps · 60 s · 60 Mbps · H.264`) and sum both processes (`tray + --record`). `v1.2` ships the native D3D11 + shared `ID3D11Device` UI renderer with lock-free scrub/trim and smooth fullscreen toggle (detailed below).</sub>
 
-### Clippy 0.5.1 vs Blippy v1.1 (Rust UI) vs Blippy v1.2 (100% Blood + C11 GPU)
+### Clippy 0.5.1 vs Blippy v1.1 (Rust/egui) vs Blippy v1.2 (100% Blood D3D11)
 
-| Metric | Clippy 0.5.1 (Rust) | Blippy v1.1 (Rust UI) | **Blippy v1.2 (100% Blood)** | v1.2 vs Clippy | v1.2 vs v1.1 |
+| Metric | Clippy 0.5.1 (Rust) | Blippy v1.1 (Rust/egui) | **Blippy v1.2 (100% Blood D3D11)** | v1.2 vs Clippy | v1.2 vs v1.1 |
 |---|---:|---:|---:|---:|---:|
 | **Standalone `.exe` Size** | `3,836,416 B` (`3.66 MiB`) | `2,921,472 B` (`2.79 MiB`) | **`2,119,168 B` (`2.02 MiB`)** | **`-44.8%`** | **`-27.5%`** |
-| **Games Only Idle — WS** | `58.08 MB` | `0.61 MB` | **`0.61 MB`** | **`-98.9%`** | `0.0%` |
-| **Games Only Idle — Private WS** | `27.46 MB` | `0.20 MB` | **`0.20 MB`** | **`-99.3%`** | `0.0%` |
-| **Games Only Idle — Private Commit** | `163.09 MB` | `3.41 MB` | **`3.96 MB`** *(live tray: `3.91 MB`)* | **`-97.6%`** | `+0.55 MB` |
-| **Games Only Idle — CPU cycles/s** | `70.56M / s` | `0.052M / s` | **`0.050M / s`** | **`-99.93%` (`1,415×`)** | `-4.6%` |
-| **Games Only Idle — Handles / Threads** | `669 / 34` | `163 / 4` | **`166 / 4`** | **`-75.2% / -88.2%`** | `+3 / 0` |
-| **Desktop 2ch — WS** | `74.35 MB` | `47.72 MB` | **`48.22 MB`** | **`-35.1%`** | `+0.50 MB` |
-| **Desktop 2ch — Private WS** | `45.87 MB` | `21.87 MB` | **`22.03 MB`** | **`-52.0%`** | `+0.16 MB` |
-| **Desktop 2ch — Private Commit** | `174.95 MB` | `92.83 MB` | **`94.87 MB`** | **`-45.8%`** | `+2.04 MB` |
-| **Desktop 2ch — CPU cycles/s** | `54.44M / s` | `38.16M / s` | **`39.18M / s`** | **`-28.0%`** | `+2.7%` |
-| **Desktop 2ch — Handles / Threads** | `516 / 29` | `559 / 27` | **`565 / 27`** | `+9.5% / -6.9%` | `+6 / 0` |
-| **Desktop 3ch (+Mic) — WS** | `76.79 MB` | `51.28 MB` | **`51.69 MB`** | **`-32.7%`** | `+0.41 MB` |
-| **Desktop 3ch (+Mic) — Private WS** | `48.70 MB` | `25.35 MB` | **`25.46 MB`** | **`-47.7%`** | `+0.11 MB` |
-| **Desktop 3ch (+Mic) — Private Commit** | `181.35 MB` | `95.89 MB` | **`96.57 MB`** | **`-46.7%`** | `+0.68 MB` |
-| **Desktop 3ch (+Mic) — CPU cycles/s** | `58.02M / s` | `41.43M / s` | **`41.32M / s`** | **`-28.8%`** | `-0.3%` |
-| **Desktop 3ch (+Mic) — Handles / Threads** | `528 / 30` | `570 / 27` | **`576 / 27`** | `+9.1% / -10.0%` | `+6 / 0` |
-| **Settings UI (disposable child)\*** | `70.15 MB` WS / `87.26 MB` Priv / `14` th | `71.10 MB` WS / `70.89 MB` Priv / `12` th | **`52.79 MB` WS / `84.61 MB` Priv / `51` th†** *(D3D11)* | **`-24.7%` WS vs Clippy** | **`-58.3%` Priv vs D3D12** |
-| **Editor UI, 0 clips (disposable child)\*** | `70.38 MB` WS / `88.36 MB` Priv / `20` th | `70.55 MB` WS / `89.44 MB` Priv / `18` th | **`52.13 MB` WS / `86.62 MB` Priv** *(D3D11)* | **`-25.9%` WS vs Clippy** | **`-69.7%` Priv vs D3D12** |
+| **Tray Idle (`games_only_idle`) — WS** | `58.08 MB` | `0.61 MB` | **`1.57 MB`** | **`-97.3%`** | `+0.96 MB` |
+| **Tray Idle (`games_only_idle`) — Private Commit** | `163.09 MB` | `3.41 MB` | **`3.91 MB`** | **`-97.6%`** | `+0.50 MB` |
+| **Tray Idle (`games_only_idle`) — CPU cycles/s** | `70.56M / s` | `0.052M / s` | **`0.050M / s`** | **`-99.93%` (`1,415×`)** | `-4.6%` |
+| **Tray Idle (`games_only_idle`) — Handles / Threads** | `669 / 34` | `163 / 4` | **`166 / 4`** | **`-75.2% / -88.2%`** | `+3 / 0` |
+| **Recorder: Desktop 2ch — WS** | `74.35 MB` | `47.72 MB` | **`48.22 MB`** | **`-35.1%`** | `+0.50 MB` |
+| **Recorder: Desktop 2ch — Private WS** | `45.87 MB` | `21.87 MB` | **`22.03 MB`** | **`-52.0%`** | `+0.16 MB` |
+| **Recorder: Desktop 2ch — Private Commit** | `174.95 MB` | `92.83 MB` | **`94.87 MB`** | **`-45.8%`** | `+2.04 MB` |
+| **Recorder: Desktop 2ch — CPU cycles/s** | `54.44M / s` | `38.16M / s` | **`39.18M / s`** | **`-28.0%`** | `+2.7%` |
+| **Recorder: Desktop 2ch — Handles / Threads** | `516 / 29` | `559 / 27` | **`565 / 27`** | `+9.5% / -6.9%` | `+6 / 0` |
+| **Recorder: Desktop 3ch (+Mic) — WS** | `76.79 MB` | `51.28 MB` | **`51.69 MB`** | **`-32.7%`** | `+0.41 MB` |
+| **Recorder: Desktop 3ch (+Mic) — Private WS** | `48.70 MB` | `25.35 MB` | **`25.46 MB`** | **`-47.7%`** | `+0.11 MB` |
+| **Recorder: Desktop 3ch (+Mic) — Private Commit** | `181.35 MB` | `95.89 MB` | **`96.57 MB`** | **`-46.7%`** | `+0.68 MB` |
+| **Recorder: Desktop 3ch (+Mic) — CPU cycles/s** | `58.02M / s` | `41.43M / s` | **`41.32M / s`** | **`-28.8%`** | `-0.3%` |
+| **Recorder: Desktop 3ch (+Mic) — Handles / Threads** | `528 / 30` | `570 / 27` | **`576 / 27`** | `+9.1% / -10.0%` | `+6 / 0` |
+| **Settings UI (`--settings` idle)\*** | `87.26 MB` Priv / `70.15 MB` WS / `43.48 MB` PrivWS (`14` th) | `70.89 MB` Priv / `71.10 MB` WS / `44.95 MB` PrivWS (`12` th) | **`84.61 MB` Priv / `52.79 MB` WS / `23.39 MB` PrivWS (`51` th†)** | **`-46.2%` PrivWS / `-24.7%` WS** | **`-48.0%` PrivWS / `-25.8%` WS** |
+| **Editor UI (`--editor`, 0 clips)\*** | `88.36 MB` Priv / `70.38 MB` WS / `43.62 MB` PrivWS (`20` th) | `89.44 MB` Priv / `70.55 MB` WS / `44.27 MB` PrivWS (`18` th) | **`86.62 MB` Priv / `52.13 MB` WS / `23.38 MB` PrivWS** | **`-46.4%` PrivWS / `-25.9%` WS** | **`-47.2%` PrivWS / `-26.1%` WS** |
 
-<sub>\* `Settings` and `Editor` run as isolated child processes and release **100%** of their memory when closed. Live `v1.2` resident tray (`--background`): **`1.57 MB` WS / `3.91 MB` Private Commit / `166` handles / `4` threads**. † On `--settings`, `43` of the `51` threads come from the NVIDIA `nvwgf2umx.dll` RTX 2080 driver pool; Blippy uses `1` app thread.</sub>
+<sub>\* `Settings` and `Editor` run as isolated child processes and release **100%** of their memory when closed. Live `v1.2` resident tray (`--background`): **`3.91 MB` Private Commit / `1.57 MB` WS / `166` handles / `4` threads**. † On `--settings`, `43` of the `51` threads come from the NVIDIA `nvwgf2umx.dll` RTX 2080 driver pool; Blippy uses `1` app thread.</sub>
 
 ### v1.2 Native D3D11 + Shared Device + Lock-Free Benchmarks
 
 <sub>Built against `blood` branch `blippy-d3d11` commit [`4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`](https://github.com/anomalyco/blood) (`feat(ui/win): native D3D11 backend with shared device and dynamic monitor pacing`). Standalone binary: **`2,119,168 B`** (`2.02 MiB`), SHA-256 `D9B54F976D0C403EAA64FC7CCF5F36358AAF5E039D91FB106EF73129FCFEF25F`.</sub>
 
-| Scenario | `egui` (v1.1) | Initial D3D12 | **v1.2 (D3D11 + Shared Device)** | vs D3D12 |
-|---|---:|---:|---:|---:|
-| **`--settings` idle** (PrivCommit / WS / PrivWS) | `70.89 / 71.10 / 44.95 MB` | `202.73 / 148.54 / 105.52 MB` | **`84.61 / 52.79 / 23.39 MB`** | **`-58.3% / -64.5% / -77.8%`** |
-| **`--editor` 0 clips** (PrivCommit / WS / PrivWS) | `89.44 / 70.55 / 44.27 MB` | `286.06 / 144.73 / 106.98 MB` | **`86.62 / 52.13 / 23.38 MB`** | **`-69.7% / -64.0% / -78.1%`** |
-| **`--editor 1080p120` paused** (PrivCommit / WS / PrivWS) | — | `334.62 MB` *(D3D12 Opt)* | **`168.48 / 87.38 / 46.96 MB`** | **`-49.6%` PrivCommit** |
-| **`--editor 1080p120` playing** (PrivCommit / WS / CPU) | — | — | **`188.53 MB / 113.62 MB / 0.955%` CPU** | — |
-| **Tray `--background` (live)** | `3.41 MB` Priv / `4` th | `3.96 MB` Priv / `4` th | **`3.91 MB` Priv / `1.57 MB` WS / `166` h / `4` th** | `-0.05 MB` |
+| Scenario | Clippy 0.5.1 | Blippy v1.1 (Rust/egui) | **Blippy v1.2 (100% Blood D3D11)** | v1.2 vs Clippy | v1.2 vs v1.1 |
+|---|---:|---:|---:|---:|---:|
+| **`--settings` idle** (Priv / WS / PrivWS) | `87.26 / 70.15 / 43.48 MB` | `70.89 / 71.10 / 44.95 MB` | **`84.61 / 52.79 / 23.39 MB`** | **`-3.0% / -24.7% / -46.2%`** | **`+19.4% / -25.8% / -48.0%`** |
+| **`--editor` 0 clips** (Priv / WS / PrivWS) | `88.36 / 70.38 / 43.62 MB` | `89.44 / 70.55 / 44.27 MB` | **`86.62 / 52.13 / 23.38 MB`** | **`-2.0% / -25.9% / -46.4%`** | **`-3.2% / -26.1% / -47.2%`** |
+| **`--editor 1080p120` paused** (Priv / WS / PrivWS) | — | — | **`168.48 / 87.38 / 46.96 MB`** | — | — |
+| **`--editor 1080p120` playing** (Priv / WS / CPU) | — | — | **`188.53 MB / 113.62 MB / 0.955%` CPU** | — | — |
+| **Tray `--background` (`games_only_idle`)** | `163.09 MB` Priv / `58.08 MB` WS / `34` th | `3.41 MB` Priv / `0.61 MB` WS / `4` th | **`3.91 MB` Priv / `1.57 MB` WS / `4` th** | **`-97.6%` Priv / `-97.3%` WS** | `+0.50 MB` Priv |
 
 | Fluidity / Responsiveness (`v1.2`) | Measured Result |
 |---|---|
@@ -93,7 +92,7 @@
 | **Fullscreen toggle while playing** | **`33.48 ms` max transition gap**, `0` backwards snaps |
 
 **v1.2 Highlights:**
-- **Native D3D11 UI backend + shared `ID3D11Device` (UI + Video)** — eliminates the D3D12 device/swapchain duplication (`blood` `blippy-d3d11` commit `4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`), cutting `--editor` 0-clip Private Commit by **`-69.7%`** and `--settings` Private WS by **`-77.8%`** vs initial D3D12 (and **`-48.0%`** PrivWS vs `egui`).
+- **Native D3D11 UI backend + shared `ID3D11Device` (UI + Video)** — single shared device across UI and video preview/decode (`blood` `blippy-d3d11` commit `4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`), cutting `--settings` Private WS by **`-48.0%`** vs `v1.1` (`egui`) and **`-46.2%`** vs `Clippy 0.5.1`, and `--editor` 0-clip Working Set by **`-26.1%`** vs `v1.1` (`-25.9%` vs `Clippy 0.5.1`).
 - **Lock-free seek/state atomics + abort-on-new-seek & scrub/fullscreen fix** — eliminates scrub stalls and backwards snaps (`0` backwards snaps, `0` DWM drops, **`33.48 ms`** max transition gap when toggling fullscreen during playback).
 - **Smooth zero-undo live trimming** — `tl_trim_clip_no_undo` + frozen trim window keeps `trim` locked at **`119.2 FPS` (`8.39 ms` p50)**.
 - **UI polish** — hover-open context submenus, larger context menu / Inspector, and removed the `D3D11 GPU · fps` overlay badge.
@@ -108,7 +107,7 @@
 | **CPU Fallback Cancel** (`BLIPPY_FORCE_CPU_EXPORT=1`) | **×2 consecutive:** **`211.8 ms`** abort, `0` `.tmp.mp4` orphans · immediate retry OK (`4.91 s`) |
 | **Multi-Track Audio Mix (GPU & CPU)** | **4/4 PASS** · GPU `1078 ms` / `419 ms` (`bt709/tv`, `dec=0`, `ΔAV = 9.0 / 1.8 ms`) · CPU `5240 ms` / `1219 ms` |
 | **Live Shortcuts & `Freeze (F)`** | All 10 shortcuts verified (`Ctrl+D/Z/Shift+Z/L/A/N/=/−/0`, `Shift+M`) + mid-clip `Freeze` audio split (`+3000 ms`) |
-| **Tray Parity** (`win_tray.c`) | 7-item menu, dual active/paused `HICON`, rich tooltip, `TaskbarCreated` recovery, `~3.96 MB` Priv / `4` threads |
+| **Tray Parity** (`win_tray.c`) | 7-item menu, dual active/paused `HICON`, rich tooltip, `TaskbarCreated` recovery, `3.91 MB` Priv / `4` threads |
 
 ### v1.1 Capture & Audio Engine Metrics (`1080p120 · 60 Mbps · NVENC P3 + VBV 0.50 s`)
 
@@ -125,7 +124,7 @@
 - **Full 1:1 NLE Video Editor** — `Video 1..4` and `Audio 1..4` tracks, live zero-copy D3D11 GPU preview, GPU + CPU-fallback export (`H.264`/`H.265`, `BT.709/tv`), `fade_in`/`fade_out` curves, `crossfade` with smooth audio ramps, **`Freeze (F)`** with linked audio split/shift, **`Sizing`** (`Entera`/`Llenar`/`Estirar`), speed scaling (`!= 100%`), floating drag ghost with magnetic snap, multi-selection (`Ctrl`/`Shift`/marquee), dynamic tooltips, `F1` shortcut help, and persistent `session.json` + 27 rebindable shortcuts.
 - **Per-process Game vs. Desktop audio isolation (v1.1)** — dynamic `ActivateAudioInterfaceAsync` (`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`, Windows 10 2004+) with `INCLUDE_TREE`/`EXCLUDE_TREE`, anti-duplication `desktop_masked` guard, Alt+Tab PID grace, and legacy `eRender` fallback — all on the single `wasapi_thread` mixed into **1 stereo MP4 track**.
 - **VBlank phase-locked 120 FPS capture + NVENC `P3` (`VBV 0.50 s`)** — `win_dxgi_poll_ex(4)` with `90 kHz` PTS monotonicity floor eliminates compressed `< 4.5 ms` frames while keeping `0` B-frames and `0%` AQ/Lookahead shader tax.
-- **Virtually invisible Games Only idle** — `0.61 MB` WS (`-98.9%`), `0.20 MB` private WS (`-99.3%`), `3.96 MB` private commit (`-97.6%`), `0.050M` cycles/s (`1,415×` less CPU), `166` handles, `4` threads.
+- **Virtually invisible Games Only idle** — `1.57 MB` WS (`-97.3%`), `3.91 MB` private commit (`-97.6%`), `0.050M` cycles/s (`1,415×` less CPU), `166` handles, `4` threads.
 - **Non-blocking async MP4 saves** — single-flight `std.tasks.PoolTasks` + `Channel<SaveSnapshot>(1)` worker on E-Cores with join-on-exit and **BT.709 limited-range** color metadata on both NVENC and MF.
 - **Full 7-item Win32 tray** — localized (`es`/`en`/`pt`), dual active/paused `HICON`, rich tooltip (duration/hotkey/game), `TaskbarCreated` recovery, balloons, 4 live-rebindable hotkeys, real `mic_device` selection, and HTTPS-only `--apply-update`.
 
