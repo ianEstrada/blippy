@@ -32,6 +32,22 @@ priv fn effective_clips_dir(s: SettingsState) -> str {
     if !s.cfg.output_dir.is_empty() { s.cfg.output_dir.clone() } else { s.videos_dir.clone() }
 }
 
+fn path_join(dir: str, name: str) -> str {
+    let sep = "\\"
+    let has_slash = false
+    let has_back = false
+    let n = dir.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b = dir.byte(i)
+        if b == 47u8 { has_slash = true }
+        else if b == 92u8 { has_back = true }
+        i += 1u64
+    }
+    if has_slash && !has_back { sep = "/" }
+    "${dir}${sep}${name}"
+}
+
 priv fn mic_display(s: SettingsState) -> str {
     let def_lbl = tr3(s.lang_id, "Predeterminado de Windows", "Windows default", "Padrão do Windows")
     if s.cfg.mic_device.is_empty() { return def_lbl }
@@ -727,7 +743,7 @@ pub fn run_settings() -> u8 needs { SettingsHost, ui.WindowHost } {
     let cfg = SettingsHost.load_config()
     let app_dir = SettingsHost.app_dir()
     let videos_dir = SettingsHost.default_videos_dir()
-    let config_path = if !app_dir.is_empty() { "${app_dir}\\config.json" } else { "" }
+    let config_path = if !app_dir.is_empty() { path_join(app_dir, "config.json") } else { "" }
     let lang_id = resolve_lang_str(cfg.language, SettingsHost.user_lang_id())
     let autostart = SettingsHost.autostart_enabled()
     let main_running = SettingsHost.tray_running()

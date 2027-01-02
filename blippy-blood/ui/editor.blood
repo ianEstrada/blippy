@@ -3551,7 +3551,7 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 s.playing = false; s.ctx_kind = 0u32; s.show_track_menu = false
                 if s.gpu_active { EditorHost.gpu_set_playing(false) }
                 s.exp_name = "Blippy_edit_${EditorHost.timestamp()}"
-                if s.exp_dir.is_empty() { s.exp_dir = "${s.root_clips_dir}\\Exportados" }
+                if s.exp_dir.is_empty() { s.exp_dir = path_join(s.root_clips_dir, "Exportados") }
                 s.exp_msg = ""; s.show_export = true
                 sync_gpu_rect(s)
             }
@@ -3570,7 +3570,7 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 s.exp_msg = tr3(s.lang_id, "Límite alcanzado: máx. 256 clips de video / 64 de audio.", "Limit reached: max 256 video / 64 audio pieces.", "Limite atingido: máx. 256 vídeos / 64 áudios.")
             } else if s.tl.clips.len() > 0u64 && !s.exporting {
                 let clean = blippy_editor_core.sanitize_filename(s.exp_name)
-                let dst = "${s.exp_dir}\\${clean}.mp4"
+                let dst = path_join(s.exp_dir, "${clean}.mp4")
                 let tot = blippy_editor_core.timeline_total_ms(s.tl.clips)
                 let c0 = s.tl.clips[0u64]
                 let oh = if s.exp_height == 0u32 { c0.height } else { s.exp_height }
@@ -4872,7 +4872,7 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
         strip_lo_ms: 0u64
         strip_hi_ms: 0u64
         exp_name: ""
-        exp_dir: "${dir}\\Exportados"
+        exp_dir: path_join(dir, "Exportados")
         exp_height: 0u32
         exp_fps: 0u32
         exp_quality: 0u32

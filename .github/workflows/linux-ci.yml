@@ -1,0 +1,264 @@
+name: Linux CI
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'blippy-blood/**'
+      - 'scripts/**'
+      - '.github/workflows/linux-ci.yml'
+  pull_request:
+    paths:
+      - 'blippy-blood/**'
+      - 'scripts/**'
+      - '.github/workflows/linux-ci.yml'
+
+env:
+  BLOOD_VERSION: "0.0.30"
+  BLOOD_TARBALL: "blood-0.0.30-linux-x86_64.tar.gz"
+  BLOOD_URL: "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz"
+  BLIPPY_VERSION: "1.2.1"
+
+jobs:
+  native-c11-audit:
+    name: C11 Native Backend Compile & ldd Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld binutils
+
+      - name: Compile Linux C11 backend sources
+        working-directory: blippy-blood/engine
+        run: |
+          set -euo pipefail
+          mkdir -p build/audit
+          shopt -s nullglob
+          C_SRCS=(native/linux_*.c native/blippy_font_data.c)
+          if [[ ${#C_SRCS[@]} -lt 2 ]]; then
+            echo "error: expected native/linux_*.c and native/blippy_font_data.c, found: ${C_SRCS[*]}" >&2
+            exit 1
+          fi
+          clang -std=c11 -Oz -Wall -Wextra -Werror=implicit-function-declaration \
+            -D_GNU_SOURCE -I native -shared -fPIC \
+            "${C_SRCS[@]}" \
+            -lm -lpthread -ldl \
+            -o build/audit/libblippy_linux_audit.so
+          echo "=== ldd output ==="
+          ldd build/audit/libblippy_linux_audit.so
+          echo "=== NEEDED entries ==="
+          readelf -d build/audit/libblippy_linux_audit.so | grep NEEDED
+          echo "=== Verifying only libc/libm/libpthread/libdl are linked ==="
+          BAD_NEEDED="$(readelf -d build/audit/libblippy_linux_audit.so | grep NEEDED | grep -vE 'libc\.so|libm\.so|libpthread\.so|libdl\.so' || true)"
+          if [[ -n "${BAD_NEEDED}" ]]; then
+            echo "error: unexpected direct shared library dependencies:" >&2
+            echo "${BAD_NEEDED}" >&2
+            exit 1
+          fi
+
+  blood-build-and-package:
+    name: Blood Check, Test, Build & Package (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux CI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld xvfb dpkg-dev rpm squashfs-tools curl python3 ffmpeg \
+            ca-certificates tar binutils git
+
+      - name: Cache Blood v0.0.30 toolchain
+        id: cache-blood
+        uses: actions/cache@v4
+        with:
+          path: /tmp/blood-toolchain
+          key: blood-${{ env.BLOOD_VERSION }}-linux-x86_64
+
+      - name: Download Blood v0.0.30 toolchain
+        if: steps.cache-blood.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/blood-toolchain
+          curl -fsSL "${BLOOD_URL}" -o "/tmp/${BLOOD_TARBALL}"
+          tar -xzf "/tmp/${BLOOD_TARBALL}" -C /tmp/blood-toolchain --strip-components=1
+          rm -f "/tmp/${BLOOD_TARBALL}"
+
+      - name: Expose Blood binary on PATH
+        run: |
+          set -euo pipefail
+          BLOOD_BIN="$(find /tmp/blood-toolchain -maxdepth 3 -type f -name blood -executable | head -n 1)"
+          if [[ -z "${BLOOD_BIN}" ]]; then
+            echo "error: blood executable not found under /tmp/blood-toolchain" >&2
+            find /tmp/blood-toolchain -maxdepth 3 >&2
+            exit 1
+          fi
+          echo "$(dirname "${BLOOD_BIN}")" >> "$GITHUB_PATH"
+          "${BLOOD_BIN}" --version || true
+
+      - name: Rewrite local Windows Blood package URLs for Linux CI
+        run: |
+          set -euo pipefail
+          # Inside CI checkout only, rewrite Windows file:/// URLs to the v0.0.30 Blood package repo
+          # (or local extracted pkg/ dir if bundled inside the tarball).
+          LOCAL_PKG_DIR=""
+          if [[ -d /tmp/blood-toolchain/pkg/ui ]]; then
+            LOCAL_PKG_DIR="file:///tmp/blood-toolchain"
+          fi
+          TARGET_URL="${LOCAL_PKG_DIR:-https://github.com/anomalyco/blood.git}"
+          echo "Rewriting file:///C:/Users/Lightning/Documents/Blippy/blood -> ${TARGET_URL}"
+          for manifest in blippy-blood/ui/package.blood blippy-blood/engine/package.blood; do
+            if [[ -f "${manifest}" ]]; then
+              python3 - "${manifest}" "${TARGET_URL}" <<'PY'
+          import re, sys
+          path, target = sys.argv[1], sys.argv[2]
+          text = open(path, "r", encoding="utf-8").read()
+          new_text = re.sub(
+              r'file:///C:/Users/Lightning/Documents/Blippy/blood',
+              target,
+              text,
+          )
+          if target.startswith("https://"):
+              # Pin to v0.0.30 tag when fetching remotely if a pinned local rev isn't found upstream.
+              new_text = re.sub(r'rev:\s*"4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"', 'rev: "v0.0.30"', new_text)
+          open(path, "w", encoding="utf-8").write(new_text)
+          PY
+              cat "${manifest}"
+            fi
+          done
+
+      - name: Blood check & test pure packages
+        run: |
+          set -euo pipefail
+          for pkg in blippy-blood/core blippy-blood/mp4_mux blippy-blood/editor_core blippy-blood/ui; do
+            echo "=== ${pkg}: blood check ==="
+            (cd "${pkg}" && blood check)
+            echo "=== ${pkg}: blood test ==="
+            (cd "${pkg}" && blood test)
+          done
+
+      - name: Build blippy engine (release, -Oz, full LTO)
+        working-directory: blippy-blood/engine
+        run: |
+          set -euo pipefail
+          blood build --release --opt z --lto full
+          BIN="$(find . -maxdepth 4 -type f -executable \( -name blippy -o -name blippy_engine \) | head -n 1)"
+          if [[ -z "${BIN}" ]]; then
+            echo "error: built blippy binary not found under blippy-blood/engine" >&2
+            find . -maxdepth 4 -type f >&2
+            exit 1
+          fi
+          mkdir -p ../build/linux
+          cp "${BIN}" ../build/linux/blippy
+          chmod 755 ../build/linux/blippy
+          ls -lh ../build/linux/blippy
+          echo "=== binary size (bytes) ==="
+          wc -c < ../build/linux/blippy
+          echo "=== ldd output ==="
+          ldd ../build/linux/blippy
+          echo "=== NEEDED entries ==="
+          readelf -d ../build/linux/blippy | grep NEEDED || true
+
+      - name: Headless Xvfb smoke test
+        run: |
+          set -euo pipefail
+          TMP_QA="$(mktemp -d)"
+          trap 'rm -rf "${TMP_QA}"' EXIT
+          xvfb-run -a bash -c '
+            set -euo pipefail
+            BIN="blippy-blood/build/linux/blippy"
+            XDG_CONFIG_HOME="'"${TMP_QA}"'/cfg" XDG_VIDEOS_DIR="'"${TMP_QA}"'/vids" \
+              "${BIN}" --background >"'"${TMP_QA}"'/blippy.log" 2>&1 &
+            PID=$!
+            sleep 2
+            if ! kill -0 "${PID}" 2>/dev/null; then
+              echo "error: blippy exited early during --background smoke test" >&2
+              cat "'"${TMP_QA}"'/blippy.log" >&2 || true
+              exit 1
+            fi
+            # Single-instance check: a second --background launch should exit quickly.
+            XDG_CONFIG_HOME="'"${TMP_QA}"'/cfg" XDG_VIDEOS_DIR="'"${TMP_QA}"'/vids" \
+              "${BIN}" --background >"'"${TMP_QA}"'/second.log" 2>&1 &
+            PID2=$!
+            sleep 1
+            if kill -0 "${PID2}" 2>/dev/null; then
+              echo "warning: second instance still running after 1s" >&2
+              kill -TERM "${PID2}" 2>/dev/null || true
+            fi
+            echo "=== Mapped GPU libraries at idle ==="
+            GPU_LIBS="$(grep -iE "libcuda|libnvidia|libva|libvulkan|libGL|libEGL" "/proc/${PID}/maps" 2>/dev/null || true)"
+            if [[ -n "${GPU_LIBS}" ]]; then
+              echo "error: GPU libraries mapped at idle:" >&2
+              echo "${GPU_LIBS}" >&2
+              kill -TERM "${PID}" 2>/dev/null || true
+              exit 1
+            fi
+            echo "OK: zero GPU .so mapped at idle."
+            echo "=== Process memory / threads ==="
+            grep -E "VmRSS|Threads" "/proc/${PID}/status" || true
+            kill -TERM "${PID}"
+            for _ in $(seq 1 20); do
+              kill -0 "${PID}" 2>/dev/null || break
+              sleep 0.1
+            done
+            if kill -0 "${PID}" 2>/dev/null; then
+              echo "error: blippy did not shut down cleanly on SIGTERM" >&2
+              kill -KILL "${PID}" 2>/dev/null || true
+              exit 1
+            fi
+            echo "OK: clean shutdown verified."
+          '
+
+      - name: Build Linux release artifacts
+        run: |
+          set -euo pipefail
+          DIST="${PWD}/dist"
+          BIN="${PWD}/blippy-blood/build/linux/blippy"
+          PKG_DIR="${PWD}/blippy-blood/packaging/linux"
+          mkdir -p "${DIST}"
+
+          # 1. Portable tarball
+          STAGE="$(mktemp -d)"
+          mkdir -p "${STAGE}/blippy-${BLIPPY_VERSION}-linux-x86_64/icons"
+          cp "${BIN}" "${STAGE}/blippy-${BLIPPY_VERSION}-linux-x86_64/blippy"
+          cp "${PKG_DIR}/install.sh" "${STAGE}/blippy-${BLIPPY_VERSION}-linux-x86_64/"
+          cp "${PKG_DIR}/uninstall.sh" "${STAGE}/blippy-${BLIPPY_VERSION}-linux-x86_64/"
+          cp "${PKG_DIR}/blippy.desktop" "${STAGE}/blippy-${BLIPPY_VERSION}-linux-x86_64/"
+          cp "${PKG_DIR}/com.blippy.Blippy.metainfo.xml" "${STAGE}/blippy-${BLIPPY_VERSION}-linux-x86_64/"
+          cp "${PKG_DIR}/icons/"* "${STAGE}/blippy-${BLIPPY_VERSION}-linux-x86_64/icons/"
+          cp "${PWD}/blippy-blood/scripts/qa_linux_live.sh" "${STAGE}/blippy-${BLIPPY_VERSION}-linux-x86_64/"
+          chmod 755 "${STAGE}/blippy-${BLIPPY_VERSION}-linux-x86_64/"{blippy,install.sh,uninstall.sh,qa_linux_live.sh}
+          tar -C "${STAGE}" -czf "${DIST}/blippy-linux-x86_64.tar.gz" "blippy-${BLIPPY_VERSION}-linux-x86_64"
+          rm -rf "${STAGE}"
+
+          # 2. .deb (reuse existing script)
+          chmod +x "${PKG_DIR}/deb/build-deb.sh"
+          VERSION="${BLIPPY_VERSION}" "${PKG_DIR}/deb/build-deb.sh" "${BIN}" "${DIST}"
+
+          # 3. .rpm
+          chmod +x "${PKG_DIR}/rpm/build-rpm.sh"
+          VERSION="${BLIPPY_VERSION}" "${PKG_DIR}/rpm/build-rpm.sh" "${BIN}" "${DIST}"
+
+          # 4. Arch PKGBUILD (reuse existing)
+          cp "${PKG_DIR}/arch/PKGBUILD" "${DIST}/PKGBUILD"
+
+          # 5. AppImage
+          chmod +x "${PKG_DIR}/appimage/build-appimage.sh"
+          VERSION="${BLIPPY_VERSION}" "${PKG_DIR}/appimage/build-appimage.sh" "${BIN}" "${DIST}"
+
+          # 6. Checksums
+          (cd "${DIST}" && sha256sum * > SHA256SUMS)
+          ls -lh "${DIST}"
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: blippy-linux-x86_64
+          path: dist/*
+          if-no-files-found: error

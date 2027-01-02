@@ -42,5 +42,11 @@ Package {
                 "-Wl,/DELAYLOAD:WS2_32.dll"
             ]
         }
+        linux: Link {
+            c_sources: ["native/linux_sys.c", "native/linux_capture.c", "native/linux_encode.c", "native/linux_audio.c", "native/linux_ui.c", "native/blippy_font_data.c"]
+            include_dirs: ["native"]
+            c_flags: ["-std=c11", "-Oz", "-ffunction-sections", "-fdata-sections", "-D_GNU_SOURCE"]
+            libs: ["m", "pthread", "dl"]
+        }
     }
 }
