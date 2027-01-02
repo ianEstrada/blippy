@@ -70,6 +70,8 @@ static wchar_t g_tray_game[64] = { 0 };
 static HANDLE g_rec_save_ev = NULL;
 static HANDLE g_rec_stop_ev = NULL;
 static HANDLE g_rec_proc = NULL;
+static HANDLE g_settings_proc = NULL;
+static HANDLE g_editor_proc = NULL;
 static HANDLE g_child_save_ev = NULL;
 static HANDLE g_child_stop_ev = NULL;
 static volatile LONG g_child_pending_flags = 0;
@@ -589,11 +591,65 @@ static BOOL try_focus_own_window(const wchar_t *title) {
     return TRUE;
 }
 
+static void close_tracked_handle(HANDLE *hp) {
+    if (hp && *hp) {
+        CloseHandle(*hp);
+        *hp = NULL;
+    }
+}
+
+static BOOL CALLBACK close_own_windows_proc(HWND hw, LPARAM lp) {
+    wchar_t *self = (wchar_t *)lp;
+    if (!hw || hw == g_hwnd) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hw, &pid);
+    if (pid == 0 || pid == GetCurrentProcessId()) return TRUE;
+    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hp) return TRUE;
+    wchar_t other[MAX_PATH];
+    DWORD olen = MAX_PATH;
+    BOOL match = QueryFullProcessImageNameW(hp, 0, other, &olen) && (lstrcmpiW(self, other) == 0);
+    CloseHandle(hp);
+    if (match) {
+        PostMessageW(hw, WM_CLOSE, 0, 0);
+    }
+    return TRUE;
+}
+
+static void shutdown_own_ui_children(void) {
+    wchar_t self[MAX_PATH];
+    DWORD slen = GetModuleFileNameW(NULL, self, MAX_PATH);
+    if (slen > 0 && slen < MAX_PATH) {
+        EnumWindows(close_own_windows_proc, (LPARAM)self);
+    }
+    HANDLE procs[2];
+    DWORD count = 0;
+    if (g_settings_proc) procs[count++] = g_settings_proc;
+    if (g_editor_proc) procs[count++] = g_editor_proc;
+    if (count > 0) {
+        DWORD wr = WaitForMultipleObjects(count, procs, TRUE, 1500u);
+        if (wr == WAIT_TIMEOUT) {
+            if (g_settings_proc && WaitForSingleObject(g_settings_proc, 0) == WAIT_TIMEOUT) {
+                TerminateProcess(g_settings_proc, 0u);
+                WaitForSingleObject(g_settings_proc, 500u);
+            }
+            if (g_editor_proc && WaitForSingleObject(g_editor_proc, 0) == WAIT_TIMEOUT) {
+                TerminateProcess(g_editor_proc, 0u);
+                WaitForSingleObject(g_editor_proc, 500u);
+            }
+        }
+    }
+    close_tracked_handle(&g_settings_proc);
+    close_tracked_handle(&g_editor_proc);
+}
+
 int32_t win_spawn_self(int32_t mode) {
     const wchar_t *arg = NULL;
+    HANDLE *slot = NULL;
     if (mode == 1) {
         if (try_focus_own_window(L"Blippy")) return 0;
         arg = L"\" --settings";
+        slot = &g_settings_proc;
     } else if (mode == 2) {
         if (try_focus_own_window(L"Blippy Editor") ||
             try_focus_own_window(L"Editor de Blippy") ||
@@ -601,10 +657,12 @@ int32_t win_spawn_self(int32_t mode) {
             return 0;
         }
         arg = L"\" --editor";
+        slot = &g_editor_proc;
     } else {
         return -1;
     }
-    return spawn_self_with_arg(arg, NULL);
+    close_tracked_handle(slot);
+    return spawn_self_with_arg(arg, slot);
 }
 
 int32_t win_rec_parent_init(void) {
@@ -869,6 +927,8 @@ int32_t win_pid_is_alive(uint32_t pid) {
 }
 
 void win_shutdown_tray(void) {
+    win_rec_parent_shutdown();
+    shutdown_own_ui_children();
     if (g_hook) {
         UnhookWinEvent(g_hook);
         g_hook = NULL;
