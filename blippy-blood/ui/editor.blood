@@ -4942,15 +4942,18 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
             sh.on_change(|info| EditorMsg.WinResized(info.w, info.h))
             sh.on_close(EditorMsg.WinClose)
             sh.on_quit(EditorMsg.WinClose)
+            let fs_drag = cur.ui_dragging_param || cur.scrub_seek_pending
             let media_active = cur.playing || !cur.bg_media_queued || cur.probes_pending > 0u32 || cur.thumbs_pending > 0u32 || cur.scrub_seek_pending || (!cur.gpu_active && cur.tl.clips.len() > 0u64)
             let cur_hz = EditorHost.display_refresh_hz()
             let cur_tick_ms: i64 = if cur_hz >= 30u32 && cur_hz <= 500u32 {
                 let tv = 1000u32 / cur_hz
                 if tv < 1u32 { 1i64 } else { tv.to_i64() }
             } else { 16i64 }
-            let media_ms: i64 = if media_active { cur_tick_ms } else { 250i64 }
+            let fs_passive = cur.fullscreen && cur.playing && !fs_drag && cur.probes_pending == 0u32 && cur.thumbs_pending == 0u32 && cur.bg_media_queued
+            let media_ms: i64 = if fs_passive { 16i64 } else if media_active { cur_tick_ms } else { 250i64 }
+            let play_ms: i64 = if cur.fullscreen && !fs_drag { 16i64 } else { cur_tick_ms }
             sh.every("media", std.time.millis(media_ms), EditorMsg.MediaTick)
-            if cur.playing { sh.every("play", std.time.millis(cur_tick_ms), EditorMsg.PlayTick) }
+            if cur.playing { sh.every("play", std.time.millis(play_ms), EditorMsg.PlayTick) }
             if cur.exporting { sh.every("exp", std.time.millis(100i64), EditorMsg.ExportTick) }
             if cur.capturing_idx >= 0i32 { sh.every("bind", std.time.millis(40i64), EditorMsg.BindTick) }
         },

@@ -108,8 +108,8 @@ PowerShell equivalent sets `$env:BLOOD_PKG_ALLOW_LOCAL = "1"` before running the
 
 ### Current Verified v1.2 Release
 
-- Binary: `Blippy.exe` — **`2,117,632 B` (`2.02 MiB`)** (stripped release, `--opt z --lto full`).
-- SHA-256: `F61B7F9A6394BCF40C1006A030AB3E41045FD43F22F26F1B0FA7EB3F0D50BFC1`.
+- Binary: `Blippy.exe` — **`2,118,656 B` (`2.02 MiB`)** (stripped release, `--opt z --lto full`).
+- SHA-256: `554ACC18481E457194A71621F6EF7BE1842C12B9174127C1F7B082616C028700`.
 
 ## 5. Linux Port Status
 

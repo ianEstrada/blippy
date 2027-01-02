@@ -5,13 +5,13 @@
 ## Download & Verification
 
 1. Download **`Blippy.exe`** from **[Releases](https://github.com/ianEstrada/blippy/releases/latest)**.
-2. Run it — single standalone **`2.02 MiB`** `.exe` (`2,117,632 B`, **100% Blood + C11 GPU**, 0% Rust), no installer or extra files.
+2. Run it — single standalone **`2.02 MiB`** `.exe` (`2,118,656 B`, **100% Blood + C11 GPU**, 0% Rust), no installer or extra files.
 3. Press **`F9`** (or your custom hotkey) anytime to save your clip.
 
 | Field | Value |
 |---|---|
-| **File** | `Blippy.exe` (`2,117,632` bytes / `2.02 MiB`) |
-| **SHA-256** | `F61B7F9A6394BCF40C1006A030AB3E41045FD43F22F26F1B0FA7EB3F0D50BFC1` |
+| **File** | `Blippy.exe` (`2,118,656` bytes / `2.02 MiB`) |
+| **SHA-256** | `554ACC18481E457194A71621F6EF7BE1842C12B9174127C1F7B082616C028700` |
 | **Compiler / Runtime** | `blood` branch `blippy-d3d11` (`4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`) |
 | **Requirements** | Windows 10 / 11 (x64) · NVIDIA, AMD, or Intel GPU |
 

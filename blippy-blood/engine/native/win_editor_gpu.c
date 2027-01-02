@@ -492,6 +492,73 @@ static int64_t gp_current_pos_hns_locked(void) {
    - Detects silent clips once per file (zero 20 ms retry storm).
    - Re-seeks on clip index change (handles jump cuts within same file).
    - 4 ms anti-pop linear micro-fade-in after seek/unpause/cut. */
+static int ed_open_default_audio_out(
+    IMMDeviceEnumerator *en,
+    IMMDevice **out_dev, IAudioClient **out_ac, IAudioRenderClient **out_rc,
+    UINT32 *out_buf_frames, wchar_t *out_ep_id, size_t ep_cap
+) {
+    *out_dev = NULL; *out_ac = NULL; *out_rc = NULL; *out_buf_frames = 0;
+    if (out_ep_id && ep_cap > 0) out_ep_id[0] = 0;
+    if (!en) return -1;
+    IMMDevice *dev = NULL;
+    IAudioClient *ac = NULL;
+    IAudioRenderClient *rc = NULL;
+    UINT32 buf_frames = 0;
+    WAVEFORMATEX wfx; ZeroMemory(&wfx, sizeof(wfx));
+    wfx.wFormatTag = WAVE_FORMAT_PCM;
+    wfx.nChannels = 2; wfx.nSamplesPerSec = 48000;
+    wfx.wBitsPerSample = 16; wfx.nBlockAlign = 4; wfx.nAvgBytesPerSec = 192000;
+    if (FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eConsole, &dev)) || !dev) return -2;
+    LPWSTR wid = NULL;
+    if (out_ep_id && ep_cap > 0 && SUCCEEDED(IMMDevice_GetId(dev, &wid)) && wid) {
+        wcsncpy(out_ep_id, wid, ep_cap - 1); out_ep_id[ep_cap - 1] = 0;
+        CoTaskMemFree(wid);
+    }
+    if (SUCCEEDED(IMMDevice_Activate(dev, &G_IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&ac)) && ac) {
+        REFERENCE_TIME dur = 2500000; /* 250 ms */
+        if (SUCCEEDED(IAudioClient_Initialize(ac, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, dur, 0, &wfx, NULL))) {
+            (void)IAudioClient_GetBufferSize(ac, &buf_frames);
+            (void)IAudioClient_GetService(ac, &G_IID_IAudioRenderClient, (void **)&rc);
+        }
+    }
+    if (!rc || buf_frames == 0) {
+        if (rc) IAudioRenderClient_Release(rc);
+        if (ac) IAudioClient_Release(ac);
+        IMMDevice_Release(dev);
+        if (out_ep_id && ep_cap > 0) out_ep_id[0] = 0;
+        return -3;
+    }
+    *out_dev = dev; *out_ac = ac; *out_rc = rc; *out_buf_frames = buf_frames;
+    return 0;
+}
+
+static int ed_check_reopen_audio_out(
+    IMMDeviceEnumerator *en,
+    IMMDevice **p_dev, IAudioClient **p_ac, IAudioRenderClient **p_rc,
+    UINT32 *p_buf_frames, int *p_ac_running, UINT32 *p_fade_pos,
+    wchar_t *cur_ep_id, size_t ep_cap, int force_reopen
+) {
+    if (!en) return 0;
+    wchar_t new_id[256] = { 0 };
+    IMMDevice *probe = NULL;
+    if (FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eConsole, &probe)) || !probe) return 0;
+    LPWSTR wid = NULL;
+    if (SUCCEEDED(IMMDevice_GetId(probe, &wid)) && wid) {
+        wcsncpy(new_id, wid, 255); new_id[255] = 0;
+        CoTaskMemFree(wid);
+    }
+    IMMDevice_Release(probe);
+    if (!force_reopen && cur_ep_id[0] != 0 && new_id[0] != 0 && _wcsicmp(cur_ep_id, new_id) == 0) {
+        return 0;
+    }
+    if (*p_ac && *p_ac_running) { (void)IAudioClient_Stop(*p_ac); }
+    if (*p_rc) { IAudioRenderClient_Release(*p_rc); *p_rc = NULL; }
+    if (*p_ac) { IAudioClient_Release(*p_ac); *p_ac = NULL; }
+    if (*p_dev) { IMMDevice_Release(*p_dev); *p_dev = NULL; }
+    *p_buf_frames = 0; *p_ac_running = 0; *p_fade_pos = 0; cur_ep_id[0] = 0;
+    return ed_open_default_audio_out(en, p_dev, p_ac, p_rc, p_buf_frames, cur_ep_id, ep_cap) == 0 ? 1 : -1;
+}
+
 static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
     (void)param;
     (void)CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -501,26 +568,17 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
     IMMDevice *dev = NULL;
     IAudioClient *ac = NULL;
     IAudioRenderClient *rc = NULL;
-    WAVEFORMATEX wfx; ZeroMemory(&wfx, sizeof(wfx));
-    wfx.wFormatTag = WAVE_FORMAT_PCM;
-    wfx.nChannels = 2; wfx.nSamplesPerSec = 48000;
-    wfx.wBitsPerSample = 16; wfx.nBlockAlign = 4; wfx.nAvgBytesPerSec = 192000;
     UINT32 buf_frames = 0;
+    wchar_t cur_ep_id[256] = { 0 };
+    int64_t next_ep_check_hns = 0;
 
     if (SUCCEEDED(CoCreateInstance(&G_CLSID_MMDeviceEnum, NULL, CLSCTX_ALL, &G_IID_IMMDeviceEnumerator, (void **)&en)) && en) {
-        if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eConsole, &dev)) && dev) {
-            if (SUCCEEDED(IMMDevice_Activate(dev, &G_IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&ac)) && ac) {
-                REFERENCE_TIME dur = 2500000; /* 250 ms */
-                if (SUCCEEDED(IAudioClient_Initialize(ac, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, dur, 0, &wfx, NULL))) {
-                    (void)IAudioClient_GetBufferSize(ac, &buf_frames);
-                    (void)IAudioClient_GetService(ac, &G_IID_IAudioRenderClient, (void **)&rc);
-                }
-            }
-        }
+        (void)ed_open_default_audio_out(en, &dev, &ac, &rc, &buf_frames, cur_ep_id, 256);
     }
     if (!rc || buf_frames == 0) goto aud_exit;
 
     int ac_running = 0;
+    int prev_aud_playing = 0;
     HANDLE atimer = CreateWaitableTimerExW(NULL, NULL, 0x00000002, TIMER_ALL_ACCESS);
     if (!atimer) atimer = CreateWaitableTimerW(NULL, FALSE, NULL);
 
@@ -591,12 +649,25 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
                 (void)IAudioClient_Reset(ac);
                 ac_running = 0;
             }
+            prev_aud_playing = 0;
             pend_head = 0; pend_count = 0; eos = 0; last_seek_gen = -1; last_ci = -1; fade_pos = 0;
             for (uint32_t e = 0; e < GPU_MAX_EXTRA_AUDIO; e++) { lex[e].head = 0; lex[e].count = 0; lex[e].eos = 0; }
             /* True 0% CPU when paused! */
             if (!playing) WaitForSingleObject(g_gp_aud_ev, INFINITE);
             else gpu_sleep_hns(atimer, 160000LL);
             continue;
+        }
+        {
+            int64_t now_ep = gpu_qpc_now_hns();
+            if (!prev_aud_playing || !rc || now_ep >= next_ep_check_hns) {
+                next_ep_check_hns = now_ep + 2500000LL; /* 250 ms */
+                int rrc = ed_check_reopen_audio_out(en, &dev, &ac, &rc, &buf_frames, &ac_running, &fade_pos, cur_ep_id, 256, !rc);
+                if (rrc < 0 || !rc || buf_frames == 0) {
+                    gpu_sleep_hns(atimer, 2500000LL);
+                    continue;
+                }
+            }
+            prev_aud_playing = 1;
         }
         int need_primary_reader = has_primary && !(no_audio_path[0] != 0 && _wcsicmp(no_audio_path, clip.path) == 0);
         if (!need_primary_reader && !has_any_extra) {
@@ -805,7 +876,11 @@ static DWORD WINAPI ed_audio_player_thread(LPVOID param) {
         }
         if (ac_running) {
             UINT32 pad = 0;
-            if (SUCCEEDED(IAudioClient_GetCurrentPadding(ac, &pad))) {
+            HRESULT hr_pad = IAudioClient_GetCurrentPadding(ac, &pad);
+            if (hr_pad == (HRESULT)0x88890004L /* AUDCLNT_E_DEVICE_INVALIDATED */) {
+                (void)ed_check_reopen_audio_out(en, &dev, &ac, &rc, &buf_frames, &ac_running, &fade_pos, cur_ep_id, 256, 1);
+                next_ep_check_hns = gpu_qpc_now_hns() + 2500000LL;
+            } else if (SUCCEEDED(hr_pad)) {
                 UINT32 free_f = buf_frames > pad ? (buf_frames - pad) : 0;
                 UINT32 target_fill = 4800u; /* 100 ms */
                 UINT32 want_write = pad < target_fill ? (target_fill - pad) : 0;
@@ -961,6 +1036,7 @@ static void gp_calc_sizing_rects(
 }
 
 static HRESULT gp_present_sample(
+    ID3D11DeviceContext *ctx, ID3D11Texture2D *copy_dst,
     ID3D11VideoDevice *vdev, ID3D11VideoContext *vctx, ID3D11Multithread *mt,
     IDXGISwapChain1 *sc,
     ID3D11VideoProcessorEnumerator **p_vpe, ID3D11VideoProcessor **p_vp,
@@ -1030,6 +1106,10 @@ static HRESULT gp_present_sample(
     (void)ID3D11VideoContext_QueryInterface(vctx, &G_IID_ID3D11VideoContext1, (void **)&vctx1);
 
     if (mt) ID3D11Multithread_Enter(mt);
+    /* Fuse VRAM cache copy + VideoProcessorBlt into ONE lock hold to eliminate double contention with UI D3D11. */
+    if (copy_dst && ctx && copy_dst != in_tex) {
+        ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)copy_dst, 0, 0, 0, 0, (ID3D11Resource *)in_tex, in_sub, NULL);
+    }
     ID3D11VideoContext_VideoProcessorSetStreamColorSpace(vctx, *p_vp, 0, &in_cs);
     ID3D11VideoContext_VideoProcessorSetOutputColorSpace(vctx, *p_vp, &out_cs);
     ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(vctx, *p_vp, 0, FALSE);
@@ -1217,7 +1297,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
 
             /* Deterministic instant re-present from g_last_nv12 VRAM cache (Resize, Paint, Alt+Tab, Rotate, Freeze)! */
             if (((!playing && force_redraw && !do_seek) || (clip.is_still && !do_seek && last_ts >= 0)) && has_last_nv12 && g_last_nv12) {
-                HRESULT hr_p = gp_present_sample(vdev, vctx, mt, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
+                HRESULT hr_p = gp_present_sample(ctx, NULL, vdev, vctx, mt, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
                     g_last_nv12, 0, last_cw, last_ch, last_dw, last_dh, sc_w, sc_h,
                     clip.turns, clip.flip_x, clip.cx_m, clip.cy_m, clip.cw_m, clip.ch_m, clip.sizing, live_alpha);
                 if (gp_is_device_lost(hr_p)) { device_lost = 1; break; }
@@ -1302,13 +1382,10 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                             (void)ID3D11Device_CreateTexture2D(dev, &cd, NULL, &g_last_nv12);
                         }
                         if (g_last_nv12) {
-                            if (mt) ID3D11Multithread_Enter(mt);
-                            ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)g_last_nv12, 0, 0, 0, 0, (ID3D11Resource *)tex, sub, NULL);
-                            if (mt) ID3D11Multithread_Leave(mt);
                             last_cw = coded_w; last_ch = coded_h; last_dw = disp_w; last_dh = disp_h;
                         }
 
-                        HRESULT hr_p = gp_present_sample(vdev, vctx, mt, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
+                        HRESULT hr_p = gp_present_sample(ctx, g_last_nv12, vdev, vctx, mt, sc, &vpe, &vp, &vp_iw, &vp_ih, &vp_ow, &vp_oh,
                             tex, sub, coded_w, coded_h, disp_w, disp_h, sc_w, sc_h,
                             clip.turns, clip.flip_x, clip.cx_m, clip.cy_m, clip.cw_m, clip.ch_m, clip.sizing, live_alpha);
                         if (gp_is_device_lost(hr_p)) {
