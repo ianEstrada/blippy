@@ -3490,6 +3490,16 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                     pump_wave_queue(mut s)
                 }
             }
+            // Sync fullscreen state when VK_F11 is handled by shell_win.c without firing WM_SIZE (e.g. maximized 1920x1080).
+            if s.hwnd != 0u64 {
+                let real_fs = EditorHost.win_is_fullscreen(s.hwnd)
+                if real_fs != s.fullscreen {
+                    s.fullscreen = real_fs
+                    s.ctx_kind = 0u32
+                    sync_gpu_rect(s)
+                    if !s.gpu_active || s.crop_mode { refresh_preview(mut s, true) }
+                }
+            }
             // Poll native Ctrl+Numpad/=/−/0 zoom & Ctrl+Wheel / Wheel / Shift+Wheel on timeline
             let wheel_on = !s.fullscreen && !s.show_export && !s.show_settings && !s.show_new_folder
             EditorHost.set_wheel_zone(s.win_h - s.bot_h, wheel_on)
@@ -4257,7 +4267,12 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
         EditorMsg.CycleRatio => { s.canvas_ratio = (s.canvas_ratio + 1u32) % 5u32 }
         EditorMsg.ToggleFullscreen => {
             s.fullscreen = !s.fullscreen; s.ctx_kind = 0u32
-            if s.hwnd != 0u64 { EditorHost.win_set_fullscreen(s.hwnd, s.fullscreen) }
+            if s.hwnd != 0u64 {
+                EditorHost.win_set_fullscreen(s.hwnd, s.fullscreen)
+                let real_fs = EditorHost.win_is_fullscreen(s.hwnd)
+                s.fullscreen = real_fs
+                sync_gpu_rect(s)
+            }
             if !s.gpu_active || s.crop_mode { refresh_preview(mut s, true) }
         }
         EditorMsg.SelectClip(id) => { s.ctx_kind = 0u32; sync_gpu_rect(s); s.tl.selected_id = id; s.tl.selected_audio_id = 0u64; jump_playhead_to_clip(mut s, id) }

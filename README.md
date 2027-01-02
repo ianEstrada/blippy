@@ -31,7 +31,7 @@
 ## Download & Play
 
 1. Download **`Blippy.exe`** from **[Releases](https://github.com/ianEstrada/blippy/releases/latest)**.
-2. Run it — single standalone **`2.02 MiB`** `.exe` (`2,119,168 B`, SHA-256 `D9B54F976D0C403EAA64FC7CCF5F36358AAF5E039D91FB106EF73129FCFEF25F`), **100% Blood + C11 GPU** (0% Rust), no installer or extra files.
+2. Run it — single standalone **`2.02 MiB`** `.exe` (`2,119,168 B`, SHA-256 `D469A58468D27252A693623D223E2DFD7F2C9BBDB207AD70ECCEEBD857351498`), **100% Blood + C11 GPU** (0% Rust), no installer or extra files.
 3. Press **`F9`** (or your custom hotkey) anytime to save your clip.
 
 ## Performance (Live 3-Way Benchmark)
@@ -74,7 +74,7 @@
 
 ### v1.2 Native D3D11 + Shared Device + Lock-Free Benchmarks
 
-<sub>Built against `blood` branch `blippy-d3d11` commit [`4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`](https://github.com/anomalyco/blood) (`feat(ui/win): native D3D11 backend with shared device and dynamic monitor pacing`). Standalone binary: **`2,119,168 B`** (`2.02 MiB`), SHA-256 `D9B54F976D0C403EAA64FC7CCF5F36358AAF5E039D91FB106EF73129FCFEF25F`.</sub>
+<sub>Built against `blood` branch `blippy-d3d11` commit [`4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`](https://github.com/anomalyco/blood) (`feat(ui/win): native D3D11 backend with shared device and dynamic monitor pacing`). Standalone binary: **`2,119,168 B`** (`2.02 MiB`), SHA-256 `D469A58468D27252A693623D223E2DFD7F2C9BBDB207AD70ECCEEBD857351498`.</sub>
 
 | Scenario | Clippy 0.5.1 | Blippy v1.1 (Rust/egui) | **Blippy v1.2 (100% Blood D3D11)** | v1.2 vs Clippy | v1.2 vs v1.1 |
 |---|---:|---:|---:|---:|---:|
