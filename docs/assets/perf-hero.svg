@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 530" width="920" height="530" role="img" aria-label="Clippy 0.5.1 vs Blippy v1.1 (Rust/egui) vs Blippy v1.2 (100% Blood D3D11) Performance Highlights">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 468" width="920" height="468" role="img" aria-label="Clippy 0.5.1 vs Blippy v1.2 Performance Highlights">
   <defs>
     <linearGradient id="bg-hero" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#09090d"/>
@@ -32,22 +32,22 @@
     </linearGradient>
   </defs>
 
-  <rect x="0.75" y="0.75" width="918.5" height="528.5" rx="16" fill="url(#bg-hero)" stroke="url(#border-outer)" stroke-width="1.5"/>
-  <rect x="1" y="1" width="918" height="528" rx="16" fill="url(#glow-hero-r)"/>
-  <rect x="1" y="1" width="918" height="528" rx="16" fill="url(#glow-hero-l)"/>
+  <rect x="0.75" y="0.75" width="918.5" height="466.5" rx="16" fill="url(#bg-hero)" stroke="url(#border-outer)" stroke-width="1.5"/>
+  <rect x="1" y="1" width="918" height="466" rx="16" fill="url(#glow-hero-r)"/>
+  <rect x="1" y="1" width="918" height="466" rx="16" fill="url(#glow-hero-l)"/>
 
   <!-- 4 Hero KPI Tiles -->
   <rect x="32" y="28" width="202" height="92" rx="12" fill="url(#tile-fill)" stroke="url(#tile-stroke)" stroke-width="1"/>
   <text x="50" y="72" fill="#FFFFFF" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="31" font-weight="800" letter-spacing="-0.6">2.02 MiB</text>
-  <text x="50" y="96" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11.2" font-weight="700">0% RUST · -44.8% EXE</text>
+  <text x="50" y="96" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11.2" font-weight="700">0% RUST · -45% EXE</text>
 
   <rect x="250" y="28" width="202" height="92" rx="12" fill="url(#tile-fill)" stroke="url(#tile-stroke)" stroke-width="1"/>
-  <text x="268" y="72" fill="#FFFFFF" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="31" font-weight="800" letter-spacing="-0.6">3.91 MB</text>
-  <text x="268" y="96" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11.2" font-weight="700">-97.6% TRAY PRIV · 4 TH</text>
+  <text x="268" y="72" fill="#FFFFFF" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="31" font-weight="800" letter-spacing="-0.6">3.65 MB</text>
+  <text x="268" y="96" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11.2" font-weight="700">-97.8% TRAY PRIV · 29 DLLS</text>
 
   <rect x="468" y="28" width="202" height="92" rx="12" fill="url(#tile-fill)" stroke="url(#tile-stroke)" stroke-width="1"/>
   <text x="486" y="72" fill="#FFFFFF" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="31" font-weight="800" letter-spacing="-0.6">23.39 MB</text>
-  <text x="486" y="96" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11.2" font-weight="700">-48.0% SETTINGS PRIVWS</text>
+  <text x="486" y="96" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11.2" font-weight="700">-46.2% SETTINGS PRIVWS</text>
 
   <rect x="686" y="28" width="202" height="92" rx="12" fill="url(#tile-fill)" stroke="url(#tile-stroke)" stroke-width="1"/>
   <text x="704" y="72" fill="#FFFFFF" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="31" font-weight="800" letter-spacing="-0.6">238.1 FPS</text>
@@ -55,84 +55,67 @@
 
   <!-- Divider + Section title -->
   <line x1="32" y1="142" x2="888" y2="142" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1"/>
-  <text x="32" y="169" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="14" font-weight="700">Clippy 0.5.1 vs Blippy v1.1 (Rust/egui) vs Blippy v1.2 (D3D11)</text>
+  <text x="32" y="169" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="14" font-weight="700">Clippy 0.5.1 vs Blippy v1.2</text>
 
   <!-- Legend -->
-  <rect x="514" y="158" width="11" height="11" rx="3" fill="#52525B"/>
-  <text x="530" y="168" fill="#A1A1AA" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="11">Clippy 0.5.1</text>
-  <rect x="612" y="158" width="11" height="11" rx="3" fill="#9F1239"/>
-  <text x="628" y="168" fill="#D4D4D8" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="11">v1.1 (Rust/egui)</text>
-  <rect x="734" y="158" width="11" height="11" rx="3" fill="url(#bar-crimson)"/>
-  <text x="750" y="168" fill="#F4F4F5" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="11" font-weight="600">v1.2 (Blood D3D11)</text>
+  <rect x="632" y="158" width="11" height="11" rx="3" fill="#52525B"/>
+  <text x="648" y="168" fill="#A1A1AA" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="11">Clippy 0.5.1</text>
+  <rect x="742" y="158" width="11" height="11" rx="3" fill="url(#bar-crimson)"/>
+  <text x="758" y="168" fill="#F4F4F5" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="11" font-weight="600">Blippy v1.2</text>
 
   <!-- Column header above pills -->
   <text x="837" y="191" text-anchor="middle" fill="#71717A" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.6">VS CLIPPY</text>
 
-  <!-- Row 1: Standalone .exe Size (3.66 / 2.79 / 2.02 MiB) -->
-  <text x="32" y="224" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Standalone .exe Size</text>
-  <rect x="230" y="202" width="410" height="9" rx="4.5" fill="#52525B"/>
-  <text x="648" y="210" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">3.66 MiB</text>
-  <rect x="230" y="215" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="215" width="313" height="9" rx="4.5" fill="#9F1239"/>
-  <text x="551" y="223" fill="#FDA4AF" font-family="'Cascadia Code', Consolas, monospace" font-size="11">2.79 MiB</text>
-  <rect x="230" y="228" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="228" width="226" height="9" rx="4.5" fill="url(#bar-crimson)"/>
-  <text x="464" y="236" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">2.02 MiB (-27.5% vs v1.1)</text>
-  <rect x="786" y="208" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
-  <text x="837" y="224" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-44.8%</text>
+  <!-- Row 1: Standalone .exe Size (3.66 / 2.02 MiB) -->
+  <text x="32" y="220" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Standalone .exe Size</text>
+  <rect x="230" y="204" width="410" height="10" rx="5" fill="#52525B"/>
+  <text x="648" y="213" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">3.66 MiB</text>
+  <rect x="230" y="219" width="410" height="10" rx="5" fill="#18181B"/>
+  <rect x="230" y="219" width="226" height="10" rx="5" fill="url(#bar-crimson)"/>
+  <text x="464" y="228" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">2.02 MiB</text>
+  <rect x="786" y="204" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="837" y="220" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-44.8%</text>
 
-  <!-- Row 2: Tray Idle — Private Commit (163.09 / 3.41 / 3.91 MB) -->
-  <text x="32" y="286" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Tray Idle — Priv Commit</text>
-  <rect x="230" y="264" width="410" height="9" rx="4.5" fill="#52525B"/>
-  <text x="648" y="272" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">163.09 MB</text>
-  <rect x="230" y="277" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="277" width="9" height="9" rx="4.5" fill="#9F1239"/>
-  <text x="247" y="285" fill="#FDA4AF" font-family="'Cascadia Code', Consolas, monospace" font-size="11">3.41 MB (4 th)</text>
-  <rect x="230" y="290" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="290" width="10" height="9" rx="4.5" fill="url(#bar-crimson)"/>
-  <text x="248" y="298" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">3.91 MB (1.57 MB WS · 4 th)</text>
-  <rect x="786" y="270" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
-  <text x="837" y="286" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-97.6%</text>
+  <!-- Row 2: Tray Idle — Private Commit (163.09 / 3.65 MB) -->
+  <text x="32" y="272" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Tray Idle — Priv Commit</text>
+  <rect x="230" y="256" width="410" height="10" rx="5" fill="#52525B"/>
+  <text x="648" y="265" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">163.09 MB</text>
+  <rect x="230" y="271" width="410" height="10" rx="5" fill="#18181B"/>
+  <rect x="230" y="271" width="9" height="10" rx="5" fill="url(#bar-crimson)"/>
+  <text x="247" y="280" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">3.65 MB (1.57 MB WS · 29 DLLs)</text>
+  <rect x="786" y="256" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="837" y="272" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-97.8%</text>
 
-  <!-- Row 3: Settings UI — Private WS (43.48 / 44.95 / 23.39 MB) -->
-  <text x="32" y="348" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Settings UI — Private WS</text>
-  <rect x="230" y="326" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="326" width="397" height="9" rx="4.5" fill="#52525B"/>
-  <text x="648" y="334" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">43.48 MB</text>
-  <rect x="230" y="339" width="410" height="9" rx="4.5" fill="#9F1239"/>
-  <text x="648" y="347" fill="#FDA4AF" font-family="'Cascadia Code', Consolas, monospace" font-size="11">44.95 MB</text>
-  <rect x="230" y="352" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="352" width="213" height="9" rx="4.5" fill="url(#bar-crimson)"/>
-  <text x="451" y="360" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">23.39 MB (-48.0% vs v1.1)</text>
-  <rect x="786" y="332" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
-  <text x="837" y="348" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-46.2%</text>
+  <!-- Row 3: Settings UI — Private WS (43.48 / 23.39 MB) -->
+  <text x="32" y="324" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Settings UI — Private WS</text>
+  <rect x="230" y="308" width="410" height="10" rx="5" fill="#52525B"/>
+  <text x="648" y="317" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">43.48 MB</text>
+  <rect x="230" y="323" width="410" height="10" rx="5" fill="#18181B"/>
+  <rect x="230" y="323" width="221" height="10" rx="5" fill="url(#bar-crimson)"/>
+  <text x="459" y="332" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">23.39 MB</text>
+  <rect x="786" y="308" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="837" y="324" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-46.2%</text>
 
-  <!-- Row 4: Editor 0-Clip — Private WS (43.62 / 44.27 / 23.38 MB) -->
-  <text x="32" y="410" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Editor 0-Clip — Private WS</text>
-  <rect x="230" y="388" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="388" width="404" height="9" rx="4.5" fill="#52525B"/>
-  <text x="648" y="396" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">43.62 MB</text>
-  <rect x="230" y="401" width="410" height="9" rx="4.5" fill="#9F1239"/>
-  <text x="648" y="409" fill="#FDA4AF" font-family="'Cascadia Code', Consolas, monospace" font-size="11">44.27 MB</text>
-  <rect x="230" y="414" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="414" width="217" height="9" rx="4.5" fill="url(#bar-crimson)"/>
-  <text x="455" y="422" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">23.38 MB (-47.2% vs v1.1)</text>
-  <rect x="786" y="394" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
-  <text x="837" y="410" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-46.4%</text>
+  <!-- Row 4: Editor 0-Clip — Private WS (43.62 / 23.38 MB) -->
+  <text x="32" y="376" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Editor 0-Clip — Private WS</text>
+  <rect x="230" y="360" width="410" height="10" rx="5" fill="#52525B"/>
+  <text x="648" y="369" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">43.62 MB</text>
+  <rect x="230" y="375" width="410" height="10" rx="5" fill="#18181B"/>
+  <rect x="230" y="375" width="220" height="10" rx="5" fill="url(#bar-crimson)"/>
+  <text x="458" y="384" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">23.38 MB</text>
+  <rect x="786" y="360" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="837" y="376" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-46.4%</text>
 
-  <!-- Row 5: Editor 0-Clip — Working Set (70.38 / 70.55 / 52.13 MB) -->
-  <text x="32" y="472" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Editor 0-Clip — Working Set</text>
-  <rect x="230" y="450" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="450" width="409" height="9" rx="4.5" fill="#52525B"/>
-  <text x="648" y="458" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">70.38 MB</text>
-  <rect x="230" y="463" width="410" height="9" rx="4.5" fill="#9F1239"/>
-  <text x="648" y="471" fill="#FDA4AF" font-family="'Cascadia Code', Consolas, monospace" font-size="11">70.55 MB</text>
-  <rect x="230" y="476" width="410" height="9" rx="4.5" fill="#18181B"/>
-  <rect x="230" y="476" width="303" height="9" rx="4.5" fill="url(#bar-crimson)"/>
-  <text x="541" y="484" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">52.13 MB (-26.1% vs v1.1)</text>
-  <rect x="786" y="456" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
-  <text x="837" y="472" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-25.9%</text>
+  <!-- Row 5: Editor 0-Clip — Working Set (70.38 / 52.13 MB) -->
+  <text x="32" y="428" fill="#E4E4E7" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">Editor 0-Clip — Working Set</text>
+  <rect x="230" y="412" width="410" height="10" rx="5" fill="#52525B"/>
+  <text x="648" y="421" fill="#A1A1AA" font-family="'Cascadia Code', Consolas, monospace" font-size="11">70.38 MB</text>
+  <rect x="230" y="427" width="410" height="10" rx="5" fill="#18181B"/>
+  <rect x="230" y="427" width="304" height="10" rx="5" fill="url(#bar-crimson)"/>
+  <text x="542" y="436" fill="#FF4D6D" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="700">52.13 MB</text>
+  <rect x="786" y="412" width="102" height="24" rx="12" fill="#2A0912" stroke="#E11D48" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="837" y="428" text-anchor="middle" fill="#FECDD3" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="700">-25.9%</text>
 
-  <line x1="32" y1="498" x2="888" y2="498" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1"/>
-  <text x="32" y="516" fill="#71717A" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="10.5">Lower is better · Same Windows 11 machine · Blippy v1.2 runs 100% Blood + native D3D11 shared ID3D11Device (0% Rust)</text>
+  <line x1="32" y1="444" x2="888" y2="444" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1"/>
+  <text x="32" y="458" fill="#71717A" font-family="'Segoe UI', Inter, system-ui, sans-serif" font-size="10">Lower is better · Same Windows 11 machine · Blippy v1.2 runs 100% Blood + native D3D11 shared ID3D11Device (0% Rust)</text>
 </svg>

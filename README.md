@@ -34,35 +34,35 @@
 2. Run it — single standalone **`2.02 MiB`** `.exe` (`2,117,632 B`, SHA-256 `F61B7F9A6394BCF40C1006A030AB3E41045FD43F22F26F1B0FA7EB3F0D50BFC1`), **100% Blood + C11 GPU** (0% Rust), no installer or extra files.
 3. Press **`F9`** (or your custom hotkey) anytime to save your clip.
 
-## Performance (Live 3-Way Benchmark)
+## Performance (Clippy vs Blippy)
 
 <div align="center">
 
-![Clippy 0.5.1 vs Blippy v1.1 (Rust/egui) vs Blippy v1.2 (100% Blood D3D11)](docs/assets/perf-hero.svg)
+![Clippy 0.5.1 vs Blippy v1.2](docs/assets/perf-hero.svg)
 
 <br>
 
-![Verified 3-Way Benchmark Matrix](docs/assets/perf-matrix.svg)
+![Clippy 0.5.1 vs Blippy v1.2 Benchmark Matrix](docs/assets/perf-matrix.svg)
 
 </div>
 
 <sub>Measured on the same Windows 11 machine using **Working Set RAM** (the memory column shown in Task Manager) plus standalone `.exe` size. Recorder rows sum both processes (`tray + --record`) at `1080p · 60 fps · 60 s · 60 Mbps · H.264`. Lower is better.</sub>
 
-### Clippy 0.5.1 vs Blippy v1.1 vs Blippy v1.2
+### Clippy 0.5.1 vs Blippy v1.2
 
-| Scenario | Clippy 0.5.1 | Blippy v1.1 | **Blippy v1.2** | vs Clippy |
-|---|---:|---:|---:|---:|
-| **`.exe` Size** | `3.66 MiB` | `2.79 MiB` | **`2.02 MiB`** | **`-45%`** |
-| **Tray Idle (RAM)** | `58.1 MB` | `0.6 MB` | **`1.6 MB`** | **`-97%`** |
-| **Settings UI (RAM)** | `70.2 MB` | `71.1 MB` | **`52.8 MB`** | **`-25%`** |
-| **Editor UI, 0 clips (RAM)** | `70.4 MB` | `70.6 MB` | **`52.1 MB`** | **`-26%`** |
-| **Recorder: 2ch (RAM)** | `74.4 MB` | `47.7 MB` | **`48.2 MB`** | **`-35%`** |
-| **Recorder: 3ch +Mic (RAM)** | `76.8 MB` | `51.3 MB` | **`51.7 MB`** | **`-33%`** |
+| Scenario | Clippy 0.5.1 | **Blippy v1.2** | vs Clippy |
+|---|---:|---:|---:|
+| **`.exe` Size** | `3.66 MiB` | **`2.02 MiB`** | **`-45%`** |
+| **Tray Idle (RAM)** | `58.1 MB` | **`1.6 MB`** | **`-97%`** |
+| **Settings UI (RAM)** | `70.2 MB` | **`52.8 MB`** | **`-25%`** |
+| **Editor UI, 0 clips (RAM)** | `70.4 MB` | **`52.1 MB`** | **`-26%`** |
+| **Recorder: 2ch (RAM)** | `74.4 MB` | **`48.2 MB`** | **`-35%`** |
+| **Recorder: 3ch +Mic (RAM)** | `76.8 MB` | **`51.7 MB`** | **`-33%`** |
 
 <sub>**Fluid Motion UI (`v1.2`):** `238.1 FPS` Settings (`4.20 ms` p50) · `119 FPS` scrub & trim (`0` backwards snaps) · `33.48 ms` fullscreen toggle gap. Built against `blood` branch `blippy-d3d11` commit `4d55bedc1c1ea7350016d24d6d8c0ac650610ad6` (`2,117,632 B`, SHA-256 `F61B7F9A6394BCF40C1006A030AB3E41045FD43F22F26F1B0FA7EB3F0D50BFC1`).</sub>
 
 **v1.2 Highlights:**
-- **100% Blood + native D3D11 UI backend (0% Rust)** — shared `ID3D11Device` across UI and video preview/decode cuts `.exe` size to **`2.02 MiB`** (`-45%` vs Clippy, `-28%` vs v1.1) and reduces Settings/Editor RAM to **`52.8 / 52.1 MB`** (`-25% / -26%` vs Clippy, `-26%` vs v1.1).
+- **100% Blood + native D3D11 UI backend (0% Rust)** — shared `ID3D11Device` across UI and video preview/decode cuts `.exe` size to **`2.02 MiB`** (`-45%` vs Clippy) and reduces Settings/Editor RAM to **`52.8 / 52.1 MB`** (`-25% / -26%` vs Clippy).
 - **Lock-free seek & live trimming** — `0` backwards snaps, `0` DWM drops, **`119 FPS`** scrub/trim, and **`33.48 ms`** max gap when toggling fullscreen during playback.
 - **UI polish** — hover-open context submenus, larger context menu / Inspector, and no overlay FPS badge.
 
