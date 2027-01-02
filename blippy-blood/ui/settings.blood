@@ -1,8 +1,10 @@
 namespace blippy_ui_native
 
-// 1:1 Blippy Settings UI (`--settings`) built natively in Blood `pkg/ui` (D3D12 + DirectWrite).
-// Uses `ui.app.Runner` for direct HWND access to implement the frameless Custom Title Bar,
-// native drag, Aero Snap, minimize/maximize/close, live hotkey capture, and periodic refresh.
+// Blippy Settings UI (`--settings`) built in pure Blood `pkg/ui` (D3D12 + DirectWrite).
+// - Runs as a disposable `--settings` child process with zero D3D11 Video/decode init.
+// - Persists config via async non-blocking save (`SettingsHost.save_config_atomic` -> `save_config_async`).
+// - Paces the UI loop to live monitor refresh via `SettingsHost.display_refresh_hz()`.
+// - Uses `ui.app.Runner` for frameless title bar, native drag, Aero Snap, and live hotkey capture.
 
 priv const WIN_MAIN: u32 = 0u32
 priv const SIDEBAR_W: f32 = 296.0

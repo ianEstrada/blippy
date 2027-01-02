@@ -142,16 +142,6 @@ pub fn paint_ico_trash(mut c: ui.canvas.Ctx) {
     c.line(ui.canvas.Pt { x: cx - 3.6, y: cy + 5.8 }, ui.canvas.Pt { x: cx + 3.6, y: cy + 5.8 }, st)
 }
 
-pub fn paint_ico_crossfade(mut c: ui.canvas.Ctx) {
-    let cx = c.bounds.x + c.bounds.w * 0.5
-    let cy = c.bounds.y + c.bounds.h * 0.5
-    let st = ui.canvas.StrokeStyle { width: 1.4, ink: c_text() }
-    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy - 4.0 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 4.0 }, st)
-    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy + 4.0 }, ui.canvas.Pt { x: cx + 6.0, y: cy - 4.0 }, st)
-    c.line(ui.canvas.Pt { x: cx - 6.0, y: cy - 4.0 }, ui.canvas.Pt { x: cx - 6.0, y: cy + 4.0 }, st)
-    c.line(ui.canvas.Pt { x: cx + 6.0, y: cy - 4.0 }, ui.canvas.Pt { x: cx + 6.0, y: cy + 4.0 }, st)
-}
-
 pub fn paint_ico_freeze(mut c: ui.canvas.Ctx) {
     let cx = c.bounds.x + c.bounds.w * 0.5
     let cy = c.bounds.y + c.bounds.h * 0.5

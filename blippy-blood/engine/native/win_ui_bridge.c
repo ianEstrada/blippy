@@ -1,3 +1,9 @@
+/* Win32 bridge for Blippy Settings and Editor windows.
+ * Responsibilities: atomic/async config.json I/O, folder picker, autostart registry,
+ * update check, and frameless/fullscreen window helpers.
+ * Invariants: sets BLOOD_UI_CLEARTYPE=0 before ui_gpu_create; never blocks the UI
+ * thread on config writes. */
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -23,7 +29,6 @@
 #define BB_HOST_CLASS L"BlippyHostWindow"
 #define BB_RUN_SUBKEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define BB_RUN_VALUE  L"Blippy"
-#define BB_LOG_MAX    (512u * 1024u)
 
 static int utf8_to_wide_alloc(const uint8_t *src, size_t len, wchar_t **out_w) {
     *out_w = NULL;

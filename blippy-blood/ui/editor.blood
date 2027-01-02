@@ -1,13 +1,11 @@
 namespace blippy_ui_native
 
-// 1:1 pure-Blood Blippy Editor with TRUE native zero-copy D3D11 GPU 120/240 FPS playback!
-// - GPU player renders into a child HWND behind Blood's transparent alpha==0 preview rect
-//   (0.4% CPU, 0% CPU copy, aspect-locked letterbox/pillarbox, BT.709 16-235->0-255, WASAPI audio).
-// - Fallback to CPU RGB32 `ED_PREV_SLOT` if D3D11 GPU init fails.
-// - Alt+Tab safe fullscreen state (`g_bb_fs_active`).
-// - Cursor-relative right-click context menu (`cursor_client_pt` + edge clamping).
-// - Clean Library (double-click or drag-and-drop onto timeline, NO duplicate buttons).
-// - Aspect-locked 16:9 zoom-subdivided filmstrips + independent extra Audio tracks (`+ Pista`).
+// Blippy Editor UI (`--editor`) built in pure Blood `pkg/ui` with zero-copy D3D11 GPU playback.
+// - Preview renders in a DComp child HWND behind an `alpha == 0` preview hole (CPU RGB32 fallback).
+// - Lock-free `ScrubTo` guard (`scrub_seek_pending` + `scrub_lock_until_ms`) prevents `PlayTick`/`MediaTick` races.
+// - Trim drags freeze the timeline window via `trim_win_dur_ms` and commit live via `tl_trim_clip_no_undo`.
+// - Maximized fullscreen syncs `real_fs` from `win_is_fullscreen` in `Tick`, `ToggleFullscreen`, and resize.
+// - Aspect-locked zoom filmstrips, extra audio tracks, and cursor-relative clamped context menus.
 
 priv const ED_WIN_MAIN: u32 = 0u32
 priv const ED_PREV_SLOT: u32 = 1u32
@@ -118,7 +116,6 @@ pub enum EditorMsg {
     TrashLibItem(u64)
     TrashSelectedLib
     OpenClipsDir
-    RefreshLibrary
     OpenLibCtx(u64)
     OpenClipCtx(u64)
     CloseCtxMenu
@@ -128,16 +125,11 @@ pub enum EditorMsg {
     ToggleVideoTrackVis(u32)
     AddAudioTrack
     RemoveAudioTrack(u32)
-    JumpToMarker(u64)
     DragMarker(u64, ui.DragEvent)
     AddMarkerAt(u64)
     RemoveMarker(u64)
     DragFadeIn(u64, ui.DragEvent)
     DragFadeOut(u64, ui.DragEvent)
-    SetFadeCurve(u64, u64)
-    SetFadeInSlider(u64, f32)
-    SetFadeOutSlider(u64, f32)
-    SelectAudioPiece(u64)
     DragAudioPiece(u64, ui.DragEvent)
     TrimAudioIn(u64, ui.DragEvent)
     TrimAudioOut(u64, ui.DragEvent)
@@ -159,12 +151,9 @@ pub enum EditorMsg {
     UnlinkAudioPiece(u64)
     CycleRatio
     ToggleFullscreen
-    SelectClip(u64)
     DragClipReorder(u64, ui.DragEvent)
     MoveClipLeft(u64)
     MoveClipRight(u64)
-    TrimInAtPlayhead(u64)
-    TrimOutAtPlayhead(u64)
     TrimDragIn(u64, ui.DragEvent)
     TrimDragOut(u64, ui.DragEvent)
     SplitClipCtx(u64)
@@ -174,7 +163,6 @@ pub enum EditorMsg {
     RotateClipCtx(u64)
     FlipClipCtx(u64)
     MuteClipCtx(u64)
-    ResetFrameCtx(u64)
     TogglePlay
     PlayTick
     StepMs(i64)
@@ -191,14 +179,10 @@ pub enum EditorMsg {
     ToggleMarker
     ToggleLink
     ToggleSnap
-    SetZoom(f32)
     SetZoomSlider01(f32)
-    ZoomStep(f32)
     ZoomMul(f32)
     ZoomFit
     PanTimeline(i64)
-    ToggleTrackV
-    ToggleTrackA
     RotateClip
     FlipClip
     ToggleCropMode
@@ -263,7 +247,6 @@ pub struct EditorUiState {
     pub drag_y: f32
     pub drag_start_y: f32
     pub drag_target_track: i32
-    pub drag_insert_idx: u64
     pub drag_drop_frac: f32
     pub drag_drop_ms: u64
     pub drag_over_tl: bool
@@ -311,8 +294,6 @@ pub struct EditorUiState {
     pub prev_w: u32
     pub prev_h: u32
     pub gpu_active: bool
-    pub gpu_fps_x10: u32
-    pub gpu_dropped: u32
     pub bg_media_queued: bool
     pub first_gate_ms: u64
     pub probes_pending: u32
@@ -814,15 +795,6 @@ priv fn is_audio_sel(s: EditorUiState, id: u64) -> bool {
     false
 }
 
-priv fn push_unique_u64(mut xs: Vec<u64>, val: u64) {
-    let i: u64 = 0u64
-    while i < xs.len() {
-        if xs[i] == val { return }
-        i += 1u64
-    }
-    xs.push(val)
-}
-
 priv fn toggle_u64_in(mut xs: Vec<u64>, val: u64) {
     let out: Vec<u64> = Vec.new()
     let found = false
@@ -1024,29 +996,6 @@ priv fn tl_edge_frac(s: EditorUiState, t_ms: u64) -> f32 {
     ui.clamp01((t_ms - win_s).to_f32() / win_d.to_f32())
 }
 
-// Magnetic edge insertion: snaps strictly to the start or end boundary of existing clips
-// (NEVER splits or enters randomly in the middle of a clip!).
-priv fn compute_magnetic_insert(s: EditorUiState, ex: f32) -> (u64, f32, u64) {
-    let (win_s, win_d) = tl_visible_window(s)
-    let lw = lane_width_px(s)
-    let r = ui.clamp01((ex - 96.0) / lw)
-    let drop_ms = win_s + (win_d.to_f32() * r).to_u64()
-    if s.tl.clips.len() == 0u64 {
-        return (0u64, 0.0, 0u64)
-    }
-    let i: u64 = 0u64
-    while i < s.tl.clips.len() {
-        let cs = blippy_editor_core.clip_start_ms(s.tl.clips, i)
-        let cd = blippy_editor_core.clip_trim_dur_ms(s.tl.clips[i])
-        if drop_ms < cs + cd / 2u64 {
-            return (i, tl_edge_frac(s, cs), cs)
-        }
-        i += 1u64
-    }
-    let tot = blippy_editor_core.timeline_total_ms(s.tl.clips)
-    (s.tl.clips.len(), tl_edge_frac(s, tot), tot)
-}
-
 priv fn compute_audio_lane_heights(s: EditorUiState) -> (f32, f32) {
     let n_aud = if s.audio_track_count < 1u32 { 1u32 } else { s.audio_track_count }
     let n_vid = if s.video_track_count < 1u32 { 1u32 } else { s.video_track_count }
@@ -1103,10 +1052,6 @@ priv fn update_drag_target(mut s: EditorUiState, ex: f32, ey: f32, allow_audio_d
         s.drag_drop_ms = final_ms
         s.snap_guide_ms = guide
         s.drag_drop_frac = tl_edge_frac(s, final_ms)
-        if aud_idx < 0i32 {
-            let (ins_idx, _sf, _sm) = compute_magnetic_insert(s, ex)
-            s.drag_insert_idx = ins_idx
-        }
     } else {
         s.drag_over_tl = false
         s.drag_target_track = -1i32
@@ -3560,7 +3505,7 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             }
             // Keep playhead & FPS readout synced directly from D3D11 GPU master QPC clock!
             if s.gpu_active {
-                let (ok, gpos, gpl, gfx10, gdrp) = EditorHost.gpu_get_state()
+                let (ok, gpos, gpl, _gfx10, _gdrp) = EditorHost.gpu_get_state()
                 if ok {
                     let now_m = EditorHost.mono_now_ms()
                     if s.playing {
@@ -3570,8 +3515,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                         }
                         s.playing = gpl
                     }
-                    s.gpu_fps_x10 = gfx10
-                    s.gpu_dropped = gdrp
                 }
             }
         }
@@ -3893,7 +3836,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             }
         }
         EditorMsg.OpenClipsDir => { s.ctx_kind = 0u32; sync_gpu_rect(s); EditorHost.open_folder(s.cur_dir) }
-        EditorMsg.RefreshLibrary => { load_library_dir(mut s, s.cur_dir.clone(), false) }
         EditorMsg.OpenLibCtx(idx) => { if idx < s.library.len() { s.lib_sel = idx.to_i32(); open_ctx_at_cursor(mut s, 2u32, idx) } }
         EditorMsg.OpenClipCtx(id) => {
             if multi_sel_total(s) > 1u64 && is_clip_sel(s, id) {
@@ -3954,12 +3896,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
         EditorMsg.AddAudioTrack => {
             s.show_track_menu = false; sync_gpu_rect(s)
             if s.audio_track_count < 4u32 { s.audio_track_count += 1u32 }
-        }
-        EditorMsg.JumpToMarker(idx) => {
-            if idx < s.tl.markers.len() {
-                s.tl.playhead_ms = s.tl.markers[idx]
-                ensure_playhead_visible(mut s); refresh_preview(mut s, true)
-            }
         }
         EditorMsg.DragMarker(idx, ev) => {
             if ev.kind == ui.DragKind.Start {
@@ -4036,29 +3972,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 }
             }
         }
-        EditorMsg.SetFadeCurve(id, curve_i) => {
-            if blippy_editor_core.tl_set_fade_curve(mut s.tl, id, curve_i.to_u32()) { sync_gpu_timeline(mut s) }
-        }
-        EditorMsg.SetFadeInSlider(id, val) => {
-            match blippy_editor_core.find_clip_index(s.tl.clips, id) {
-                .Some(idx) => {
-                    let c = s.tl.clips[idx]
-                    let v_ms = if val < 0.0 { 0u32 } else { val.to_u32() }
-                    if blippy_editor_core.tl_set_fade(mut s.tl, id, v_ms, c.fade_out_ms) { sync_gpu_timeline(mut s) }
-                }
-                .None => {}
-            }
-        }
-        EditorMsg.SetFadeOutSlider(id, val) => {
-            match blippy_editor_core.find_clip_index(s.tl.clips, id) {
-                .Some(idx) => {
-                    let c = s.tl.clips[idx]
-                    let v_ms = if val < 0.0 { 0u32 } else { val.to_u32() }
-                    if blippy_editor_core.tl_set_fade(mut s.tl, id, c.fade_in_ms, v_ms) { sync_gpu_timeline(mut s) }
-                }
-                .None => {}
-            }
-        }
         EditorMsg.RemoveAudioTrack(tidx) => {
             if tidx > 0u32 && tidx + 1u32 == s.audio_track_count {
                 let any = false
@@ -4069,11 +3982,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 }
                 if !any { s.audio_track_count -= 1u32 }
             }
-        }
-        EditorMsg.SelectAudioPiece(id) => {
-            s.ctx_kind = 0u32; sync_gpu_rect(s)
-            s.tl.selected_audio_id = id
-            s.tl.selected_id = 0u64
         }
         EditorMsg.DragAudioPiece(id, ev) => {
             if ev.kind == ui.DragKind.Start {
@@ -4275,7 +4183,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             }
             if !s.gpu_active || s.crop_mode { refresh_preview(mut s, true) }
         }
-        EditorMsg.SelectClip(id) => { s.ctx_kind = 0u32; sync_gpu_rect(s); s.tl.selected_id = id; s.tl.selected_audio_id = 0u64; jump_playhead_to_clip(mut s, id) }
         EditorMsg.MoveClipLeft(id) => {
             s.ctx_kind = 0u32; sync_gpu_rect(s)
             match blippy_editor_core.find_clip_index(s.tl.clips, id) {
@@ -4287,34 +4194,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             s.ctx_kind = 0u32; sync_gpu_rect(s)
             match blippy_editor_core.find_clip_index(s.tl.clips, id) {
                 .Some(idx) => if idx + 1u64 < s.tl.clips.len() && blippy_editor_core.tl_move_clip(mut s.tl, id, idx + 1u64) { sync_gpu_timeline(mut s); jump_playhead_to_clip(mut s, id) }
-                .None => {}
-            }
-        }
-        EditorMsg.TrimInAtPlayhead(id) => {
-            s.ctx_kind = 0u32; sync_gpu_rect(s)
-            match blippy_editor_core.find_clip_index(s.tl.clips, id) {
-                .Some(idx) => {
-                    let c = s.tl.clips[idx]; let cs = blippy_editor_core.clip_start_ms(s.tl.clips, idx)
-                    if s.tl.playhead_ms > cs {
-                        let sp = if c.speed_pct < 25u32 { 25u64 } else { c.speed_pct.to_u64() }
-                        let new_in = c.in_ms + ((s.tl.playhead_ms - cs) * sp) / 100u64
-                        if blippy_editor_core.tl_trim_clip(mut s.tl, id, new_in, c.out_ms) { fit_zoom_all(mut s); sync_gpu_timeline(mut s); jump_playhead_to_clip(mut s, id) }
-                    }
-                }
-                .None => {}
-            }
-        }
-        EditorMsg.TrimOutAtPlayhead(id) => {
-            s.ctx_kind = 0u32; sync_gpu_rect(s)
-            match blippy_editor_core.find_clip_index(s.tl.clips, id) {
-                .Some(idx) => {
-                    let c = s.tl.clips[idx]; let cs = blippy_editor_core.clip_start_ms(s.tl.clips, idx)
-                    if s.tl.playhead_ms > cs {
-                        let sp = if c.speed_pct < 25u32 { 25u64 } else { c.speed_pct.to_u64() }
-                        let new_out = c.in_ms + ((s.tl.playhead_ms - cs) * sp) / 100u64
-                        if blippy_editor_core.tl_trim_clip(mut s.tl, id, c.in_ms, new_out) { fit_zoom_all(mut s); sync_gpu_timeline(mut s); refresh_preview(mut s, true) }
-                    }
-                }
                 .None => {}
             }
         }
@@ -4458,7 +4337,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 sync_gpu_audio(s)
             }
         }
-        EditorMsg.ResetFrameCtx(id) => { s.ctx_kind = 0u32; sync_gpu_rect(s); s.tl.selected_id = id; if blippy_editor_core.tl_reset_frame(mut s.tl, id) { s.crop_mode = false; sync_gpu_timeline(mut s); refresh_preview(mut s, true) } }
         EditorMsg.TogglePlay => {
             let tot = tl_total_end(s)
             if tot > 0u64 {
@@ -4477,15 +4355,13 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 return
             }
             if s.gpu_active {
-                let (ok, gpos, gpl, gfx10, gdrp) = EditorHost.gpu_get_state()
+                let (ok, gpos, gpl, _gfx10, _gdrp) = EditorHost.gpu_get_state()
                 if ok {
                     if !s.scrub_seek_pending && EditorHost.mono_now_ms() >= s.scrub_lock_until_ms {
                         s.tl.playhead_ms = gpos
                         ensure_playhead_visible(mut s)
                     }
                     s.playing = gpl
-                    s.gpu_fps_x10 = gfx10
-                    s.gpu_dropped = gdrp
                 }
             } else if s.playing && tot > 0u64 {
                 let now = EditorHost.mono_now_ms()
@@ -4692,13 +4568,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             }
         }
         EditorMsg.ToggleSnap => { s.snap_enabled = !s.snap_enabled }
-        EditorMsg.SetZoom(val) => {
-            blippy_editor_core.tl_set_zoom(mut s.tl, val); ensure_playhead_visible(mut s)
-            match blippy_editor_core.playhead_to_source(s.tl.clips, s.tl.playhead_ms) {
-                .Some((ci, _)) => reload_filmstrip_zoom(mut s, s.tl.clips[ci].path.clone(), s.tl.clips[ci].source_dur_ms, false)
-                .None => {}
-            }
-        }
         EditorMsg.StepFrame(dir) => {
             let fms = frame_at_cursor_ms(s)
             let tot = tl_total_end(s)
@@ -4730,14 +4599,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 .None => {}
             }
         }
-        EditorMsg.ZoomStep(delta) => {
-            let mul = if delta > 0.0 { 1.5 } else { 0.6666667 }
-            apply_zoom_at(mut s, s.zoom_factor * mul, 0.0, false)
-            match blippy_editor_core.playhead_to_source(s.tl.clips, s.tl.playhead_ms) {
-                .Some((ci, _)) => reload_filmstrip_zoom(mut s, s.tl.clips[ci].path.clone(), s.tl.clips[ci].source_dur_ms, false)
-                .None => {}
-            }
-        }
         EditorMsg.ZoomFit => {
             fit_zoom_all(mut s)
             match blippy_editor_core.playhead_to_source(s.tl.clips, s.tl.playhead_ms) {
@@ -4756,12 +4617,6 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 .None => {}
             }
         }
-        EditorMsg.ToggleTrackV => {
-            s.tl.track_v_visible = !s.tl.track_v_visible
-            if s.video_tracks_visible.len() > 0u64 { s.video_tracks_visible[0u64] = s.tl.track_v_visible }
-            sync_gpu_timeline(mut s); refresh_preview(mut s, true)
-        }
-        EditorMsg.ToggleTrackA => { s.tl.track_a_visible = !s.tl.track_a_visible; sync_gpu_timeline(mut s) }
         EditorMsg.RotateClip => { if s.tl.selected_id != 0u64 && blippy_editor_core.tl_rotate_clip(mut s.tl, s.tl.selected_id) { sync_gpu_timeline(mut s); refresh_preview(mut s, true) } }
         EditorMsg.FlipClip => { if s.tl.selected_id != 0u64 && blippy_editor_core.tl_flip_clip(mut s.tl, s.tl.selected_id) { sync_gpu_timeline(mut s); refresh_preview(mut s, true) } }
         EditorMsg.ToggleCropMode => { s.crop_mode = !s.crop_mode; sync_gpu_rect(s); refresh_preview(mut s, true) }
@@ -4960,7 +4815,6 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
         drag_y: 0.0
         drag_start_y: 0.0
         drag_target_track: -1i32
-        drag_insert_idx: 0u64
         drag_drop_frac: 0.0
         drag_drop_ms: 0u64
         drag_over_tl: false
@@ -5008,8 +4862,6 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
         prev_w: 0u32
         prev_h: 0u32
         gpu_active: false
-        gpu_fps_x10: 0u32
-        gpu_dropped: 0u32
         bg_media_queued: false
         first_gate_ms: 0u64
         probes_pending: 0u32

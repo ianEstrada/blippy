@@ -122,40 +122,6 @@ static int64_t gpu_qpc_now_hns(void) {
     return q * 10000000LL + (r * 10000000LL) / g_qpc_freq;
 }
 
-#ifdef BLIPPY_DEV_PROFILE
-/* Optional BLIPPY_PROFILE_BOOT=1 instrumentation (zero cost when unset). */
-static volatile LONG g_prof_checked = 0;
-static volatile LONG g_prof_on = 0;
-static int64_t g_prof_t0 = 0;
-
-static int prof_enabled(void) {
-    if (InterlockedCompareExchange(&g_prof_checked, 0, 0) == 0) {
-        wchar_t buf[16] = { 0 };
-        DWORD n = GetEnvironmentVariableW(L"BLIPPY_PROFILE_BOOT", buf, 16);
-        if (n > 0 && buf[0] == L'1') {
-            g_prof_t0 = gpu_qpc_now_hns();
-            InterlockedExchange(&g_prof_on, 1);
-        }
-        InterlockedExchange(&g_prof_checked, 1);
-    }
-    return InterlockedCompareExchange(&g_prof_on, 0, 0) != 0;
-}
-
-static void prof_mark(const char *label) {
-    if (!prof_enabled()) return;
-    double ms = (double)(gpu_qpc_now_hns() - g_prof_t0) / 10000.0;
-    wchar_t tmp[MAX_PATH] = { 0 };
-    if (GetTempPathW(MAX_PATH, tmp) > 0) {
-        wchar_t p[MAX_PATH];
-        _snwprintf(p, MAX_PATH, L"%lsblippy_boot_profile.txt", tmp);
-        FILE *f = _wfopen(p, L"a");
-        if (f) { fprintf(f, "%s=%.2fms\n", label, ms); fclose(f); }
-    }
-}
-#else
-#define prof_mark(label) ((void)0)
-#endif
-
 static int gpu_utf8_to_wide(const uint8_t *src, size_t len, wchar_t *dst, size_t cap) {
     if (!src || len == 0 || !dst || cap < 2) return -1;
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)src, (int)len, dst, (int)(cap - 1));
@@ -385,7 +351,6 @@ static HANDLE g_wake_ev = NULL;
 static HANDLE g_gp_aud_thread = NULL;
 static HANDLE g_gp_aud_ev = NULL;
 
-static HWND g_gp_parent = NULL;
 static HWND g_gp_hwnd = NULL;
 static int g_gp_visible = 0;
 static int g_gp_x = 0, g_gp_y = 0, g_gp_w = 0, g_gp_h = 0;
@@ -408,7 +373,6 @@ static uint32_t g_gp_extra_count = 0;
 static volatile LONG g_gp_extra_gen = 0;
 static uint64_t g_gp_total_ms = 0;
 static uint64_t g_gp_extra_end_ms = 0;
-static volatile LONG g_gp_tl_gen = 0;
 static LONG g_gp_applied_seek_gen = 0; /* guarded by g_gp_cs */
 static int g_gp_aud_track_muted = 0;
 
@@ -416,7 +380,6 @@ static int g_gp_playing = 0;
 static int64_t g_gp_pos_hns = 0;
 static int64_t g_gp_epoch_qpc_hns = 0;
 static int64_t g_gp_epoch_pos_hns = 0;
-static volatile LONG g_gp_cur_clip_idx = 0;
 
 static LRESULT CALLBACK gpu_child_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_ERASEBKGND) return 1;
@@ -1134,7 +1097,7 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
         LONGLONG last_ts = -1;
         int64_t fps_win_start = gpu_qpc_now_hns();
         int fps_count = 0, prev_playing = 0, device_lost = 0;
-        int first_decode_logged = 0, first_present_logged = 0;
+        int first_present_logged = 0;
         LONG last_video_seek_gen = -1;
 
         if (gpu_create_d3d11_and_dm(&dev, &ctx, &dm, &dm_tok) != 0) {
@@ -1149,7 +1112,6 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
             InterlockedExchange(&g_gp_failed, 1);
             goto dev_cleanup;
         }
-        prof_mark("t_d3d_ready");
 
         EnterCriticalSection(&g_gp_cs);
         sc_w = g_gp_w > 16 ? (UINT)g_gp_w : 640u;
@@ -1170,7 +1132,6 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
         /* Clear backbuffer to solid black BEFORE revealing child HWND (never uninitialized!). */
         gpu_clear_swapchain(dev, ctx, mt, sc);
         InterlockedExchange(&g_gp_active, 1);
-        prof_mark("t_rect_valid");
 
         while (InterlockedCompareExchange(&g_gp_stop, 0, 0) == 0 && !device_lost) {
             if (InterlockedExchange(&g_gp_resize_dirty, 0) != 0) {
@@ -1218,7 +1179,6 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                 }
                 continue;
             }
-            InterlockedExchange(&g_gp_cur_clip_idx, (LONG)ci);
 
             if (!sr || _wcsicmp(cur_path, clip.path) != 0) {
                 if (sr) { IMFSourceReader_Release(sr); sr = NULL; }
@@ -1230,7 +1190,6 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                     WaitForSingleObject(g_wake_ev, 200);
                     continue;
                 }
-                prof_mark("t_reader_open");
                 coded_w = disp_w; coded_h = disp_h;
                 _snwprintf(cur_path, MAX_PATH, L"%ls", clip.path);
                 do_seek = 1; force_redraw = 1; last_ts = -1;
@@ -1314,7 +1273,6 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                 else WaitForSingleObject(g_wake_ev, INFINITE);
                 continue;
             }
-            if (!first_decode_logged) { first_decode_logged = 1; prof_mark("t_first_decode"); }
 
             if (playing && !do_seek && ts > target_hns + 15000LL) {
                 int64_t wait_hns = ts - target_hns;
@@ -1362,7 +1320,6 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                             if (!first_present_logged) {
                                 first_present_logged = 1;
                                 InterlockedExchange(&g_gp_first_presented, 1);
-                                prof_mark("t_first_present");
                             }
                             last_ts = ts;
                             fps_count++;
@@ -1419,7 +1376,6 @@ int32_t bb_ed_gpu_init(uint64_t host_or_hwnd, int32_t x, int32_t y, int32_t w, i
     float sc = bb_win_dpi_scale(host_or_hwnd);
     int px = (int)(x * sc), py = (int)(y * sc), pw = (int)(w * sc), ph = (int)(h * sc);
     if (pw < 16) pw = 16; if (ph < 16) ph = 16;
-    g_gp_parent = parent;
     g_gp_x = px; g_gp_y = py; g_gp_w = pw; g_gp_h = ph;
     g_gp_visible = 1;
     InterlockedExchange(&g_gp_first_presented, 0);
@@ -1530,7 +1486,6 @@ void bb_ed_gpu_set_timeline(const uint8_t *spec_utf8, size_t spec_len, int32_t t
         }
         g_gp_total_ms = acc_ms;
     }
-    InterlockedIncrement(&g_gp_tl_gen);
     InterlockedExchange(&g_gp_force_redraw, 1);
     InterlockedExchange(&g_playing_atom, (LONG)g_gp_playing);
     if (InterlockedCompareExchange(&g_gp_seek_dirty, 0, 0) == 0 &&

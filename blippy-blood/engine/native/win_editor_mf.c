@@ -1,7 +1,7 @@
 /* Native Media Foundation backend for the Blippy Blood Editor (`--editor`).
    Architecture: ALL Media Foundation work (probe, preview decode, cover thumbs, filmstrip
    thumbs with cached reader, and PCM waveform decode) runs on ONE dedicated background MTA
-   worker thread (`ed_media_worker_thread`). The Win32/D3D12 UI thread NEVER blocks on MF
+   worker thread (`ed_media_worker_thread`). The Win32/D3D11 UI thread NEVER blocks on MF
    or COM apartment conflicts; it submits lightweight coalesced requests and calls
    `bb_ed_poll_ready(host, ...)` to upload finished BGRA frames safely on the UI thread.
    NOTE: `mfplat.dll` and `mfreadwrite.dll` are delay-loaded so the `--background` tray pays 0 B. */
@@ -880,7 +880,7 @@ void bb_ed_clear_queues(void) {
     LeaveCriticalSection(&g_mq_cs);
 }
 
-/* Called ONLY on the UI thread (sub-millisecond non-blocking!): uploads finished D3D12 textures.
+/* Called ONLY on the UI thread (sub-millisecond non-blocking!): uploads finished D3D11 textures.
    Returns bitmask: bit0 = preview updated, bit1 = thumbs updated, bit2 = waveform updated. */
 int32_t bb_ed_poll_ready(
     uint64_t host,
@@ -896,7 +896,7 @@ int32_t bb_ed_poll_ready(
 
     int32_t mask = 0;
 
-    /* 1. Upload preview frame (zero-copy handoff directly into D3D12, frees after upload!). */
+    /* 1. Upload preview frame (zero-copy handoff directly into D3D11, frees after upload!). */
     EnterCriticalSection(&g_mq_cs);
     int has_p = g_prev_ready;
     uint32_t ps = g_prev_rslot, pw = g_prev_rw, ph = g_prev_rh;

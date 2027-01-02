@@ -1,3 +1,9 @@
+/* Resident Win32 system-tray host for Blippy (`--background`).
+ * Responsibilities: tray icon, 7-item context menu, 4 global hotkeys,
+ * TaskbarCreated recovery, and Local\Blippy.* IPC.
+ * Invariants: never initializes UI/GPU so the tray stays ~3.9 MB Priv / 4 threads;
+ * spawns --record, --settings, and --editor as isolated child processes. */
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

@@ -823,26 +823,6 @@ pub fn tl_reset_frame(mut tl: TimelineState, id: u64) -> bool {
     true
 }
 
-pub fn tl_toggle_crossfade(mut tl: TimelineState, id: u64) -> bool {
-    let idx = match find_clip_index(tl.clips, id) {
-        .Some(i) => i
-        .None => return false
-    }
-    push_undo(mut tl)
-    tl.clips[idx].crossfade_ms = if tl.clips[idx].crossfade_ms > 0u32 { 0u32 } else { 400u32 }
-    true
-}
-
-pub fn tl_toggle_link(mut tl: TimelineState, id: u64) -> bool {
-    let idx = match find_clip_index(tl.clips, id) {
-        .Some(i) => i
-        .None => return false
-    }
-    push_undo(mut tl)
-    tl.clips[idx].linked = !tl.clips[idx].linked
-    true
-}
-
 priv fn sort_markers(mut ms: Vec<u64>) {
     let i: u64 = 1u64
     while i < ms.len() {
@@ -1036,16 +1016,6 @@ pub fn tl_set_fade(mut tl: TimelineState, id: u64, fade_in_ms: u32, fade_out_ms:
     let fo = if fi + fade_out_ms > dur { dur - fi } else { fade_out_ms }
     tl.clips[idx].fade_in_ms = fi
     tl.clips[idx].fade_out_ms = fo
-    true
-}
-
-pub fn tl_set_fade_curve(mut tl: TimelineState, id: u64, curve: u32) -> bool {
-    let idx = match find_clip_index(tl.clips, id) {
-        .Some(i) => i
-        .None => return false
-    }
-    push_undo(mut tl)
-    tl.clips[idx].fade_curve = curve % 4u32
     true
 }
 
