@@ -22,7 +22,7 @@ One executable dispatches into isolated OS processes by CLI flag (`engine/main.b
 
 | Mode | Purpose | Lifecycle & Resource Rationale |
 | --- | --- | --- |
-| `--background` | Persistent system tray + hotkey listener (`~3.9 MB` private, `4` threads). | Never initializes D3D11, DirectWrite, or Media Foundation; zero idle GPU RAM. |
+| `--background` | Persistent system tray + hotkey listener (`~3.65 MB` private, `29` DLLs, `BELOW_NORMAL` + EcoQoS). | Never initializes D3D11, DirectWrite, or Media Foundation (`/DELAYLOAD`); zero idle GPU RAM. |
 | `--record` | Active capture/replay child (DXGI + WASAPI + NVENC). | Isolates encoder and ring-buffer allocations from tray; exits cleanly when capture stops. |
 | `--settings` | Disposable Settings UI child (`blood/pkg/ui`). | Spawns on demand; OS reclaims 100% of UI/GPU memory on window close. |
 | `--editor` | Disposable Editor UI + live GPU video preview/export child. | Heavy VRAM/MF resources vanish instantly on close; crashes cannot take down tray or active capture. |
@@ -30,7 +30,7 @@ One executable dispatches into isolated OS processes by CLI flag (`engine/main.b
 Diagnostic modes (`--editor-probe`, `--editor-mix-probe`, `--record-bench`, `--save-bench`) share the same entrypoint. Double-clicking with no `--background` flag spawns `--settings`.
 
 ```text
-Blippy.exe --background  (~3.9 MB private, 4 th, no GPU/D3D11)
+Blippy.exe --background  (~3.65 MB private, 29 DLLs, BELOW_NORMAL + EcoQoS)
   ├── spawn --record     (DXGI + WASAPI + NVENC replay ring)
   ├── spawn --settings   (blood/pkg/ui; full OS reclaim on close)
   └── spawn --editor     (blood/pkg/ui + shared D3D11 device)
@@ -108,8 +108,8 @@ PowerShell equivalent sets `$env:BLOOD_PKG_ALLOW_LOCAL = "1"` before running the
 
 ### Current Verified v1.2 Release
 
-- Binary: `Blippy.exe` — **`2,116,096 B` (`2.02 MiB`)** (stripped release, `--opt z --lto full`).
-- SHA-256: `E7957963E9607FFFC8A9D372BFAD41AD8B25705AB70A0BD19CF5828E4A8A7624`.
+- Binary: `Blippy.exe` — **`2,117,632 B` (`2.02 MiB`)** (stripped release, `--opt z --lto full`).
+- SHA-256: `F61B7F9A6394BCF40C1006A030AB3E41045FD43F22F26F1B0FA7EB3F0D50BFC1`.
 
 ## 5. Linux Port Status
 

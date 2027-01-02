@@ -1388,7 +1388,7 @@ int32_t bb_ed_gpu_init(uint64_t host_or_hwnd, int32_t x, int32_t y, int32_t w, i
     InterlockedExchange(&g_gp_stop, 0);
     g_gp_thread = CreateThread(NULL, 0, ed_gpu_player_thread, NULL, 0, NULL);
     if (!g_gp_thread) { DestroyWindow(g_gp_hwnd); g_gp_hwnd = NULL; InterlockedExchange(&g_gp_failed, 1); return 0; }
-    SetThreadPriority(g_gp_thread, THREAD_PRIORITY_HIGHEST);
+    SetThreadPriority(g_gp_thread, THREAD_PRIORITY_NORMAL);
     g_gp_aud_thread = CreateThread(NULL, 0, ed_audio_player_thread, NULL, 0, NULL);
     if (g_gp_aud_thread) SetThreadPriority(g_gp_aud_thread, THREAD_PRIORITY_ABOVE_NORMAL);
     for (int i = 0; i < 80; i++) {

@@ -547,7 +547,7 @@ static int32_t spawn_self_with_arg(const wchar_t *arg, HANDLE *out_proc) {
     si.cb = sizeof(si);
     ZeroMemory(&pi, sizeof(pi));
 
-    BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi);
     free(cmd);
     free(exe);
     if (!ok) {
@@ -755,6 +755,40 @@ void win_wait_events(uint32_t timeout_ms) {
 
 void win_trim_working_set(void) {
     SetProcessWorkingSetSizeEx(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1, 0);
+}
+
+static void tray_apply_process_eco(int enable_eco) {
+    SetPriorityClass(GetCurrentProcess(), enable_eco ? BELOW_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
+    typedef BOOL (WINAPI *pfn_SetProcessInformation)(HANDLE, INT, LPVOID, DWORD);
+    typedef BOOL (WINAPI *pfn_SetThreadInformation)(HANDLE, INT, LPVOID, DWORD);
+    struct {
+        ULONG Version;
+        ULONG ControlMask;
+        ULONG StateMask;
+    } pps;
+    pps.Version = 1u;     /* PROCESS_POWER_THROTTLING_CURRENT_VERSION */
+    pps.ControlMask = 1u; /* PROCESS_POWER_THROTTLING_EXECUTION_SPEED */
+    pps.StateMask = enable_eco ? 1u : 0u;
+    HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    if (k32) {
+        pfn_SetProcessInformation fn_proc = (pfn_SetProcessInformation)GetProcAddress(k32, "SetProcessInformation");
+        if (fn_proc) {
+            (void)fn_proc(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &pps, (DWORD)sizeof(pps));
+        }
+        /* Apply/clear thread-level EcoQoS too so plans without ProcessPowerThrottling still throttle the tray thread. */
+        pfn_SetThreadInformation fn_thr = (pfn_SetThreadInformation)GetProcAddress(k32, "SetThreadInformation");
+        if (fn_thr) {
+            (void)fn_thr(GetCurrentThread(), 3 /* ThreadPowerThrottling */, &pps, (DWORD)sizeof(pps));
+        }
+    }
+}
+
+void win_set_process_bg_eco(void) {
+    tray_apply_process_eco(1);
+}
+
+void win_set_process_normal(void) {
+    tray_apply_process_eco(0);
 }
 
 // Queries foreground window & monitor rect + process basename (UTF-8).

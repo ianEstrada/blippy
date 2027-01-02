@@ -24,6 +24,8 @@ extern service WinHost {
     fn user_lang_id() -> i32 = "bb_user_lang_id"
     fn wait_events(timeout_ms: u32) = "win_wait_events"
     fn trim_working_set() = "win_trim_working_set"
+    fn set_process_bg_eco() = "win_set_process_bg_eco"
+    fn set_process_normal() = "win_set_process_normal"
     fn query_foreground(
         mut wx: i64, mut wy: i64, mut ww: i64, mut wh: i64,
         mut mx: i64, mut my: i64, mut mw: i64, mut mh: i64,
@@ -1398,6 +1400,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
     //   --apply-update: pure Win32 C11 atomic self-replacement.
     if args.len() >= 1u64 && args[0u64] == "--settings" {
         provide { WinHost } {
+            WinHost.set_process_normal()
             provide { UiBridge } {
                 UiBridge.ui_prepare_env()
                 provide { ui.WindowHost } {
@@ -1408,6 +1411,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
     }
     if args.len() >= 1u64 && args[0u64] == "--editor" {
         provide { WinHost } {
+            WinHost.set_process_normal()
             provide { UiBridge } {
                 UiBridge.ui_prepare_env()
                 provide { EditorMedia } {
@@ -1446,6 +1450,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
     provide { WinHost } {
         // Dedicated capture child process: exiting frees 100% of NVIDIA's ~43 MB D3D11 driver commit.
         if args.len() >= 1u64 && args[0u64] == "--record" {
+            WinHost.set_process_normal()
             provide { WinMf } {
                 provide { WinSaveHost } {
                     provide { WinSaveMf } {
@@ -1472,6 +1477,9 @@ pub fn main() -> u8 needs { std.sys.Env } {
         }
         defer WinHost.shutdown_tray()
         defer WinHost.time_shutdown()
+        if !is_bench {
+            WinHost.set_process_bg_eco()
+        }
 
         if args.len() >= 1u64 && args[0u64] == "--record-bench" {
             let enable_mic = args.len() >= 2u64 && args[1u64] == "3ch"

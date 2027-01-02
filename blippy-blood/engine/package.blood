@@ -27,12 +27,19 @@ Package {
             libs: [
                 "d3d11", "dxgi", "dxguid", "ole32", "user32", "gdi32", "shell32", "advapi32",
                 "mfuuid", "mfplat", "mfreadwrite",
-                "winmm", "winhttp", "ntdll", "ws2_32", "synchronization"
+                "winmm", "winhttp", "ntdll", "ws2_32", "synchronization", "delayimp"
             ]
             ld_flags: [
                 "-Wl,/SUBSYSTEM:WINDOWS",
                 "-Wl,/DELAYLOAD:mfplat.dll",
-                "-Wl,/DELAYLOAD:mfreadwrite.dll"
+                "-Wl,/DELAYLOAD:mfreadwrite.dll",
+                "-Wl,/DELAYLOAD:d3d11.dll",
+                "-Wl,/DELAYLOAD:dxgi.dll",
+                "-Wl,/DELAYLOAD:dcomp.dll",
+                "-Wl,/DELAYLOAD:DWrite.dll",
+                "-Wl,/DELAYLOAD:dwmapi.dll",
+                "-Wl,/DELAYLOAD:WindowsCodecs.dll",
+                "-Wl,/DELAYLOAD:WS2_32.dll"
             ]
         }
     }

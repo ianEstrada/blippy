@@ -29,6 +29,8 @@
 #include <limits.h>
 #include <math.h>
 
+extern int32_t win_set_current_thread_bg_eco(void);
+
 extern uint64_t blood_ui_upload_external_pixels(
     uint64_t host, uint64_t slot, const uint8_t *pixels, uint64_t pixels_len,
     uint64_t w, uint64_t h, uint64_t row_bytes, uint64_t order
@@ -552,6 +554,7 @@ static int g_pr_head = 0, g_pr_tail = 0, g_pr_count = 0;
 
 static DWORD WINAPI ed_media_worker_thread(LPVOID param) {
     (void)param;
+    (void)win_set_current_thread_bg_eco();
     (void)ed_mf_thread_init();
 
     /* Worker-local cached readers: preview reader + thumbnail/filmstrip reader! */
@@ -1893,6 +1896,7 @@ static uint64_t ed_export_multi_composite(
 
 static DWORD WINAPI ed_export_multi_thread(LPVOID param) {
     (void)param;
+    (void)win_set_current_thread_bg_eco();
     EdMultiJob *mj = &g_multi_job;
     int32_t rc = -1;
     (void)ed_mf_thread_init();

@@ -31,7 +31,7 @@
 ## Download & Play
 
 1. Download **`Blippy.exe`** from **[Releases](https://github.com/ianEstrada/blippy/releases/latest)**.
-2. Run it — single standalone **`2.02 MiB`** `.exe` (`2,116,096 B`, SHA-256 `E7957963E9607FFFC8A9D372BFAD41AD8B25705AB70A0BD19CF5828E4A8A7624`), **100% Blood + C11 GPU** (0% Rust), no installer or extra files.
+2. Run it — single standalone **`2.02 MiB`** `.exe` (`2,117,632 B`, SHA-256 `F61B7F9A6394BCF40C1006A030AB3E41045FD43F22F26F1B0FA7EB3F0D50BFC1`), **100% Blood + C11 GPU** (0% Rust), no installer or extra files.
 3. Press **`F9`** (or your custom hotkey) anytime to save your clip.
 
 ## Performance (Live 3-Way Benchmark)
@@ -59,7 +59,7 @@
 | **Recorder: 2ch (RAM)** | `74.4 MB` | `47.7 MB` | **`48.2 MB`** | **`-35%`** |
 | **Recorder: 3ch +Mic (RAM)** | `76.8 MB` | `51.3 MB` | **`51.7 MB`** | **`-33%`** |
 
-<sub>**Fluid Motion UI (`v1.2`):** `238.1 FPS` Settings (`4.20 ms` p50) · `119 FPS` scrub & trim (`0` backwards snaps) · `33.48 ms` fullscreen toggle gap. Built against `blood` branch `blippy-d3d11` commit `4d55bedc1c1ea7350016d24d6d8c0ac650610ad6` (`2,116,096 B`, SHA-256 `E7957963E9607FFFC8A9D372BFAD41AD8B25705AB70A0BD19CF5828E4A8A7624`).</sub>
+<sub>**Fluid Motion UI (`v1.2`):** `238.1 FPS` Settings (`4.20 ms` p50) · `119 FPS` scrub & trim (`0` backwards snaps) · `33.48 ms` fullscreen toggle gap. Built against `blood` branch `blippy-d3d11` commit `4d55bedc1c1ea7350016d24d6d8c0ac650610ad6` (`2,117,632 B`, SHA-256 `F61B7F9A6394BCF40C1006A030AB3E41045FD43F22F26F1B0FA7EB3F0D50BFC1`).</sub>
 
 **v1.2 Highlights:**
 - **100% Blood + native D3D11 UI backend (0% Rust)** — shared `ID3D11Device` across UI and video preview/decode cuts `.exe` size to **`2.02 MiB`** (`-45%` vs Clippy, `-28%` vs v1.1) and reduces Settings/Editor RAM to **`52.8 / 52.1 MB`** (`-25% / -26%` vs Clippy, `-26%` vs v1.1).
@@ -76,7 +76,7 @@
 | **CPU Fallback Cancel** (`BLIPPY_FORCE_CPU_EXPORT=1`) | **×2 consecutive:** **`211.8 ms`** abort, `0` `.tmp.mp4` orphans · immediate retry OK (`4.91 s`) |
 | **Multi-Track Audio Mix (GPU & CPU)** | **4/4 PASS** · GPU `1078 ms` / `419 ms` (`bt709/tv`, `dec=0`, `ΔAV = 9.0 / 1.8 ms`) · CPU `5240 ms` / `1219 ms` |
 | **Live Shortcuts & `Freeze (F)`** | All 10 shortcuts verified (`Ctrl+D/Z/Shift+Z/L/A/N/=/−/0`, `Shift+M`) + mid-clip `Freeze` audio split (`+3000 ms`) |
-| **Tray Parity** (`win_tray.c`) | 7-item menu, dual active/paused `HICON`, rich tooltip, `TaskbarCreated` recovery, `3.91 MB` Priv / `4` threads |
+| **Tray Parity** (`win_tray.c`) | 7-item menu, dual active/paused `HICON`, rich tooltip, `TaskbarCreated` recovery, `3.65 MB` Priv / `29` DLLs / `BELOW_NORMAL` + EcoQoS |
 
 ### v1.1 Capture & Audio Engine Metrics (`1080p120 · 60 Mbps · NVENC P3 + VBV 0.50 s`)
 
@@ -93,7 +93,7 @@
 - **Full 1:1 NLE Video Editor** — `Video 1..4` and `Audio 1..4` tracks, live zero-copy D3D11 GPU preview, GPU + CPU-fallback export (`H.264`/`H.265`, `BT.709/tv`), `fade_in`/`fade_out` curves, `crossfade` with smooth audio ramps, **`Freeze (F)`** with linked audio split/shift, **`Sizing`** (`Entera`/`Llenar`/`Estirar`), speed scaling (`!= 100%`), floating drag ghost with magnetic snap, multi-selection (`Ctrl`/`Shift`/marquee), dynamic tooltips, `F1` shortcut help, and persistent `session.json` + 27 rebindable shortcuts.
 - **Per-process Game vs. Desktop audio isolation (v1.1)** — dynamic `ActivateAudioInterfaceAsync` (`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`, Windows 10 2004+) with `INCLUDE_TREE`/`EXCLUDE_TREE`, anti-duplication `desktop_masked` guard, Alt+Tab PID grace, and legacy `eRender` fallback — all on the single `wasapi_thread` mixed into **1 stereo MP4 track**.
 - **VBlank phase-locked 120 FPS capture + NVENC `P3` (`VBV 0.50 s`)** — `win_dxgi_poll_ex(4)` with `90 kHz` PTS monotonicity floor eliminates compressed `< 4.5 ms` frames while keeping `0` B-frames and `0%` AQ/Lookahead shader tax.
-- **Virtually invisible Games Only idle** — `1.57 MB` WS (`-97.3%`), `3.91 MB` private commit (`-97.6%`), `0.050M` cycles/s (`1,415×` less CPU), `166` handles, `4` threads.
+- **Virtually invisible Games Only idle** — `1.57 MB` WS (`-97.3%`), `3.65 MB` private commit (`-97.8%`), `29` DLLs via `/DELAYLOAD`, `BELOW_NORMAL` + EcoQoS, `147` handles, `0.050M` cycles/s (`1,415×` less CPU).
 - **Non-blocking async MP4 saves** — single-flight `std.tasks.PoolTasks` + `Channel<SaveSnapshot>(1)` worker on E-Cores with join-on-exit and **BT.709 limited-range** color metadata on both NVENC and MF.
 - **Full 7-item Win32 tray** — localized (`es`/`en`/`pt`), dual active/paused `HICON`, rich tooltip (duration/hotkey/game), `TaskbarCreated` recovery, balloons, 4 live-rebindable hotkeys, real `mic_device` selection, and HTTPS-only `--apply-update`.
 

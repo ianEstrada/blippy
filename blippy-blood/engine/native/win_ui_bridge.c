@@ -271,7 +271,7 @@ int32_t bb_spawn_mode(int32_t mode, const uint8_t *arg_utf8, size_t arg_len) {
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
     ZeroMemory(&pi, sizeof(pi));
-    BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi);
     free(cmd);
     if (!ok) return -2;
     CloseHandle(pi.hProcess);
@@ -1116,7 +1116,7 @@ int32_t bb_apply_update(const uint8_t *target_utf8, size_t target_len) {
     wchar_t *cmd = (wchar_t *)malloc(clen * sizeof(wchar_t));
     if (cmd) {
         swprintf(cmd, clen, L"\"%ls\"", wtarget);
-        if (CreateProcessW(wtarget, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        if (CreateProcessW(wtarget, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
@@ -1138,8 +1138,11 @@ static uint8_t *g_cfg_save_buf = NULL;
 static size_t g_cfg_save_len = 0;
 static volatile LONG g_cfg_save_pending = 0;
 
+extern int32_t win_set_current_thread_bg_eco(void);
+
 static DWORD WINAPI bb_cfg_save_worker(LPVOID param) {
     (void)param;
+    (void)win_set_current_thread_bg_eco();
     for (;;) {
         WaitForSingleObject(g_cfg_save_ev, INFINITE);
         for (;;) {
