@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.blippy.Blippy</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>Blippy</name>
+  <summary>Ultra-lightweight instant replay and video editor</summary>
+
+  <description>
+    <p>
+      Blippy is an ultra-lightweight instant replay recorder and video clip
+      editor built for low CPU, memory, and disk overhead.
+    </p>
+    <p>
+      Save recent gameplay or desktop moments on demand with hardware-accelerated
+      encoding, then trim and export clips directly without switching tools.
+    </p>
+  </description>
+
+  <developer id="com.blippy">
+    <name>Blippy Contributors</name>
+  </developer>
+
+  <launchable type="desktop-id">com.blippy.Blippy.desktop</launchable>
+
+  <url type="homepage">https://github.com/ianEstrada/blippy</url>
+  <url type="vcs-browser">https://github.com/ianEstrada/blippy</url>
+  <url type="bugtracker">https://github.com/ianEstrada/blippy/issues</url>
+
+  <categories>
+    <category>Video</category>
+    <category>AudioVideo</category>
+    <category>Recorder</category>
+  </categories>
+
+  <provides>
+    <binary>blippy</binary>
+  </provides>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="1.2.1" date="2027-01-01">
+      <description>
+        <p>Initial Linux packaging manifests and AppStream metadata for Blippy 1.2.1.</p>
+      </description>
+    </release>
+  </releases>
+</component>

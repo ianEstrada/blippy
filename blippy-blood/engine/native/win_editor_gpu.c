@@ -516,7 +516,8 @@ static int64_t gp_current_pos_hns_locked(void) {
             g_gp_pos_hns = p;
         }
     }
-    if (InterlockedCompareExchange(&g_seek_gen, 0, 0) == g_gp_applied_seek_gen) {
+    if (InterlockedCompareExchange(&g_gp_seek_dirty, 0, 0) == 0 &&
+        InterlockedCompareExchange(&g_seek_gen, 0, 0) == g_gp_applied_seek_gen) {
         InterlockedExchange64(&g_cur_pos_ms, (LONG64)(p / 10000LL));
     }
     return p;
@@ -1008,19 +1009,29 @@ static HRESULT gp_present_sample(
     uint32_t cx_m, uint32_t cy_m, uint32_t cw_m, uint32_t ch_m, uint32_t sizing, float alpha
 ) {
     if (!in_tex || sw_w < 2 || sw_h < 2 || disp_w < 2 || disp_h < 2) return E_INVALIDARG;
-    if (!*p_vp || *p_in_w != coded_w || *p_in_h != coded_h || *p_out_w != sw_w || *p_out_h != sw_h) {
+    if (!*p_vp || *p_in_w != coded_w || *p_in_h != coded_h || sw_w > *p_out_w || sw_h > *p_out_h) {
         if (*p_vp) { ID3D11VideoProcessor_Release(*p_vp); *p_vp = NULL; }
         if (*p_vpe) { ID3D11VideoProcessorEnumerator_Release(*p_vpe); *p_vpe = NULL; }
+        uint32_t cap_w = sw_w > *p_out_w ? sw_w : *p_out_w;
+        uint32_t cap_h = sw_h > *p_out_h ? sw_h : *p_out_h;
+        if (cap_w < 1920u) cap_w = 1920u;
+        if (cap_h < 1080u) cap_h = 1080u;
+        int mon_w = GetSystemMetrics(SM_CXSCREEN);
+        int mon_h = GetSystemMetrics(SM_CYSCREEN);
+        if (mon_w > 0 && (uint32_t)mon_w > cap_w) cap_w = (uint32_t)mon_w;
+        if (mon_h > 0 && (uint32_t)mon_h > cap_h) cap_h = (uint32_t)mon_h;
+        cap_w = (cap_w + 1u) & ~1u;
+        cap_h = (cap_h + 1u) & ~1u;
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd; ZeroMemory(&cd, sizeof(cd));
         cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
         cd.InputWidth = coded_w; cd.InputHeight = coded_h;
-        cd.OutputWidth = sw_w; cd.OutputHeight = sw_h;
+        cd.OutputWidth = cap_w; cd.OutputHeight = cap_h;
         cd.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
         HRESULT hr = ID3D11VideoDevice_CreateVideoProcessorEnumerator(vdev, &cd, p_vpe);
         if (FAILED(hr) || !*p_vpe) return hr;
         hr = ID3D11VideoDevice_CreateVideoProcessor(vdev, *p_vpe, 0, p_vp);
         if (FAILED(hr) || !*p_vp) return hr;
-        *p_in_w = coded_w; *p_in_h = coded_h; *p_out_w = sw_w; *p_out_h = sw_h;
+        *p_in_w = coded_w; *p_in_h = coded_h; *p_out_w = cap_w; *p_out_h = cap_h;
     }
 
     ID3D11Texture2D *bb = NULL;
@@ -1333,7 +1344,9 @@ static DWORD WINAPI ed_gpu_player_thread(LPVOID param) {
                             (void)ID3D11Device_CreateTexture2D(dev, &cd, NULL, &g_last_nv12);
                         }
                         if (g_last_nv12) {
+                            if (mt) ID3D11Multithread_Enter(mt);
                             ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)g_last_nv12, 0, 0, 0, 0, (ID3D11Resource *)tex, sub, NULL);
+                            if (mt) ID3D11Multithread_Leave(mt);
                             last_cw = coded_w; last_ch = coded_h; last_dw = disp_w; last_dh = disp_h;
                         }
 
@@ -1520,7 +1533,8 @@ void bb_ed_gpu_set_timeline(const uint8_t *spec_utf8, size_t spec_len, int32_t t
     InterlockedIncrement(&g_gp_tl_gen);
     InterlockedExchange(&g_gp_force_redraw, 1);
     InterlockedExchange(&g_playing_atom, (LONG)g_gp_playing);
-    if (InterlockedCompareExchange(&g_seek_gen, 0, 0) == g_gp_applied_seek_gen) {
+    if (InterlockedCompareExchange(&g_gp_seek_dirty, 0, 0) == 0 &&
+        InterlockedCompareExchange(&g_seek_gen, 0, 0) == g_gp_applied_seek_gen) {
         InterlockedExchange64(&g_cur_pos_ms, (LONG64)(g_gp_pos_hns / 10000LL));
     }
     LeaveCriticalSection(&g_gp_cs);
@@ -1598,10 +1612,10 @@ void bb_ed_gpu_set_playing(int32_t playing) {
             cur = 0;
             g_gp_pos_hns = 0;
             InterlockedExchange64(&g_seek_target_ms, 0);
-            InterlockedExchange64(&g_cur_pos_ms, 0);
             InterlockedExchange(&g_gp_seek_dirty, 1);
             LONG ng = InterlockedIncrement(&g_seek_gen);
             if (InterlockedCompareExchange(&g_seek_gen, 0, 0) == ng) {
+                InterlockedExchange64(&g_cur_pos_ms, 0);
                 g_gp_applied_seek_gen = ng;
             }
         }
@@ -1615,7 +1629,8 @@ void bb_ed_gpu_set_playing(int32_t playing) {
         g_gp_playing = 0;
         InterlockedExchange(&g_playing_atom, 0);
     }
-    if (InterlockedCompareExchange(&g_seek_gen, 0, 0) == g_gp_applied_seek_gen) {
+    if (InterlockedCompareExchange(&g_gp_seek_dirty, 0, 0) == 0 &&
+        InterlockedCompareExchange(&g_seek_gen, 0, 0) == g_gp_applied_seek_gen) {
         InterlockedExchange64(&g_cur_pos_ms, (LONG64)(cur / 10000LL));
     }
     LeaveCriticalSection(&g_gp_cs);
@@ -1626,10 +1641,10 @@ void bb_ed_gpu_set_playing(int32_t playing) {
 void bb_ed_gpu_seek_ms(uint64_t pos_ms) {
     /* 100% lock-free: never acquires g_gp_cs on the UI thread. */
     InterlockedExchange64(&g_seek_target_ms, (LONG64)pos_ms);
-    InterlockedExchange64(&g_cur_pos_ms, (LONG64)pos_ms);
     InterlockedExchange(&g_gp_seek_dirty, 1);
-    InterlockedExchange(&g_gp_force_redraw, 1);
     InterlockedIncrement(&g_seek_gen);
+    InterlockedExchange64(&g_cur_pos_ms, (LONG64)pos_ms);
+    InterlockedExchange(&g_gp_force_redraw, 1);
     HANDLE ev = g_wake_ev;
     if (ev) SetEvent(ev);
     HANDLE aev = g_gp_aud_ev;

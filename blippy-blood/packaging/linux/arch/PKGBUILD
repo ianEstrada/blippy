@@ -1,0 +1,62 @@
+# Maintainer: Blippy Contributors <https://github.com/ianEstrada/blippy>
+# Note: Rename pkgname to 'blippy-bin' if submitting a prebuilt binary package to the AUR.
+
+pkgname=blippy
+pkgver=1.2.1
+pkgrel=1
+pkgdesc='Ultra-lightweight instant replay and video editor'
+arch=('x86_64')
+url='https://github.com/ianEstrada/blippy'
+license=('MIT')
+depends=(
+  'wayland'
+  'libxkbcommon'
+  'libxcb'
+  'freetype2'
+  'harfbuzz'
+  'fontconfig'
+  'dbus'
+  'vulkan-icd-loader'
+  'pipewire'
+  'libpulse'
+  'ffmpeg'
+  'libva'
+  'curl' # provides libcurl.so (Arch package name)
+)
+optdepends=(
+  'nvidia-utils: NVIDIA NVENC/NVDEC hardware acceleration and Vulkan support'
+)
+# Adjust source=() to point at the release tarball or compiled binary artifact.
+# By default, expects a prebuilt Linux binary at ./blippy or BLIPPY_BIN.
+source=()
+sha256sums=()
+
+_linux_dir="${startdir}/.."
+_blippy_bin="${BLIPPY_BIN:-${startdir}/blippy}"
+
+prepare() {
+  if [[ ! -f "${_blippy_bin}" ]]; then
+    echo "error: compiled Linux binary not found at: ${_blippy_bin}" >&2
+    echo "Place the compiled binary next to PKGBUILD or set BLIPPY_BIN=/path/to/blippy." >&2
+    return 1
+  fi
+}
+
+package() {
+  install -Dm755 "${_blippy_bin}" "${pkgdir}/usr/bin/blippy"
+
+  # Installed under the reverse-DNS ID to match AppStream <launchable>.
+  install -Dm644 "${_linux_dir}/blippy.desktop" \
+    "${pkgdir}/usr/share/applications/com.blippy.Blippy.desktop"
+
+  install -Dm644 "${_linux_dir}/com.blippy.Blippy.metainfo.xml" \
+    "${pkgdir}/usr/share/metainfo/com.blippy.Blippy.metainfo.xml"
+
+  # App icons copied from blippy-brand/{svg,png}/blippy-app-icon-dark.{svg,png}
+  install -Dm644 "${_linux_dir}/icons/com.blippy.Blippy.svg" \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/apps/com.blippy.Blippy.svg"
+  install -Dm644 "${_linux_dir}/icons/com.blippy.Blippy.png" \
+    "${pkgdir}/usr/share/icons/hicolor/512x512/apps/com.blippy.Blippy.png"
+
+  # Optional: install StatusNotifierItem tray icon variants here when finalized.
+}

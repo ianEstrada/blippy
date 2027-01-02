@@ -4,7 +4,7 @@ Lock {
       name: "abi"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:225aaaf7474bcd8243d80a69d574614750f04d1ecf27556d259b7eae036213ea"
       path: "pkg/abi"
     }
@@ -12,7 +12,7 @@ Lock {
       name: "color"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:d1ed38cae69bceefd571c1647327a6146c5f1c13ccf3ae5ead16b9911e5b60ff"
       path: "pkg/color"
     }
@@ -20,7 +20,7 @@ Lock {
       name: "gpu"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:14f987f5e5e323d6b967e596dc8ad8fe59b2482de8b419df4a7c73a579993510"
       path: "pkg/gpu"
     }
@@ -28,7 +28,7 @@ Lock {
       name: "motion"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:6825bbb1b32cb741625cc087aa7a88f307204054388cb030e4e06e6d17878c4f"
       path: "pkg/motion"
     }
@@ -36,8 +36,8 @@ Lock {
       name: "ui"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
-      hash: "blake3:18587398c7578a553dd1c6fb370c815b487bf5c9bff898b1a2c499cf33b79890"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
+      hash: "blake3:08af03aaead2b12c72fd43e1e8216f4d5cf702e22663d267800c29724534ac87"
       path: "pkg/ui"
       deps: ["abi", "color", "gpu", "motion", "ui.authority", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens"]
       allow_ffi: true
@@ -47,7 +47,7 @@ Lock {
       name: "ui.app"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:ec85a5fee10504e11992bad1c6a0310f76ec1b1c49a1f3f93a3bdaf1062fc7c5"
       path: "pkg/ui/app"
       deps: ["ui", "ui.tokens"]
@@ -57,7 +57,7 @@ Lock {
       name: "ui.authority"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:03a9a861fa9041a69aee4f439762f7b5bbb8444fdbf477a6d15b9d01f0764974"
       path: "pkg/ui/authority"
     }
@@ -65,7 +65,7 @@ Lock {
       name: "ui.doc"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:8a7de6e42ff28a701c5145590b059b4c9d581cc603f8b1aa90e731148d2a9095"
       path: "pkg/ui/doc"
     }
@@ -73,7 +73,7 @@ Lock {
       name: "ui.handoff"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:2c70316937e7668ffcbb8a6ca004480e9f27dd47ff4691f6fe615681a2c1020e"
       path: "pkg/ui/handoff"
     }
@@ -81,7 +81,7 @@ Lock {
       name: "ui.render_plan"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:5e5fc37e6b5f9264c57dd13f5239fdd6ccf05be56ab323d97057b21afbd81771"
       path: "pkg/ui/render_plan"
       deps: ["gpu"]
@@ -90,7 +90,7 @@ Lock {
       name: "ui.tokens"
       url: "file:///C:/Users/Lightning/Documents/Blippy/blood"
       version: "0.1.0"
-      commit: "435b7f586dcf04975b03ac0bd50829e35cd5cfa8"
+      commit: "4d55bedc1c1ea7350016d24d6d8c0ac650610ad6"
       hash: "blake3:31ef755682bc2da878b71a018b72d8f5aeb74424e2382530dba1ae7bb5067b59"
       path: "pkg/ui/tokens"
     }

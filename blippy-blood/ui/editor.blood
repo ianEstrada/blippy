@@ -358,6 +358,8 @@ pub struct EditorUiState {
     pub last_scrub_req_ms: u64
     pub last_scrub_t_ms: u64
     pub scrub_seek_pending: bool
+    pub scrub_target_ms: u64
+    pub scrub_lock_until_ms: u64
 }
 
 priv fn clamp_f(v: f32, lo: f32, hi: f32) -> f32 {
@@ -3496,7 +3498,8 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
                 if now_sc >= s.last_scrub_req_ms + 8u64 {
                     s.scrub_seek_pending = false
                     s.last_scrub_req_ms = now_sc
-                    s.last_scrub_t_ms = s.tl.playhead_ms
+                    s.tl.playhead_ms = s.scrub_target_ms
+                    s.last_scrub_t_ms = s.scrub_target_ms
                     refresh_preview(mut s, true)
                 }
             }
@@ -3549,10 +3552,13 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             if s.gpu_active {
                 let (ok, gpos, gpl, gfx10, gdrp) = EditorHost.gpu_get_state()
                 if ok {
+                    let now_m = EditorHost.mono_now_ms()
                     if s.playing {
-                        s.tl.playhead_ms = gpos
+                        if !s.scrub_seek_pending && now_m >= s.scrub_lock_until_ms {
+                            s.tl.playhead_ms = gpos
+                            ensure_playhead_visible(mut s)
+                        }
                         s.playing = gpl
-                        ensure_playhead_visible(mut s)
                     }
                     s.gpu_fps_x10 = gfx10
                     s.gpu_dropped = gdrp
@@ -4252,8 +4258,7 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
         EditorMsg.ToggleFullscreen => {
             s.fullscreen = !s.fullscreen; s.ctx_kind = 0u32
             if s.hwnd != 0u64 { EditorHost.win_set_fullscreen(s.hwnd, s.fullscreen) }
-            sync_gpu_rect(s)
-            refresh_preview(mut s, true)
+            if !s.gpu_active || s.crop_mode { refresh_preview(mut s, true) }
         }
         EditorMsg.SelectClip(id) => { s.ctx_kind = 0u32; sync_gpu_rect(s); s.tl.selected_id = id; s.tl.selected_audio_id = 0u64; jump_playhead_to_clip(mut s, id) }
         EditorMsg.MoveClipLeft(id) => {
@@ -4458,7 +4463,15 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             }
             if s.gpu_active {
                 let (ok, gpos, gpl, gfx10, gdrp) = EditorHost.gpu_get_state()
-                if ok { s.tl.playhead_ms = gpos; s.playing = gpl; s.gpu_fps_x10 = gfx10; s.gpu_dropped = gdrp; ensure_playhead_visible(mut s) }
+                if ok {
+                    if !s.scrub_seek_pending && EditorHost.mono_now_ms() >= s.scrub_lock_until_ms {
+                        s.tl.playhead_ms = gpos
+                        ensure_playhead_visible(mut s)
+                    }
+                    s.playing = gpl
+                    s.gpu_fps_x10 = gfx10
+                    s.gpu_dropped = gdrp
+                }
             } else if s.playing && tot > 0u64 {
                 let now = EditorHost.mono_now_ms()
                 let dt = if s.last_play_ms > 0u64 && now > s.last_play_ms { let d = now - s.last_play_ms; if d > 100u64 { 100u64 } else { d } } else { 4u64 }
@@ -4482,13 +4495,15 @@ priv fn on_editor(mut s: EditorUiState, move msg: EditorMsg, mut cmds: ui.Cmds<E
             let raw = if val < 0.0 { 0u64 } else { val.to_u64() }
             let clamped = if raw > tot { tot } else { raw }
             let next_ph = if s.snap_enabled { blippy_editor_core.tl_snap_time_all(s.tl.clips, s.tl.audio_pieces, clamped, std.u64.MAX, 140u64) } else { clamped }
+            let now_sc = EditorHost.mono_now_ms()
+            s.scrub_lock_until_ms = now_sc + 140u64
+            s.scrub_target_ms = next_ph
             s.tl.playhead_ms = next_ph
             match blippy_editor_core.playhead_to_source(s.tl.clips, s.tl.playhead_ms) {
                 .Some((ci, _)) => { s.tl.selected_id = s.tl.clips[ci].id; s.tl.selected_audio_id = 0u64 }
                 .None => {}
             }
             if next_ph != s.last_scrub_t_ms {
-                let now_sc = EditorHost.mono_now_ms()
                 if now_sc >= s.last_scrub_req_ms + 8u64 {
                     s.last_scrub_req_ms = now_sc
                     s.last_scrub_t_ms = next_ph
@@ -5025,6 +5040,8 @@ pub fn run_editor(initial_path: str) -> u8 needs { EditorHost, ui.WindowHost } {
         last_scrub_req_ms: 0u64
         last_scrub_t_ms: 0u64
         scrub_seek_pending: false
+        scrub_target_ms: 0u64
+        scrub_lock_until_ms: 0u64
     }
 
     restore_session_from_disk(mut st, initial_path.is_empty())

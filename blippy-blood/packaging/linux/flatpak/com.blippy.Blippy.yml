@@ -1,0 +1,48 @@
+app-id: com.blippy.Blippy
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: blippy
+
+finish-args:
+  # Display & GPU rendering
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+
+  # Output directory for saved replays and exported clips
+  - --filesystem=xdg-videos:create
+
+  # PipeWire screen capture and audio routing (with portal fallback)
+  - --filesystem=xdg-run/pipewire-0
+  - --talk-name=org.freedesktop.portal.Desktop
+
+  # System tray integration (StatusNotifierItem / AppIndicator)
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+  # Network access is ONLY required if the in-app GitHub update check is kept enabled.
+  # Remove this permission if building with update checks disabled.
+  - --share=network
+
+modules:
+  - name: blippy
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 blippy /app/bin/blippy
+      - install -Dm644 blippy.desktop /app/share/applications/com.blippy.Blippy.desktop
+      - install -Dm644 com.blippy.Blippy.metainfo.xml /app/share/metainfo/com.blippy.Blippy.metainfo.xml
+      - install -Dm644 com.blippy.Blippy.svg /app/share/icons/hicolor/scalable/apps/com.blippy.Blippy.svg
+      - install -Dm644 com.blippy.Blippy.png /app/share/icons/hicolor/512x512/apps/com.blippy.Blippy.png
+    sources:
+      # Compiled Linux x86_64 binary staged alongside this manifest by build-flatpak.sh
+      # (or built from source once engine/native/linux_*.c lands).
+      - type: file
+        path: blippy
+      - type: file
+        path: ../blippy.desktop
+      - type: file
+        path: ../com.blippy.Blippy.metainfo.xml
+      - type: file
+        path: ../icons/com.blippy.Blippy.svg
+      - type: file
+        path: ../icons/com.blippy.Blippy.png

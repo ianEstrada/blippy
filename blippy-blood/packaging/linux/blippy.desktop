@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Blippy
+GenericName=Instant Replay and Video Editor
+Comment=Ultra-lightweight instant replay and video editor
+Exec=blippy %U
+TryExec=blippy
+Icon=com.blippy.Blippy
+Terminal=false
+Categories=Video;AudioVideo;Recorder;
+Keywords=replay;clip;screen;record;capture;video;editor;
+StartupNotify=true
+StartupWMClass=blippy
+# Note: Installed as com.blippy.Blippy.desktop to match AppStream <launchable>.
+# To enable login autostart, copy this file to
+# ~/.config/autostart/com.blippy.Blippy.desktop and uncomment the line below:
+# X-GNOME-Autostart-enabled=true

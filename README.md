@@ -8,7 +8,7 @@
 
 <br>
 
-[![Latest Release / Download](https://img.shields.io/badge/Download-v1.2.1-E11D48?style=flat-square&logo=windows&logoColor=white)](https://github.com/ianEstrada/blippy/releases/latest)
+[![Latest Release / Download](https://img.shields.io/badge/Download-v1.2-E11D48?style=flat-square&logo=windows&logoColor=white)](https://github.com/ianEstrada/blippy/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=flat-square)
 ![GPUs: NVIDIA · AMD · Intel](https://img.shields.io/badge/GPUs-NVIDIA%20%C2%B7%20AMD%20%C2%B7%20Intel-1F1F24?style=flat-square)
 ![Built with 100% Blood + C11](https://img.shields.io/badge/Built%20with-100%25%20Blood%20%2B%20C11-E11D48?style=flat-square)
@@ -31,7 +31,7 @@
 ## Download & Play
 
 1. Download **`Blippy.exe`** from **[Releases](https://github.com/ianEstrada/blippy/releases/latest)**.
-2. Run it — single standalone **`2.02 MiB`** `.exe` (`2,118,656 B`, SHA-256 `C2D1E64E94CAA8FB8D4327CD709F9357AF71133EC4A06F1C0EB3485701DCB82F`), **100% Blood + C11 GPU** (0% Rust), no installer or extra files.
+2. Run it — single standalone **`2.02 MiB`** `.exe` (`2,119,168 B`, SHA-256 `D9B54F976D0C403EAA64FC7CCF5F36358AAF5E039D91FB106EF73129FCFEF25F`), **100% Blood + C11 GPU** (0% Rust), no installer or extra files.
 3. Press **`F9`** (or your custom hotkey) anytime to save your clip.
 
 ## Performance (Live 3-Way Benchmark)
@@ -46,16 +46,16 @@
 
 </div>
 
-<sub>Capture baseline measured live on the same Windows 11 machine (2027-01-01) across all three standalone binaries with identical config (`1920×1080 · 60 fps · 60 s · 60 Mbps · H.264`). Active totals sum both Blippy processes (`tray + --record`). `v1.2.1` keeps the same capture engine and replaces the D3D12 UI renderer with the native D3D11 + shared `ID3D11Device` backend (detailed below).</sub>
+<sub>Capture baseline measured live on the same Windows 11 machine (2027-01-01) across all three standalone binaries with identical config (`1920×1080 · 60 fps · 60 s · 60 Mbps · H.264`). Active totals sum both Blippy processes (`tray + --record`). `v1.2` ships the native D3D11 + shared `ID3D11Device` UI renderer with lock-free scrub/trim and smooth fullscreen toggle (detailed below).</sub>
 
 ### Clippy 0.5.1 vs Blippy v1.1 (Rust UI) vs Blippy v1.2 (100% Blood + C11 GPU)
 
 | Metric | Clippy 0.5.1 (Rust) | Blippy v1.1 (Rust UI) | **Blippy v1.2 (100% Blood)** | v1.2 vs Clippy | v1.2 vs v1.1 |
 |---|---:|---:|---:|---:|---:|
-| **Standalone `.exe` Size** | `3,836,416 B` (`3.66 MiB`) | `2,921,472 B` (`2.79 MiB`) | **`2,118,656 B` (`2.02 MiB`)** *(v1.2.1)* | **`-44.8%`** | **`-27.5%`** |
+| **Standalone `.exe` Size** | `3,836,416 B` (`3.66 MiB`) | `2,921,472 B` (`2.79 MiB`) | **`2,119,168 B` (`2.02 MiB`)** | **`-44.8%`** | **`-27.5%`** |
 | **Games Only Idle — WS** | `58.08 MB` | `0.61 MB` | **`0.61 MB`** | **`-98.9%`** | `0.0%` |
 | **Games Only Idle — Private WS** | `27.46 MB` | `0.20 MB` | **`0.20 MB`** | **`-99.3%`** | `0.0%` |
-| **Games Only Idle — Private Commit** | `163.09 MB` | `3.41 MB` | **`3.96 MB`** *(v1.2.1 live tray: `3.91 MB`)* | **`-97.6%`** | `+0.55 MB` |
+| **Games Only Idle — Private Commit** | `163.09 MB` | `3.41 MB` | **`3.96 MB`** *(live tray: `3.91 MB`)* | **`-97.6%`** | `+0.55 MB` |
 | **Games Only Idle — CPU cycles/s** | `70.56M / s` | `0.052M / s` | **`0.050M / s`** | **`-99.93%` (`1,415×`)** | `-4.6%` |
 | **Games Only Idle — Handles / Threads** | `669 / 34` | `163 / 4` | **`166 / 4`** | **`-75.2% / -88.2%`** | `+3 / 0` |
 | **Desktop 2ch — WS** | `74.35 MB` | `47.72 MB` | **`48.22 MB`** | **`-35.1%`** | `+0.50 MB` |
@@ -68,16 +68,16 @@
 | **Desktop 3ch (+Mic) — Private Commit** | `181.35 MB` | `95.89 MB` | **`96.57 MB`** | **`-46.7%`** | `+0.68 MB` |
 | **Desktop 3ch (+Mic) — CPU cycles/s** | `58.02M / s` | `41.43M / s` | **`41.32M / s`** | **`-28.8%`** | `-0.3%` |
 | **Desktop 3ch (+Mic) — Handles / Threads** | `528 / 30` | `570 / 27` | **`576 / 27`** | `+9.1% / -10.0%` | `+6 / 0` |
-| **Settings UI (disposable child)\*** | `70.15 MB` WS / `87.26 MB` Priv / `14` th | `71.10 MB` WS / `70.89 MB` Priv / `12` th | **`52.79 MB` WS / `84.61 MB` Priv / `51` th†** *(v1.2.1 D3D11)* | **`-24.7%` WS vs Clippy** | **`-58.3%` Priv vs v1.2 D3D12** |
-| **Editor UI, 0 clips (disposable child)\*** | `70.38 MB` WS / `88.36 MB` Priv / `20` th | `70.55 MB` WS / `89.44 MB` Priv / `18` th | **`52.13 MB` WS / `86.62 MB` Priv** *(v1.2.1 D3D11)* | **`-25.9%` WS vs Clippy** | **`-69.7%` Priv vs v1.2 D3D12** |
+| **Settings UI (disposable child)\*** | `70.15 MB` WS / `87.26 MB` Priv / `14` th | `71.10 MB` WS / `70.89 MB` Priv / `12` th | **`52.79 MB` WS / `84.61 MB` Priv / `51` th†** *(D3D11)* | **`-24.7%` WS vs Clippy** | **`-58.3%` Priv vs D3D12** |
+| **Editor UI, 0 clips (disposable child)\*** | `70.38 MB` WS / `88.36 MB` Priv / `20` th | `70.55 MB` WS / `89.44 MB` Priv / `18` th | **`52.13 MB` WS / `86.62 MB` Priv** *(D3D11)* | **`-25.9%` WS vs Clippy** | **`-69.7%` Priv vs D3D12** |
 
-<sub>\* `Settings` and `Editor` run as isolated child processes and release **100%** of their memory when closed. Live `v1.2.1` resident tray (`--background`): **`1.57 MB` WS / `3.91 MB` Private Commit / `166` handles / `4` threads**. † On `--settings`, `43` of the `51` threads come from the NVIDIA `nvwgf2umx.dll` RTX 2080 driver pool; Blippy uses `1` app thread.</sub>
+<sub>\* `Settings` and `Editor` run as isolated child processes and release **100%** of their memory when closed. Live `v1.2` resident tray (`--background`): **`1.57 MB` WS / `3.91 MB` Private Commit / `166` handles / `4` threads**. † On `--settings`, `43` of the `51` threads come from the NVIDIA `nvwgf2umx.dll` RTX 2080 driver pool; Blippy uses `1` app thread.</sub>
 
-### v1.2.1 Native D3D11 + Shared Device + Lock-Free Benchmarks
+### v1.2 Native D3D11 + Shared Device + Lock-Free Benchmarks
 
-<sub>Built against `blood` branch `blippy-d3d11` commit [`435b7f586dcf04975b03ac0bd50829e35cd5cfa8`](https://github.com/anomalyco/blood) (`feat(ui/win): native D3D11 backend with shared device and dynamic monitor pacing`). Standalone binary: **`2,118,656 B`** (`2.02 MiB`), SHA-256 `C2D1E64E94CAA8FB8D4327CD709F9357AF71133EC4A06F1C0EB3485701DCB82F`.</sub>
+<sub>Built against `blood` branch `blippy-d3d11` commit [`4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`](https://github.com/anomalyco/blood) (`feat(ui/win): native D3D11 backend with shared device and dynamic monitor pacing`). Standalone binary: **`2,119,168 B`** (`2.02 MiB`), SHA-256 `D9B54F976D0C403EAA64FC7CCF5F36358AAF5E039D91FB106EF73129FCFEF25F`.</sub>
 
-| Scenario | `egui` (v1.1) | v1.2 (D3D12) | **v1.2.1 (D3D11 + Shared Device)** | v1.2.1 vs D3D12 |
+| Scenario | `egui` (v1.1) | Initial D3D12 | **v1.2 (D3D11 + Shared Device)** | vs D3D12 |
 |---|---:|---:|---:|---:|
 | **`--settings` idle** (PrivCommit / WS / PrivWS) | `70.89 / 71.10 / 44.95 MB` | `202.73 / 148.54 / 105.52 MB` | **`84.61 / 52.79 / 23.39 MB`** | **`-58.3% / -64.5% / -77.8%`** |
 | **`--editor` 0 clips** (PrivCommit / WS / PrivWS) | `89.44 / 70.55 / 44.27 MB` | `286.06 / 144.73 / 106.98 MB` | **`86.62 / 52.13 / 23.38 MB`** | **`-69.7% / -64.0% / -78.1%`** |
@@ -85,15 +85,16 @@
 | **`--editor 1080p120` playing** (PrivCommit / WS / CPU) | — | — | **`188.53 MB / 113.62 MB / 0.955%` CPU** | — |
 | **Tray `--background` (live)** | `3.41 MB` Priv / `4` th | `3.96 MB` Priv / `4` th | **`3.91 MB` Priv / `1.57 MB` WS / `166` h / `4` th** | `-0.05 MB` |
 
-| Fluidity / Responsiveness (`v1.2.1`) | Measured Result |
+| Fluidity / Responsiveness (`v1.2`) | Measured Result |
 |---|---|
 | **`--settings` frame pacing** | **`238.1 FPS`** (`p50 = 4.20 ms`, `p95 = 4.34 ms`, `0` DWM drops) |
-| **Timeline `scrub`** (`1080p120`) | **`119.0 FPS`** (`p50 = 8.40 ms`, `0` DWM drops) |
+| **Timeline `scrub`** (`1080p120`) | **`119.0 FPS`** (`p50 = 8.40 ms`, `0` DWM drops, **`0` backwards snaps**) |
 | **Timeline `trim`** (`1080p120`) | **`119.2 FPS`** (`p50 = 8.39 ms`, `0` DWM drops) |
+| **Fullscreen toggle while playing** | **`33.48 ms` max transition gap**, `0` backwards snaps |
 
-**v1.2.1 Highlights:**
-- **Native D3D11 UI backend + shared `ID3D11Device` (UI + Video)** — eliminates the D3D12 device/swapchain duplication (`blood` `blippy-d3d11` commit `435b7f586dcf04975b03ac0bd50829e35cd5cfa8`), cutting `--editor` 0-clip Private Commit by **`-69.7%`** and `--settings` Private WS by **`-77.8%`** vs v1.2 D3D12 (and **`-48.0%`** PrivWS vs `egui`).
-- **Lock-free seek/state atomics + abort-on-new-seek** — eliminates scrub stalls and keeps DWM drops at `0`.
+**v1.2 Highlights:**
+- **Native D3D11 UI backend + shared `ID3D11Device` (UI + Video)** — eliminates the D3D12 device/swapchain duplication (`blood` `blippy-d3d11` commit `4d55bedc1c1ea7350016d24d6d8c0ac650610ad6`), cutting `--editor` 0-clip Private Commit by **`-69.7%`** and `--settings` Private WS by **`-77.8%`** vs initial D3D12 (and **`-48.0%`** PrivWS vs `egui`).
+- **Lock-free seek/state atomics + abort-on-new-seek & scrub/fullscreen fix** — eliminates scrub stalls and backwards snaps (`0` backwards snaps, `0` DWM drops, **`33.48 ms`** max transition gap when toggling fullscreen during playback).
 - **Smooth zero-undo live trimming** — `tl_trim_clip_no_undo` + frozen trim window keeps `trim` locked at **`119.2 FPS` (`8.39 ms` p50)**.
 - **UI polish** — hover-open context submenus, larger context menu / Inspector, and removed the `D3D11 GPU · fps` overlay badge.
 
@@ -120,7 +121,7 @@
 
 ## Why Blippy?
 
-- **100% Blood + C11 native app (v1.2.1 — 0% Rust!)** — both Settings (`--settings`) and the full NLE Video Editor (`--editor`) run natively in **Blood `pkg/ui`** on a **native D3D11 backend with shared `ID3D11Device` (UI + Video)** in a single **`2.02 MiB`** `.exe` (`-44.8%` vs Clippy 0.5.1, `-27.5%` vs v1.1).
+- **100% Blood + C11 native app (v1.2 — 0% Rust!)** — both Settings (`--settings`) and the full NLE Video Editor (`--editor`) run natively in **Blood `pkg/ui`** on a **native D3D11 backend with shared `ID3D11Device` (UI + Video)** in a single **`2.02 MiB`** `.exe` (`-44.8%` vs Clippy 0.5.1, `-27.5%` vs v1.1).
 - **Full 1:1 NLE Video Editor** — `Video 1..4` and `Audio 1..4` tracks, live zero-copy D3D11 GPU preview, GPU + CPU-fallback export (`H.264`/`H.265`, `BT.709/tv`), `fade_in`/`fade_out` curves, `crossfade` with smooth audio ramps, **`Freeze (F)`** with linked audio split/shift, **`Sizing`** (`Entera`/`Llenar`/`Estirar`), speed scaling (`!= 100%`), floating drag ghost with magnetic snap, multi-selection (`Ctrl`/`Shift`/marquee), dynamic tooltips, `F1` shortcut help, and persistent `session.json` + 27 rebindable shortcuts.
 - **Per-process Game vs. Desktop audio isolation (v1.1)** — dynamic `ActivateAudioInterfaceAsync` (`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`, Windows 10 2004+) with `INCLUDE_TREE`/`EXCLUDE_TREE`, anti-duplication `desktop_masked` guard, Alt+Tab PID grace, and legacy `eRender` fallback — all on the single `wasapi_thread` mixed into **1 stereo MP4 track**.
 - **VBlank phase-locked 120 FPS capture + NVENC `P3` (`VBV 0.50 s`)** — `win_dxgi_poll_ex(4)` with `90 kHz` PTS monotonicity floor eliminates compressed `< 4.5 ms` frames while keeping `0` B-frames and `0%` AQ/Lookahead shader tax.
@@ -136,7 +137,7 @@
 | **Capture & Video Encoding** | Native C11 (`-O3`) DXGI Desktop Duplication (`win_dxgi_poll_ex` kernel wait + `LastPresentTime`) with precompiled NV12 BT.709 DXBC shader, `FlsAlloc` high-res waitable timer, Direct NVENC **`P3` + `VBV 0.50 s`** (`0` B-frames, BT.709 VUI), and delay-loaded MF H.264 HW → SW fallback. |
 | **Video Buffer & Muxer** | Contiguous circular `VideoRing` (GOP-aligned trim, hysteresis shrink) + zero-alloc streaming **Blood** MP4 muxer (`ftyp`+`mdat`+`moov`) dispatched on a low-priority `std.tasks.PoolTasks` worker. |
 | **Live Audio** | Single C11 lock-free SPSC `wasapi_thread` (MMCSS `"Pro Audio"`) with dynamic **`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`** Game vs. Desktop isolation, `mic_device` selection, fused float volume, seqlock `pu64QPCPosition` anchor/resync, mixed into 1-track `RAW PCM i16` @ 48 kHz. |
-| **Native UI & NLE Editor** | **100% Blood `pkg/ui`** (0% Rust) on native **D3D11** (`blood` `blippy-d3d11` `435b7f58`) with a **shared `ID3D11Device`** for UI + Video, lock-free seek/state atomics + abort-on-new-seek, `tl_trim_clip_no_undo` frozen trim window, backed by thin C11 bridges (`win_ui_bridge.c`, `win_editor_gpu.c`, `win_editor_mf.c`, `win_tray.c`), uniform-cadence composite GPU export, CPU MF fallback, and instant cancel (`< 250 ms`). |
+| **Native UI & NLE Editor** | **100% Blood `pkg/ui`** (0% Rust) on native **D3D11** (`blood` `blippy-d3d11` `4d55bedc`) with a **shared `ID3D11Device`** for UI + Video, lock-free seek/state atomics + abort-on-new-seek (`0` backwards snaps, `33.48 ms` fullscreen toggle), `tl_trim_clip_no_undo` frozen trim window, backed by thin C11 bridges (`win_ui_bridge.c`, `win_editor_gpu.c`, `win_editor_mf.c`, `win_tray.c`), uniform-cadence composite GPU export, CPU MF fallback, and instant cancel (`< 250 ms`). |
 
 ---
 
