@@ -79,7 +79,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/blood-toolchain
-          key: blood-${{ env.BLOOD_VERSION }}-linux-x86_64
+          key: blood-${{ env.BLOOD_VERSION }}-linux-x86_64-v2
 
       - name: Download Blood v0.0.30 toolchain
         if: steps.cache-blood.outputs.cache-hit != 'true'
@@ -87,18 +87,19 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/blood-toolchain
           curl -fsSL "${BLOOD_URL}" -o "/tmp/${BLOOD_TARBALL}"
-          tar -xzf "/tmp/${BLOOD_TARBALL}" -C /tmp/blood-toolchain --strip-components=1
+          tar -xzf "/tmp/${BLOOD_TARBALL}" -C /tmp/blood-toolchain
           rm -f "/tmp/${BLOOD_TARBALL}"
 
       - name: Expose Blood binary on PATH
         run: |
           set -euo pipefail
-          BLOOD_BIN="$(find /tmp/blood-toolchain -maxdepth 3 -type f -name blood -executable | head -n 1)"
+          BLOOD_BIN="$(find /tmp/blood-toolchain -maxdepth 4 -type f -name blood | head -n 1)"
           if [[ -z "${BLOOD_BIN}" ]]; then
             echo "error: blood executable not found under /tmp/blood-toolchain" >&2
             find /tmp/blood-toolchain -maxdepth 3 >&2
             exit 1
           fi
+          chmod +x "${BLOOD_BIN}"
           echo "$(dirname "${BLOOD_BIN}")" >> "$GITHUB_PATH"
           "${BLOOD_BIN}" --version || true
 
