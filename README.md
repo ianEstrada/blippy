@@ -13,30 +13,40 @@
 ![100% Blood + C11](https://img.shields.io/badge/100%25-Blood%20%2B%20C11-E11D48?style=flat-square)
 [![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-52525B?style=flat-square)](LICENSE)
 
-<p>Instant-replay recorder and video editor for Windows. Zero bloat. Zero Rust.</p>
+<p><strong>Instant-replay recorder and video editor for Windows.</strong><br>Zero bloat. Zero Rust. Native NVENC capture with zero GPU overhead while idle.</p>
 
 <a href="https://ianestrada.github.io/blippy/watch.html">
   <img alt="Watch Blippy v1.2 Launch Film (60 fps)" src="docs/assets/promo-poster.png" width="820">
 </a>
+<br>
+<sub>Click to watch the 60 fps launch film</sub>
 
 <br><br>
+
+<h3>Performance</h3>
+<p>Isolated background tray with sub-4 MB footprint, native Win32 settings, and 240 Hz-ready editor.</p>
 
 <img alt="Clippy 0.5.1 vs Blippy v1.2" src="docs/assets/perf-hero.svg" width="820">
 
 <br><br>
 
+<h3>Benchmarks</h3>
+<p>Live Windows 11 measurements comparing <strong>Clippy 0.5.1</strong> against <strong>Blippy v1.2</strong>. See <a href="docs/DETAILS.md">full methodology</a>.</p>
+
 <img alt="Clippy 0.5.1 vs Blippy v1.2 Benchmark Summary" src="docs/assets/perf-matrix.svg" width="760">
 
 <br><br>
 
+<h3>Documentation</h3>
+
 <sub>
   <a href="https://github.com/ianEstrada/blippy/releases/latest"><strong>Download</strong></a> ·
-  <a href="docs/DETAILS.md">Benchmarks & Details</a> ·
+  <a href="docs/DETAILS.md">Benchmarks &amp; Details</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/DETAILS.md#credits--license">Credits</a>
 </sub>
 
-<br>
+<br><br>
 
 <sub>Built on <a href="https://github.com/santiremedi/clippy">Clippy</a> · Powered by <a href="https://github.com/anomalyco/blood">Blood</a> · <a href="LICENSE">GPL-3.0</a></sub>
 
