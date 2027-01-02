@@ -114,7 +114,7 @@ jobs:
           fi
           TARGET_URL="${LOCAL_PKG_DIR:-https://github.com/anomalyco/blood.git}"
           echo "Rewriting file:///C:/Users/Lightning/Documents/Blippy/blood -> ${TARGET_URL}"
-          # Inside CI checkout only, drop the Windows file:/// lockfile so Blood resolves v0.0.30 cleanly.
+          # Inside CI checkout only, drop the Windows file:/// lockfile and re-lock against v0.0.30.
           rm -f blippy-blood/package.lock
           for manifest in blippy-blood/ui/package.blood blippy-blood/engine/package.blood; do
             if [[ -f "${manifest}" ]]; then
@@ -139,6 +139,7 @@ jobs:
       - name: Blood check & test pure packages
         run: |
           set -euo pipefail
+          (cd blippy-blood && blood pkg lock)
           for pkg in blippy-blood/core blippy-blood/mp4_mux blippy-blood/editor_core blippy-blood/ui; do
             echo "=== ${pkg}: blood check ==="
             (cd "${pkg}" && blood check)
