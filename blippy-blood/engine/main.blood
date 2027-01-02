@@ -1614,6 +1614,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
                         push_tray_info(cfg, "")
                         spawn_at_hns = 0i64
                         retry_step = 0u32
+                        next_fg_check = 0i64
                     }
                     if WinHost.take_mic_toggle_request() != 0i32 {
                         cfg.mic_audio = !cfg.mic_audio
